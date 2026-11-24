@@ -4,6 +4,19 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.91.0 — 2026-11-24
+
+Une mission : « Rétro chez le manager ».
+
+### Ajouté
+- **Rétro chez son manager** : la rétro d'une mission livrée dont la clôture attend sa discussion arrêtée se fait chez son manager, relancé au terminal par `claude --bg --resume` ; le repli en nouvelle discussion ne reste que quand la relance est impossible (app, session absente ou qui tourne, lancement trop vieux).
+- **Fermeture à la fin d'une rétro** : la fermeture de sa discussion se lance d'elle-même une minute après la fin de la rétro, sans attendre un message au COO ; elle attend qu'un pas à pas déjà armé soit désarmé.
+
+### Corrigé
+- Un test de la vue des compléments n'est plus pris pour une clé d'API par gitleaks à l'export public.
+
+---
+
 ## 0.90.0 — 2026-11-24
 
 Sept missions : « Pistes de rétro du 20/11 », « Contexte et coût par mission », « Le COO propose les missions », « Vue Agents du COO », « Autonomie réglable du mode auto », « Rangement du COO sans oubli » et « Coordination visuelle du COO ».

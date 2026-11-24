@@ -1,8 +1,8 @@
 /**
  * Le pas à pas du rangement dans la discussion du COO : une tâche envoyée dans un message, jugée à la fin du tour qui
  * suit son envoi sur une relecture fraîche, la suivante ensuite ; une tâche pas faite est renvoyée une fois, avec ce qui
- * manque, puis le pas à pas s'arrête. Deux usages : le clic « ✓ Archiver » (les seules fermetures) et l'étape
- * « rangement » d'une livraison (tout ce qui est dû). Une machine d'états pure, et sa mémoire : rien n'est gardé ailleurs
+ * manque, puis le pas à pas s'arrête. Deux usages : le clic « ✓ Archiver » ou la fin d'une rétro archivée par le COO
+ * (les seules fermetures) et l'étape « rangement » d'une livraison (tout ce qui est dû). Une machine d'états pure, et sa mémoire : rien n'est gardé ailleurs
  * qu'en mémoire (un rechargement des plugins la vide). Ni moteur ni fichier.
  *
  * Invariant : « Un message de tâche ne part que de la discussion qui tient le siège du COO, Claude au repos, hors d'une
@@ -22,7 +22,7 @@ import { isDeliveryOver, isReportShipped } from './model.ts'
 import { boxLots, headVerdict, type Due, type DueTask, type HeadFresh, type HeadTask, type RangementState } from './rangement.ts'
 import type { RoadmapEntry, RoadmapSeen } from './roadmap.ts'
 
-/** Ce qui a armé le pas à pas : un clic d'archivage (les fermetures seules) ou l'étape « rangement » d'une livraison. */
+/** Ce qui a armé le pas à pas : un clic d'archivage ou la fin d'une rétro (les fermetures seules), ou l'étape « rangement » d'une livraison. */
 export type StepSource = 'archive' | 'delivery'
 
 /** Ce qu'une tâche envoyée donne à faire, par ids : ce que la fin du tour relit. */
@@ -43,7 +43,7 @@ export type StepPhase = 'pick' | 'sending' | 'sent' | 'ended' | 'stopped' | 'don
 
 export type Stepper = {
   source: StepSource
-  /** Ce qui l'a armé : l'id de la livraison, ou « archive » pour un clic d'archivage. */
+  /** Ce qui l'a armé : l'id de la livraison, ou « archive » pour un clic d'archivage ou la fin d'une rétro. */
   owner: string
   /** Le siège du COO tenu quand il a été armé (`by@at`) : un autre siège le désarme. */
   seat: string

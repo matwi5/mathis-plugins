@@ -319,13 +319,13 @@ import {
 } from './compaction.ts'
 import { applyTraces } from './erase.ts'
 import { applyOrphanCards, applyPistesFinish, backCardTaken, finishedLinesOf, isCardInLaunch, orphanCardHolds, orphanCardPlans, orphanLinesOf, pistesFinishCandidates, pistesMissionEnd, finishPlanHolds, planPistesFinish, type PistesFinishResult } from './pistes-fin.ts'
-import { holdsPick, pickedOf, picksPrint, retroCommandArgs, retroRequestRefusal, retroTarget, retroTranscripts, isRetroRequestStale, isRetroResumeUseful, retroResumeUntil, type RetroRequestRefusal } from './retro-coo.ts'
+import { deliveredClosePending, holdsPick, retroClosesDue, pickedOf, picksPrint, retroCommandArgs, retroRequestRefusal, retroTarget, retroTranscripts, isRetroRequestStale, isRetroResumeUseful, retroResumeUntil, type RetroRequestRefusal } from './retro-coo.ts'
 import { NEW_MAX, contradictionQuestion, contradictionQuestionId, markSeen, newDecisionsOf, parseSeen, seriesOf, type DecisionsSeen, type NewDecision, relayMessage } from './oppositions.ts'
 import { DELIVERY_COMMAND, DELIVERY_FR, DELIVERY_KEYS, TIDY_STEP, abandonDelivery, deliveryWaits, failedStep, finishUntidied, isDelivered, isDeliveryOpen, isShipped, newDelivery, nextStep, parseDelivery, reportStep, retryStep, runningStep, startStep, type Delivery, type DeliveryKey } from './delivery.ts'
 import { REPORT_CHANGED, REPORT_PAUSED, cooStatement, roadmapEntriesOf, sameRoadmapTitle, cutStateWhere, failedPlaceWrite, wherePlaceRefusal, isModQuestion, nightViewsOf, isRetroCardRemovable, readyRetroOf, isOpenMission, isSha, retroWaitlistText, pistesWaitingOf, outsideCommitCounts, parseLoggedCommits, statementText, watchedGroups, watchedKey, type LoggedCommit, type OutsideCommits, type CooDecisions, type CooRetroPicks, type CooDelivery, type CooReport, type CooRoadmap, type CooSetAside, type CooStatement, type CooWaitlist } from './coo.ts'
 import type { CooDo, CooShow } from './coo-view.tsx'
 import { INTENT_SENT, PROPOSE_ASK, PROPOSE_SENT, intentAskFor, intentKey, liftAllAsks, noteTurnEnded, noteTurnStarting, sendMarkedAsk, turnStarting } from './coo-asks.ts'
-import { RETRO_START, LAUNCH_GRACE_MS, LAUNCH_TTL_MS, CLOCK_SKEW_MS, isOrdinaryCard, isPistesCard, pistesCard, soundRunLaunch, askMattCandidates, LAUNCH_CLAIM_SETTLE_MS, LAUNCH_KEY_PREFIX, LAUNCH_STALE, LAUNCH_STARTS, cardStateOf, consumeRefusal, liveLaunchOf, otherCarrierOf, runOfCard, sameFolder, isLaunchId, isRecordStale, launchKey, newLaunchId, AUTO_ON_KEY_PREFIX, autoOnKey, autoOnRefusal, soundAutoOnRecord, type AutoOnRecord, parseCard, runOfLaunch, soundRecord, type LaunchCard, type LaunchMode, type LaunchRecord, type LaunchStart, hasRetro, retroOf, withEntries, entriesToCheck, entriesRefusal, entriesCitedElsewhere, LAUNCH_ASK_START, launchText } from './launch.ts'
+import { RETRO_START, LAUNCH_GRACE_MS, LAUNCH_TTL_MS, CLOCK_SKEW_MS, isOrdinaryCard, isPistesCard, pistesCard, soundRunLaunch, askMattCandidates, LAUNCH_CLAIM_SETTLE_MS, LAUNCH_KEY_PREFIX, LAUNCH_STALE, LAUNCH_STARTS, cardStateOf, consumeRefusal, liveLaunchOf, otherCarrierOf, runOfCard, sameFolder, isLaunchId, isRecordStale, launchKey, newLaunchId, AUTO_ON_KEY_PREFIX, autoOnKey, autoOnRefusal, soundAutoOnRecord, type AutoOnRecord, parseCard, runOfLaunch, soundRecord, type LaunchCard, type LaunchMode, type LaunchRecord, type LaunchStart, retroOf, withEntries, entriesToCheck, entriesRefusal, entriesCitedElsewhere, LAUNCH_ASK_START, launchText } from './launch.ts'
 import { claimName, isCardTitle, isUnnamed, markNamed, markState } from './named-mark.ts'
 import { cardWriteWhy, cardWriteWhyEn, orderWriteWhyEn, parseCardsOrder } from './cards-list.ts'
 import { cardsCtx, cardsHere, cardsOrNull, isOldCopied, offerDueRetros, surveyCards, offerRetros, orphanCardsOf, readCards, readCardsAt, writeCards } from './cards-store.ts'
@@ -7657,7 +7657,7 @@ const seatKeyOf = (seat: { local: Board; stored: Board | null }): string => {
 /**
  * Le pas à pas du rangement au repos (`pas-a-pas.ts`) : sous le verrou de la livraison, siège relu, Claude au repos, hors
  * d'une compaction, il juge la tâche dont le tour est fini, ou choisit la suivante d'après ce qui est dû à l'instant (un
- * clic d'archivage : les fermetures seules ; une livraison : tout, ses missions encore à clore attendues, bornées) et
+ * clic d'archivage ou une fin de rétro : les fermetures seules ; une livraison : tout, ses missions encore à clore attendues, bornées) et
  * rend son texte, que l'appelant envoie hors du verrou ; plus rien de dû, ou arrêté, il se désarme, et pour une
  * livraison rend l'issue de son étape « rangement » (`endTidy`). Il ne ferme ni n'archive rien lui-même.
  */
@@ -7689,7 +7689,7 @@ const stepLocked = async ($: any): Promise<{ text: string | null; toast: string;
   const board = seat.local
   // Le fichier de coordination relu à l'instant : un clic ou une fin de tour avant le tick ne redonne pas une discussion déjà fermée.
   await quietly(() => refreshCooPlanRead($, board))
-  // Un clic d'archivage : les fermetures seules, qui ne dépendent pas de l'état de la feuille de route. Une liste qui ne
+  // Un clic d'archivage ou une fin de rétro : les fermetures seules, qui ne dépendent pas de l'état de la feuille de route. Une liste qui ne
   // se relit pas désarme le clic : rien n'est dit, la tête du relevé porte ce qui reste dû une fois le fichier relu ; une
   // livraison attend la relecture suivante.
   const toClose = st.source === 'archive' ? await cooToCloseList($, board) : null
@@ -8762,12 +8762,14 @@ const retroMarksOf = async ($: any, root: string): Promise<{ all: { isWhole: boo
  * mission qu'elle étudie (`archiveRetroEnd`, marque « retro »), sans clic, par les gardes du chemin de « ✓ Archiver » :
  * liste d'attente et boîtes relues juste avant, fichier des missions relu et fusionné, siège revérifié, la rétro toujours
  * close à la date du relevé (reprise puis reclose entre-temps, elle a pu déposer une piste que ces boîtes n'ont pas vue),
- * fichier de coordination relu à l'instant, conditions rejugées sur le fichier fusionné, sauvegarde. Rien
- * ne se fonde sur le résultat (ni toast, ni carte, ni demande) : pas de relecture après la sauvegarde, et une écriture
- * pas sûre se refait à la sauvegarde suivante (l'archivage reste dans la copie d'ici). Une liste ou une boîte
+ * fichier de coordination relu à l'instant, conditions rejugées sur le fichier fusionné, sauvegarde. Seule une
+ * sauvegarde réussie note la rétro pour la fermeture de sa discussion (`armRetroCloses`) ; rien d'autre (ni toast, ni
+ * carte) : pas de relecture après la sauvegarde, et une écriture pas sûre se refait à la sauvegarde suivante (l'archivage
+ * reste dans la copie d'ici, sans note : la tête du relevé porte la fermeture). Une liste ou une boîte
  * illisible : rien, le relevé suivant réessaie. Une `/retro` tapée à la main (sans lancement) n'est pas concernée.
  */
 const finishRetros = async ($: any, board: Board): Promise<void> => {
+  await armRetroCloses($)
   const candidates = board.runs.filter(r => r.status === 'done' && r.archivedAt === undefined && retroOf(r) !== null)
   if (candidates.length === 0) return
   // La liste telle que le relevé vient de l'appliquer : illisible, privée de pistes déjà vues, ou les pistes vues
@@ -8801,7 +8803,28 @@ const finishRetros = async ($: any, board: Board): Promise<void> => {
     if (fx === null) continue
     // Pas sûr d'être écrit : l'archivage reste dans la copie d'ici, et la sauvegarde suivante l'écrit.
     if (!(await saveNow($))) return
+    retroCloses.set(retro.id, retro.finishedAt ?? now)
   }
+}
+
+/** Les rétros archivées ici par `finishRetros` (id → date de fin), en mémoire seulement : la tête du relevé reste le filet. */
+const retroCloses = new Map<string, number>()
+
+/**
+ * La fermeture des discussions à la fin d'une rétro (choix de Mathis du 24/11/2026) : `RETRO_CLOSE_DELAY_MS`
+ * après sa fin, au repos, siège relu, le pas à pas des fermetures s'arme comme au clic « ✓ Archiver », sans remplacer un
+ * pas à pas armé, qui fait attendre la note ; la tâche part par l'envoi du tick. Un armement par rétro.
+ */
+const armRetroCloses = async ($: any): Promise<void> => {
+  const now = await $.clock.now()
+  const due = retroClosesDue(retroCloses, now)
+  if (due.length === 0 || isBusyAt(now)) return
+  const seat = await seatForWrite($)
+  if (!seat.ok) return
+  // Un pas à pas arrêté rend d'abord son issue (`stepNow`, plus loin dans le relevé), un pas à pas armé finit le sien :
+  // la note attend qu'il soit désarmé ; jugé sous le verrou, sans attente avant l'armement.
+  const isArmed = await withDeliveryLock(async () => stepperNow()?.phase !== 'stopped' && armStepper('archive', 'archive', seatKeyOf(seat)))
+  if (isArmed) for (const id of due) retroCloses.delete(id)
 }
 
 /** Le clic « ✓ Archiver » ou « ✓ Tout archiver (n) » de la vue Coordination. */
@@ -9259,14 +9282,14 @@ const missionLaunchText = async ($: any, card: LaunchCard, launch: string, mode:
 // en cours ou qui n'est pas celle de la mission étudiée. » La prise du lancement, posée une seule fois, en est la
 // garde : la nouvelle discussion du repli la trouve prise et reçoit le refus d'aujourd'hui.
 
-/** `retroTarget` sur le fichier des missions relu à l'instant ; null quand il ne se relit pas (le chemin d'aujourd'hui). */
+/** `retroTarget` sur le fichier des missions (illisible : null, le chemin d'aujourd'hui) et le fichier de coordination relus à l'instant. */
 const retroTargetNow = async ($: any, of: string, here: string): Promise<string | null> => {
   if (!(await pull($))) return null
   const board: Board | null = await read($, boardAtom)
   const studied = board?.runs.find(r => r.id === of)
-  // Une mission étudiée qui n'est plus close, archivée ou qui a déjà sa rétro : le chemin d'aujourd'hui, dont le toast le dit.
-  if (!board || !studied || studied.status !== 'done' || studied.archivedAt !== undefined || hasRetro(board.runs, studied.id)) return null
-  return retroTarget(studied, board.runs, here)
+  if (!board || !studied) return null
+  const got = await readCoordination($, board.root)
+  return retroTarget(studied, board.runs, here, deliveredClosePending(board.runs, liveEntries(got.state === 'read' ? got.file.entries : [], () => false)))
 }
 
 
@@ -9316,11 +9339,12 @@ const applyRetroRequests = async ($: any, board: Board) => {
   if (retroQueued !== null && now >= retroQueued.until + RETRO_QUEUE_LOST_MS) retroQueued = null
   if (retroQueued !== null) return
   // Une demande périmée ne s'essaie plus (les entrées ne quittent le fichier qu'avec leur mission) : elle ne retient pas les suivantes.
-  const mine = liveEntries(got.file.entries, id => erased.has(id)).filter((e): e is CoordRetro => e.kind === 'retro' && e.session === here && !isRetroRequestStale(e, now))
+  const live = liveEntries(got.file.entries, id => erased.has(id))
+  const mine = live.filter((e): e is CoordRetro => e.kind === 'retro' && e.session === here && !isRetroRequestStale(e, now))
   for (const entry of mine) {
     const applied = await readApplied($, entry.run)
     if (!applied || applied.has(entry.id)) continue
-    const out = await applyRetroRequest($, entry, here)
+    const out = await applyRetroRequest($, entry, here, live)
     // Une commande partie, ou un tour ouvert ici : la suivante attend la relecture suivante ; un refus passe à la suivante.
     if (out !== 'skip') return
   }
@@ -9333,7 +9357,7 @@ const applyRetroRequests = async ($: any, board: Board) => {
  * au journal de la mission étudiée. Rend `sent` (la commande partie), `wait` (un tour ouvert ici) ou `skip` (pas
  * appliquée ; une mission archivée, reprise ou qui a déjà sa rétro la fait noter vue, sans retour).
  */
-const applyRetroRequest = async ($: any, entry: CoordRetro, here: string): Promise<'sent' | 'wait' | 'skip'> => {
+const applyRetroRequest = async ($: any, entry: CoordRetro, here: string, entries: readonly CoordEntry[]): Promise<'sent' | 'wait' | 'skip'> => {
   // Le dernier refus de `check`, lu après lui.
   const last: { why: RetroRequestRefusal | null } = { why: null }
   const check = async (claimAt?: number): Promise<LaunchRecord | null> => {
@@ -9353,7 +9377,7 @@ const applyRetroRequest = async ($: any, entry: CoordRetro, here: string): Promi
     // date) ; elle se juge à part, le reste comme avant.
     if (claimAt !== undefined && (rec?.claim?.by !== here || rec.claim.at !== claimAt)) return null
     const seen = claimAt !== undefined && rec ? (({ claim: _claim, ...free }) => free)(rec) : rec
-    last.why = retroRequestRefusal({ entry, runs: board.runs, here, root: normRoot(board.root), record: seen, isTurnOpen, now: await $.clock.now() })
+    last.why = retroRequestRefusal({ entry, runs: board.runs, here, root: normRoot(board.root), record: seen, isTurnOpen, now: await $.clock.now(), pendingClose: deliveredClosePending(board.runs, entries) })
     return last.why === null ? rec : null
   }
   const first = await check()
@@ -9498,7 +9522,7 @@ const offerRetroFallback = async ($: any, ask: CoordRetro): Promise<void> => {
   const board: Board | null = isCli ? await read($, boardAtom) : null
   const card: LaunchCard = { id: rec.card, title: rec.title, start: rec.start, ...(rec.of !== undefined ? { of: rec.of } : {}), askMatt: '', alts: [], mode: rec.mode, modeWhy: '', effort: rec.effort, effortWhy: '', folder: rec.folder, at: rec.at }
   const plain = await missionLaunchText($, card, rec.id, rec.mode)
-  const isUseful = applied !== null && board !== null && isRetroResumeUseful({ ask, runs: board.runs, here: await hereId($), applied, record: rec, now: await $.clock.now() })
+  const isUseful = applied !== null && board !== null && isRetroResumeUseful({ ask, runs: board.runs, here: await hereId($), applied, record: rec, now: await $.clock.now(), pendingClose: deliveredClosePending(board.runs, coordLive) })
   const command = isUseful ? retroResumeCommand(ask.run, ask.session) : null
   const text = command === null ? plain : retroFallbackText({ plain, command, session: ask.session, until: Math.floor(retroResumeUntil(rec) / 1000) })
   const { isFilled, isQueued, isDraft, isUnread } = await fillLaunchAsk($, rec.id, text, true)

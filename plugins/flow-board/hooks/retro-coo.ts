@@ -7,9 +7,10 @@
 import type { FlowItem, Run } from '../types'
 import { clip } from './basics.ts'
 import { isSessionId, missionSessionId, neutralInPrompt, neutralLine } from './closing.ts'
-import type { CoordRetro } from './coordination.ts'
+import type { CoordEntry, CoordRetro } from './coordination.ts'
 import { CARD_GOAL_MAX, CLOCK_SKEW_MS, cardLine, LAUNCH_TTL_MS, RETRO_ADVICE_LEAD, RETRO_START, hasRetro, isFolderName, isRecordStale, launchFirstLine, runOfCard, runOfLaunch, soundRunLaunch, type LaunchCard, type LaunchRecord } from './launch.ts'
 import { linkedSessionsOf } from './link.ts'
+import { isDeliveryOver, isReportShipped } from './model.ts'
 import { printOf } from './oppositions.ts'
 
 /**
@@ -112,16 +113,45 @@ export const retroTranscripts = (closed: Run, listed: readonly { path: string; i
 }
 
 /**
+ * Les missions livrées dont la clôture attend encore leur discussion (constat du 24/11/2026 : une discussion arrêtée
+ * ne l'applique jamais, et la mission reste active à son nom) : active, pas archivée, visée par une demande de clôture
+ * bien formée (`entries` : les entrées lues du fichier de coordination) qui porte le résultat d'une livraison, que le
+ * COO n'a pas notée faite, et pas encore appliquée (la règle d'`isCloseApplied` de `register.tsx` : ni livraison finie
+ * ou marquée, `isDeliveryOver`, ni travail relancé depuis le rapport parti, `isReportShipped`). Le geste « clore » du
+ * COO, sans résultat de livraison, n'y entre pas.
+ */
+export const deliveredClosePending = (runs: readonly Run[], entries: readonly CoordEntry[]): Set<string> => {
+  const out = new Set<string>()
+  for (const e of entries) {
+    if (e.kind !== 'close' || e.delivered === undefined || e.doneAt !== undefined) continue
+    const run = runs.find(r => r.id === e.run)
+    if (run && run.status === 'active' && run.archivedAt === undefined && !isDeliveryOver(run) && isReportShipped(run, e.report)) out.add(run.id)
+  }
+  return out
+}
+
+/**
+ * La mission étudiée attend la clôture de sa livraison dans la discussion `session` qui la tient (`pending` :
+ * `deliveredClosePending`) : elle n'y compte pas comme une mission en cours, puisque cette discussion la clôt d'abord.
+ */
+const isClosePendingIn = (studied: Run, session: string, pending: ReadonlySet<string>): boolean => studied.status === 'active' && studied.owner === session && pending.has(studied.id)
+
+/**
  * La discussion du manager d'une mission étudiée, où son clic « Lancer » envoie la rétro : celle que
  * `missionSessionId` désigne (`bornIn` puis `owner`, un id de session en forme, jamais celle du COO, jamais une
  * discussion que nomme une autre mission non archivée), et qu'aucune mission en cours ne tient (la reprendre la mettrait en pause). null : le chemin
- * d'aujourd'hui, une nouvelle discussion. Une discussion de l'autre surface (app ou terminal) ne lit pas le lancement
+ * d'aujourd'hui, une nouvelle discussion ; de même pour une mission étudiée archivée, qui a déjà sa rétro, ou qui
+ * n'est pas close. Une exception : la mission étudiée livrée dont la clôture attend (`pending`,
+ * `deliveredClosePending`) vaut close, et ne compte pas comme mission en cours, seulement quand la discussion désignée
+ * est celle qui la tient (`owner`) : une autre ne la clorait pas. Une discussion de l'autre surface (app ou terminal) ne lit pas le lancement
  * gardé, propre au stockage de chacune : elle ne le prend jamais, et la demande reste sans prise.
  */
-export const retroTarget = (studied: Run, runs: readonly Run[], here: string): string | null => {
+export const retroTarget = (studied: Run, runs: readonly Run[], here: string, pending: ReadonlySet<string> = new Set()): string | null => {
   const id = missionSessionId(studied, runs, here)
-  if (typeof id !== 'string') return null
-  if (runs.some(r => r.status === 'active' && r.owner === id)) return null
+  if (typeof id !== 'string' || studied.archivedAt !== undefined || hasRetro(runs, studied.id)) return null
+  const isPending = isClosePendingIn(studied, id, pending)
+  if (studied.status !== 'done' && !isPending) return null
+  if (runs.some(r => r.status === 'active' && r.owner === id && !(isPending && r.id === studied.id))) return null
   return id
 }
 
@@ -129,14 +159,16 @@ export const retroTarget = (studied: Run, runs: readonly Run[], here: string): s
  * Pourquoi une discussion n'applique pas une demande de rétro (null : elle la prend). `stale` : plus vieille que la
  * durée d'un lancement, ou datée du futur ; `other` : pas pour cette discussion (ni désignée, ni `bornIn` ni `owner`
  * de la mission étudiée) ; `absent` : la mission étudiée n'est pas dans le fichier des missions ; `state` : archivée,
- * plus close, ou qui a déjà une rétro ; `busy` : une mission en cours ici ; `launch` : le lancement absent, d'un
+ * plus close, ou qui a déjà une rétro ; `closing` : la mission étudiée active ici attend la clôture de sa livraison
+ * (`deliveredClosePending`) : la demande se réessaie à la relecture suivante, une fois la clôture appliquée, sans être
+ * notée vue ; `busy` : une mission en cours ici ; `launch` : le lancement absent, d'un
  * autre projet ou d'une autre mission, périmé ou à moins de `RETRO_TAKE_MARGIN_MS` de sa péremption (la rétro doit
  * encore le consommer), déjà pris (par n'importe qui : une prise d'ici date d'une application déjà faite) ou porté par
  * une mission ; `turn` : un tour ouvert ici, la demande attend la relecture suivante.
  * Invariant : « Une demande de rétro n'est jamais appliquée deux fois, ni dans une discussion qui tient une mission
  * en cours ou qui n'est pas celle de la mission étudiée. »
  */
-export type RetroRequestRefusal = 'stale' | 'other' | 'absent' | 'state' | 'busy' | 'launch' | 'turn'
+export type RetroRequestRefusal = 'stale' | 'other' | 'absent' | 'state' | 'closing' | 'busy' | 'launch' | 'turn'
 
 /**
  * Le temps qu'il doit rester au lancement avant sa péremption pour qu'une discussion le prenne : la rétro qu'elle lance
@@ -163,28 +195,41 @@ export const retroResumeUntil = (record: Pick<LaunchRecord, 'at'>): number => re
  * les retours anticipés de son application) : ni la discussion d'ici (le siège du COO n'applique rien), ni une
  * discussion où la mission étudiée n'est ni née ni tenue, une mission étudiée absente, archivée, plus close ou qui a
  * déjà sa rétro, une mission en cours dans cette discussion, une demande déjà notée appliquée chez elle (`applied`), ni
- * un lancement trop près de sa péremption (`retroResumeUntil`). Les autres refus (demande ou lancement périmé, pris ou
- * porté par une mission) écartent le repli entier, plus tôt.
+ * un lancement trop près de sa péremption (`retroResumeUntil`). La mission étudiée livrée dont la clôture attend cette
+ * discussion (`pendingClose`, `deliveredClosePending`) compte comme close : rouverte, la discussion la clôt d'abord.
+ * Les autres refus (demande ou lancement périmé, pris ou porté par une mission) écartent le repli entier, plus tôt.
  */
-export const isRetroResumeUseful = (o: { ask: CoordRetro; runs: readonly Run[]; here: string; applied: ReadonlySet<string>; record: Pick<LaunchRecord, 'at'>; now: number }): boolean => {
+export const isRetroResumeUseful = (o: { ask: CoordRetro; runs: readonly Run[]; here: string; applied: ReadonlySet<string>; record: Pick<LaunchRecord, 'at'>; now: number; pendingClose?: ReadonlySet<string> }): boolean => {
   const { ask, runs } = o
   if (ask.session === o.here || o.applied.has(ask.id) || o.now >= retroResumeUntil(o.record)) return false
   const studied = runs.find(r => r.id === ask.run)
   if (!studied || (studied.bornIn !== ask.session && studied.owner !== ask.session)) return false
-  if (studied.archivedAt !== undefined || studied.status !== 'done' || hasRetro(runs, studied.id)) return false
-  return !runs.some(r => r.status === 'active' && r.owner === ask.session)
+  const isPending = isClosePendingIn(studied, ask.session, o.pendingClose ?? new Set())
+  if (studied.archivedAt !== undefined || (studied.status !== 'done' && !isPending) || hasRetro(runs, studied.id)) return false
+  return !runs.some(r => r.status === 'active' && r.owner === ask.session && !(isPending && r.id === studied.id))
 }
+
+/**
+ * Le délai entre la fin d'une rétro archivée par le COO et l'armement de la fermeture de sa discussion : la discussion
+ * du manager finit encore son dernier tour (le plus grand écart mesuré le 24/11/2026 entre la fin d'une rétro et la
+ * dernière écriture de sa discussion : 29 s), et la procédure remettrait à plus tard une discussion au travail.
+ */
+export const RETRO_CLOSE_DELAY_MS = 60_000
+
+/** Les rétros notées archivées (id → date de fin) dont la fermeture est due à `now` : finies depuis le délai au moins. */
+export const retroClosesDue = (noted: ReadonlyMap<string, number>, now: number): string[] => [...noted].flatMap(([id, at]) => (now - at >= RETRO_CLOSE_DELAY_MS ? [id] : []))
 
 /** La demande de rétro est plus vieille que la durée d'un lancement (plus `grace`), ou datée du futur. */
 export const isRetroRequestStale = (entry: Pick<CoordRetro, 'at'>, now: number, grace = 0): boolean => now - entry.at >= LAUNCH_TTL_MS + grace || entry.at > now + CLOCK_SKEW_MS
 
-export const retroRequestRefusal = (o: { entry: CoordRetro; runs: readonly Run[]; here: string; root: string; record: LaunchRecord | null; isTurnOpen: boolean; now: number }): RetroRequestRefusal | null => {
+export const retroRequestRefusal = (o: { entry: CoordRetro; runs: readonly Run[]; here: string; root: string; record: LaunchRecord | null; isTurnOpen: boolean; now: number; pendingClose?: ReadonlySet<string> }): RetroRequestRefusal | null => {
   const { entry, runs, here, record, now } = o
   if (isRetroRequestStale(entry, now)) return 'stale'
   if (entry.session !== here) return 'other'
   const studied = runs.find(r => r.id === entry.run)
   if (!studied) return 'absent'
   if (studied.bornIn !== here && studied.owner !== here) return 'other'
+  if (studied.archivedAt === undefined && !hasRetro(runs, studied.id) && isClosePendingIn(studied, here, o.pendingClose ?? new Set())) return 'closing'
   if (studied.archivedAt !== undefined || studied.status !== 'done' || hasRetro(runs, studied.id)) return 'state'
   if (runs.some(r => r.status === 'active' && r.owner === here)) return 'busy'
   if (!record || record.id !== entry.launch || record.root !== o.root || record.of !== studied.id || isRecordStale(record, now) || record.at + LAUNCH_TTL_MS - now < RETRO_TAKE_MARGIN_MS) return 'launch'
