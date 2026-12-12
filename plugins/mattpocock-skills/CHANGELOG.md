@@ -4,6 +4,17 @@ Les versions suivent celles de l'amont ([mattpocock/skills](https://github.com/m
 
 ---
 
+## 1.3.1-mathis.15 — 2026-12-12
+
+### Ajouté
+- **`to-spec` et `to-tickets`** : les textes affichés et les états de la maquette se fixent au cadrage ; les écrivains d'une forme de texte se cherchent ; un ticket nomme des déclarations, pas des numéros de ligne ; une recherche déléguée revient avec sa commande et son résultat brut.
+- **`diagnosing-bugs` et cadrage d'un bug** : la trace réelle se lit d'abord, et le module visé est nommé.
+
+### Modifié
+- **Ligne « Jugement »** : ses critères en liste titrée.
+
+---
+
 ## 1.3.1-mathis.14 — 2026-11-24
 
 ### Ajouté

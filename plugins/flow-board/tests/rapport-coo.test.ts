@@ -3,11 +3,11 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { newRun } from '../hooks/model.ts'
-import { keptPrint, missionReportKey, reportRoundOf } from '../hooks/register.tsx'
 import type { Run } from '../types'
 import { PANE, PLUGIN, TOOL, coordFile, entries, openCoo, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
 import { relayFileSlug } from '../hooks/closing.ts'
 import { findAllAny, findAny, pressAny } from './page-coo.ts'
+import { keptPrint, missionReportKey, reportRoundOf } from '../hooks/missions-coo.ts'
 
 // Le rapport d'une mission lu et validé chez le COO. Invariant : « Un rapport n'est validé que par un
 // clic de l'utilisateur sur la version qu'il a lue ; un rapport changé depuis n'est pas validé. »

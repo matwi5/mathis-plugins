@@ -5,9 +5,9 @@ import { closingProcedure, closingScript, groupWorktree } from '../hooks/closing
 import { applyReport, emptyBoard, groupPlan, mergeBoards, newRun, relayedReportAt, startLinkedGroups } from '../hooks/model.ts'
 import { cancelLinkedGroup, closingReason } from '../hooks/link.ts'
 import { applyRelay } from '../hooks/relay.ts'
-import { resentWorktrees, withNotedGroups } from '../hooks/register.tsx'
 import { activeRun } from '../hooks/basics.ts'
 import type { Board, Relay } from '../types'
+import { resentWorktrees, withNotedGroups } from '../hooks/gestes-ui.ts'
 
 // Un groupe rendu, relu et à la sécurité tranchée est clos : la réponse de l'outil flow le liste
 // « à fermer maintenant » avec sa procédure, et Claude rapporte le résultat par `closed`.
@@ -511,7 +511,7 @@ test('avec le script de fermeture, les appels que dicte le texte court se rejoue
     const again = applyReport(kept.board, { note: 'point' }, 6_600, { ...REPO, relay })
     expect(again.text).toContain('Close now: group A (Alpha)')
     expect(again.text).toContain('DÉJÀ RETIRÉ dès ce premier lancement : retiré par la fermeture précédente, gardée faute de compte rendu (il est maintenant au relais) : passe au point 3')
-    expect(again.text).toContain(`3) seulement une fois le retrait constaté (la même commande relancée rend DÉJÀ RETIRÉ) : claude rm '${SHORT}', sans aucune option`)
+    expect(again.text).toContain(`3) seulement une fois le retrait constaté (la même commande, avec le même délai, relancée rend DÉJÀ RETIRÉ) : claude rm '${SHORT}', sans aucune option`)
   } finally {
     closingScript.path = before
   }

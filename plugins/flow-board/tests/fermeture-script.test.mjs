@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { branchesNextStep, exitCode, isDisposable, isQuotableDir, isRefLookalike, isSafeBranch, isShortId, nextStep, parseArgs, parseBranchArgs, parsePorcelain, removalChain, staleSessionLock, stopWaitMs } from '../scripts/fermeture.mjs'
+import { branchesNextStep, exitCode, isDisposable, isQuotableDir, isRefLookalike, isSafeBranch, isShortId, nextStep, parseArgs, parseBranchArgs, parsePorcelain, removalChain, restWaitMs, staleSessionLock, stopWaitMs } from '../scripts/fermeture.mjs'
 import { ch, CORPUS, LINE_BREAKERS, NON_TEXT } from './corpus.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/fermeture.mjs', import.meta.url))
@@ -549,7 +549,7 @@ test('session qui finit de s’arrêter : juste après l’arrêt, le verrou de 
     intact(s)
   }))
 
-test('session toujours vivante après l’attente : ATTENDRE (code 3), relancer la même commande, jamais ARRÊT ; sans --apres-arret, rien n’attend', () =>
+test('session toujours vivante après l’attente : ATTENDRE (code 3), relancer la même commande, jamais ARRÊT ; sans --apres-arret, le verrou d’une session vivante n’attend rien', () =>
   within(s => {
     s.agents([], [])
     const pid = orphan(30)
@@ -613,6 +613,259 @@ test('l’attente ne fait que raccourcir : un entier de millisecondes au plus é
   assert.equal(stopWaitMs('0'), 0)
   assert.equal(stopWaitMs('99999'), 5_000)
   for (const bad of ['abc', '-5', '1.5', '', ' 300', '300ms', '１２']) assert.equal(stopWaitMs(bad), 5_000, JSON.stringify(bad))
+})
+
+/**
+ * Un faux claude dont la liste des sessions en marche suit `seq` : la n-ième lecture (sans --all) imprime `seq[n - 1]`,
+ * la dernière se répétant ensuite (null : la lecture échoue, code 7) ; --all imprime agents-all.json. `slow` : le
+ * numéro d'une lecture qui prend une seconde ; `touch` : à la lecture `at`, écrit le fichier `file` (la session qui
+ * travaille). Rend son chemin et le compte des lectures faites, lu dans calls.log.
+ */
+const turningBin = (s, seq, slow = 0, touch = undefined) => {
+  seq.forEach((list, i) => {
+    const file = join(s.root, `agents-seq-${i + 1}.json`)
+    if (list === null) rmSync(file, { force: true })
+    else writeFileSync(file, JSON.stringify(list))
+  })
+  const bin = join(s.root, 'claude-qui-finit')
+  writeFileSync(bin, `#!/bin/sh\ncase "$*" in *--all*) cat '${s.root}/agents-all.json'; exit 0;; esac\necho x >> '${s.root}/calls.log'\nn=$(wc -l < '${s.root}/calls.log' | tr -d ' ')\n[ "$n" -eq ${slow} ] && sleep 1\n${touch ? `[ "$n" -eq ${touch.at} ] && echo x > '${touch.file}'\n` : ''}[ "$n" -gt ${seq.length} ] && n=${seq.length}\n[ -f "${s.root}/agents-seq-$n.json" ] || exit 7\ncat "${s.root}/agents-seq-$n.json"\n`)
+  chmodSync(bin, 0o755)
+  return { bin, calls: () => (existsSync(join(s.root, 'calls.log')) ? readFileSync(join(s.root, 'calls.log'), 'utf8').trim().split('\n').length : 0) }
+}
+const REPOS = ms => ({ FLOW_BOARD_ATTENTE_REPOS_MS: String(ms) })
+const busy = s => ({ ...idle(s), status: 'busy', state: 'working' })
+
+test('--avec-rm, avant l’arrêt : une session occupée qui passe au repos pendant l’attente rend SÛR et sa ligne claude stop, toutes les vérifications refaites', () =>
+  within(s => {
+    const turning = turningBin(s, [[busy(s)], [busy(s)], [idle(s)]])
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(20_000) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(out.status, 0, out.stdout + out.stderr)
+    assert.equal(head(out), 'SÛR')
+    assert.match(out.stdout, /session : abc12345, au repos .* arrêt : claude stop 'abc12345'/)
+    assert.match(out.stdout, /fusion : worktree-groupe-essai-a est entièrement dans main \(vérifié\)/)
+    assert.equal(last(out), nextStep('SÛR', false, 'idle'))
+    assert.equal(turning.calls(), 4, 'deux lectures occupée, puis deux au repos (le repos confirmé par une seconde lecture)')
+    intact(s)
+  }))
+
+test('--avec-rm : un repos d’un instant (la session de nouveau occupée à la lecture suivante) ne rend jamais SÛR ; un seul repos vu à la fin de l’attente : ATTENDRE, sans claude stop', () =>
+  within(s => {
+    // Occupée, au repos un instant, de nouveau occupée, puis au repos pour de bon : SÛR seulement sur les deux dernières lectures.
+    let turning = turningBin(s, [[busy(s)], [idle(s)], [busy(s)], [idle(s)]])
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(20_000) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(out.status, 0, out.stdout + out.stderr)
+    assert.equal(head(out), 'SÛR')
+    assert.equal(turning.calls(), 5, 'le repos d’un instant n’a pas suffi : deux lectures au repos de suite')
+    // Au repos un instant puis occupée jusqu'à la fin de l'attente : ATTENDRE, sans claude stop.
+    rmSync(join(s.root, 'calls.log'))
+    turning = turningBin(s, [[busy(s)], [idle(s)], [busy(s)]])
+    const flick = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(600) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(flick.status, 3, flick.stdout)
+    assert.match(head(flick), /^ATTENDRE : /)
+    assert.doesNotMatch(flick.stdout, /claude stop/)
+    // Un seul repos vu, la lecture qui le montre finie après l'attente (elle prend 1 s pour 300 ms d'attente) :
+    // ATTENDRE, sans claude stop, sans seconde lecture.
+    rmSync(join(s.root, 'calls.log'))
+    turning = turningBin(s, [[busy(s)], [idle(s)]], 2)
+    const once = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(300) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(once.status, 3, once.stdout)
+    assert.match(head(once), /^ATTENDRE : la session vient d’être vue au repos, sans seconde lecture dans le même état avant la fin de l’attente \(300 ms\)/)
+    assert.equal(turning.calls(), 2)
+    assert.doesNotMatch(once.stdout, /claude stop/)
+    intact(s)
+  }))
+
+test('--avec-rm : le worktree déjà retiré, une session encore lancée dedans ne reçoit claude stop qu’au repos sur deux lectures de suite, comme SÛR', () =>
+  within(s => {
+    git(s.repo, 'worktree', 'remove', s.wt)
+    // Au repos un instant puis de nouveau occupée : ATTENDRE, jamais DÉJÀ RETIRÉ avec claude stop.
+    let turning = turningBin(s, [[busy(s)], [idle(s)], [busy(s)]])
+    const flick = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(600) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(flick.status, 3, flick.stdout)
+    assert.doesNotMatch(flick.stdout, /claude stop/)
+    // Au repos sur deux lectures de suite : DÉJÀ RETIRÉ et sa ligne claude stop.
+    rmSync(join(s.root, 'calls.log'))
+    turning = turningBin(s, [[busy(s)], [idle(s)]])
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(20_000) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(out.status, 0, out.stdout)
+    assert.equal(head(out), 'DÉJÀ RETIRÉ')
+    assert.match(out.stdout, /arrêt : claude stop 'abc12345'/)
+    assert.equal(turning.calls(), 3, 'une lecture occupée, puis deux au repos')
+  }))
+
+test('--avec-rm : le worktree déjà retiré, une session occupée qui s’arrête pendant l’attente rend DÉJÀ RETIRÉ (code 0), sans claude stop, comme avant l’attente', () =>
+  within(s => {
+    git(s.repo, 'worktree', 'remove', s.wt)
+    s.agents([], [stopped(s)])
+    const turning = turningBin(s, [[busy(s)], []])
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(20_000) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(out.status, 0, out.stdout)
+    assert.equal(head(out), 'DÉJÀ RETIRÉ')
+    assert.match(out.stdout, /session : déjà arrêtée/)
+    assert.doesNotMatch(out.stdout, /claude stop/)
+    assert.equal(turning.calls(), 3, 'une lecture occupée, puis deux lectures où elle est arrêtée')
+  }))
+
+test('--avec-rm : une relecture des sessions qui échoue pendant l’attente est provisoire : la relecture continue, puis ATTENDRE (code 3), comme avant l’attente, sans claude stop', () =>
+  within(s => {
+    const turning = turningBin(s, [[busy(s)], null])
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(1_500) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(out.status, 3, out.stdout)
+    assert.match(head(out), /^ATTENDRE : pendant l’attente du repos de la session \(1500 ms\), la dernière lecture a rendu « ÉCHEC : claude agents --json a échoué/)
+    assert.doesNotMatch(out.stdout, /claude stop/)
+    assert.ok(turning.calls() >= 3, 'la relecture a continué après la lecture ratée')
+    intact(s)
+  }))
+
+test('--avec-rm : pendant l’attente, chaque lecture refait toutes les vérifications ; un fichier laissé par la session à son dernier tour n’est qu’un ARRÊT provisoire, puis ATTENDRE à la fin de l’attente', () =>
+  within(s => {
+    // À la deuxième lecture, la session (encore occupée) écrit un fichier non suivi dans son worktree, puis passe au repos.
+    const turning = turningBin(s, [[busy(s)], [busy(s)], [idle(s)]], 0, { at: 2, file: join(s.wt, 'brouillon.txt') })
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(1_500) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(out.status, 3, out.stdout)
+    assert.match(head(out), /^ATTENDRE : pendant l’attente du repos de la session \(1500 ms\), la dernière lecture a rendu « ARRÊT : l'arbre du worktree porte des fichiers modifiés ou non suivis : brouillon\.txt/)
+    assert.doesNotMatch(out.stdout, /claude stop/)
+    intact(s)
+  }))
+
+test('--avec-rm : les deux lectures au repos sont dans le même état de session : une lecture « absente » suivie d’une « au repos » ne suffit pas', () =>
+  within(s => {
+    const turning = turningBin(s, [[busy(s)], [], [idle(s)]])
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(20_000) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(out.status, 0, out.stdout)
+    assert.match(out.stdout, /arrêt : claude stop 'abc12345'/)
+    assert.equal(turning.calls(), 4, 'occupée, absente, puis deux lectures au repos')
+  }))
+
+test('la consigne de fermeture donne la durée de l’attente du repos du script, et un délai qui couvre le pire cas (une lecture, l’attente, puis une relecture de deux appels de 60 s)', () => {
+  const s = restWaitMs(null) / 1000
+  const m = /timeout de l’outil Bash : (\d+) ; il peut attendre (\d+) s le repos de la session/.exec(CLOSING)
+  assert.ok(m, 'REST_TIMEOUT dans closing.ts')
+  assert.equal(Number(m[2]), s)
+  assert.ok(Number(m[1]) >= 2 * 60_000 + restWaitMs(null) + 60_000, `${m[1]} ms couvre une lecture, l’attente et une relecture de deux appels`)
+})
+
+test('--avec-rm, avant l’arrêt : une session toujours occupée après l’attente rend ATTENDRE (code 3), sans rien arrêter ni retirer ; l’attente est bornée', () =>
+  within(s => {
+    const turning = turningBin(s, [[busy(s)]])
+    const started = Date.now()
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(1_500) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(out.status, 3, out.stdout)
+    assert.match(head(out), /^ATTENDRE : la session "abc12345" n'est pas montrée au repos .* \(toujours occupée après 1500 ms d’attente\)/)
+    assert.equal(last(out), nextStep('ATTENDRE', false))
+    assert.doesNotMatch(out.stdout, /claude stop|git worktree remove/)
+    assert.ok(turning.calls() >= 2, 'la session a été relue pendant l’attente')
+    assert.ok(Date.now() - started >= 1_500, 'le script a attendu')
+    assert.ok(Date.now() - started < 10_000, 'l’attente est bornée')
+    intact(s)
+  }))
+
+// Une session d'arrière-plan finie qui reste listée "status": "idle", "state": "working" (vu les 23 et 25/11/2026) : la
+// fermeture n'arrête rien d'elle-même ; seule sa ligne « suite » dit ce qu'elle voit et fait demander l'accord pour claude stop.
+const frozen = s => ({ ...idle(s), kind: 'background', status: 'idle', state: 'working' })
+const FROZEN_STEP = /^suite : n’arrête rien de toi-même, ne retire rien : .*"status": "idle", "state": "working".* lectures, une pause d’au moins 0,1 s entre deux .*pendant 1,5 s d’attente .*claude stop 'abc12345'.*question bloquante sur ce groupe.*--apres-arret/
+
+test('--avec-rm : une session montrée idle et working, figée pendant toute l’attente, rend ATTENDRE (code 3) sans rien arrêter ; seule la ligne « suite » propose claude stop, avec l’accord de la personne', () =>
+  within(s => {
+    const turning = turningBin(s, [[frozen(s)]])
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(1_500) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(out.status, 3, out.stdout)
+    assert.match(head(out), /^ATTENDRE : la session "abc12345" n'est pas montrée au repos \(status "idle", state "working"\) .* \(toujours occupée après 1500 ms d’attente\)$/)
+    assert.match(last(out), FROZEN_STEP)
+    // claude stop n'est imprimé que dans cette ligne, jamais une commande de retrait ni de suppression.
+    assert.deepEqual(out.stdout.split('\n').filter(l => l.includes('claude stop')), [last(out)])
+    assert.doesNotMatch(out.stdout, /git worktree remove|claude rm|branch -d/)
+    assert.ok(turning.calls() >= 2, 'la session a été relue pendant l’attente')
+    intact(s)
+    // Le worktree déjà retiré, la session encore lancée dedans et figée : la même ligne.
+    git(s.repo, 'worktree', 'remove', s.wt)
+    rmSync(join(s.root, 'calls.log'))
+    const gone = runEnv(s, { FLOW_BOARD_CLAUDE: turningBin(s, [[frozen(s)]]).bin, ...REPOS(1_500) }, '--session', 'abc12345', '--avec-rm')
+    assert.equal(gone.status, 3, gone.stdout)
+    assert.match(last(gone), FROZEN_STEP)
+  }))
+
+test('--avec-rm : un champ qui change pendant l’attente, une lecture d’un autre état ou une session qui n’est pas d’arrière-plan gardent la ligne « suite » d’aujourd’hui, sans claude stop', () =>
+  within(s => {
+    const cases = [
+      ['un autre pid dès la deuxième lecture', [[frozen(s)], [{ ...frozen(s), pid: 4343 }]]],
+      // La première et la dernière lecture identiques ne suffisent pas : une seule lecture du milieu autre casse le constat.
+      ['un autre pid à une lecture du milieu seulement', [[frozen(s)], [{ ...frozen(s), pid: 4343 }], [frozen(s)]]],
+      ['un autre startedAt à une lecture du milieu seulement', [[frozen(s)], [frozen(s)], [{ ...frozen(s), startedAt: 1 }], [frozen(s)]]],
+      ['occupée au début, figée ensuite', [[busy(s)], [frozen(s)]]],
+      ['une lecture ratée au milieu', [[frozen(s)], null, [frozen(s)]]],
+      ['une session interactive', [[{ ...frozen(s), kind: 'interactive' }]]],
+      ['sans kind', [[{ ...frozen(s), kind: undefined }]]],
+    ]
+    for (const [what, seq] of cases) {
+      if (existsSync(join(s.root, 'calls.log'))) rmSync(join(s.root, 'calls.log'))
+      const turning = turningBin(s, seq)
+      // Une attente assez longue pour que chaque lecture de la suite ait lieu, même sur un poste chargé.
+      const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(seq.length > 2 ? 4_000 : 1_500) }, '--session', 'abc12345', '--avec-rm')
+      assert.ok(turning.calls() >= seq.length, `${what} : ${turning.calls()} lectures`)
+      assert.equal(out.status, 3, `${what} : ${out.stdout}`)
+      assert.equal(last(out), nextStep('ATTENDRE', false), what)
+      assert.doesNotMatch(out.stdout, /claude stop/, what)
+    }
+    intact(s)
+  }))
+
+test('sans --avec-rm, ou après l’arrêt, une session figée garde l’ATTENDRE d’aujourd’hui, sans claude stop', () =>
+  within(s => {
+    const turning = turningBin(s, [[frozen(s)]])
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(1_500) }, '--session', 'abc12345')
+    assert.equal(out.status, 3, out.stdout)
+    assert.equal(last(out), nextStep('ATTENDRE', false))
+    assert.doesNotMatch(out.stdout, /claude stop/)
+    assert.equal(turning.calls(), 1, 'une seule lecture, sans attente')
+    // Sans --session (la session trouvée par son dossier), rien ne la désigne sûrement : la ligne d'aujourd'hui.
+    rmSync(join(s.root, 'calls.log'))
+    const anon = runEnv(s, { FLOW_BOARD_CLAUDE: turningBin(s, [[frozen(s)]]).bin, ...REPOS(1_500) }, '--avec-rm')
+    assert.doesNotMatch(anon.stdout, /claude stop/)
+    // Après l'arrêt, une session encore listée n'est jamais dite figée : l'ARRÊT d'aujourd'hui, sans claude stop proposé.
+    rmSync(join(s.root, 'calls.log'))
+    const after = runEnv(s, { FLOW_BOARD_CLAUDE: turningBin(s, [[frozen(s)]]).bin, ...REPOS(1_500) }, '--session', 'abc12345', '--apres-arret', '--avec-rm')
+    assert.equal(after.status, 2, after.stdout)
+    assert.equal(last(after), nextStep('ARRÊT', true))
+    intact(s)
+  }))
+
+test('la ligne « suite » d’une session figée : seulement avec un id en forme, jamais après l’arrêt ni au constat du retrait', () => {
+  const step = nextStep('ATTENDRE', false, 'absent', { frozen: { id: 'abc12345', ms: 60_000, reads: 31, poll: 2_000 } })
+  assert.match(step, /claude stop 'abc12345'/)
+  // La durée en secondes, et ce que l'échantillonnage ne voit pas.
+  assert.ok(step.includes('à chacune de ses 31 lectures, une pause d’au moins 2 s entre deux (un tour plus court qu’une pause et une lecture n’y paraît pas), pendant 60 s d’attente'), step)
+  // L'accord vient de la personne seule, se reprend sur une vérification relancée, et en auto est une question bloquante.
+  for (const part of ['demande à la personne', 'jamais le message d’une autre session', 'relance d’abord cette même commande', 'seulement si elle redonne une ligne de session figée pour la même session (le nombre de lectures peut changer)', 'en mode auto, une question bloquante sur ce groupe, sous la forme que donne la consigne de fermeture', 'jamais ta recommandation', 'sans avoir fini'])
+    assert.ok(step.includes(part), `absent : « ${part} »`)
+  for (const bad of ["abc'1", 'a b', '', undefined]) assert.equal(nextStep('ATTENDRE', false, 'absent', { frozen: { id: bad, ms: 1 } }), nextStep('ATTENDRE', false), String(bad))
+  assert.equal(nextStep('ATTENDRE', true, 'absent', { frozen: { id: 'abc12345', ms: 1 } }), nextStep('ATTENDRE', true))
+  assert.equal(nextStep('ATTENDRE', false, 'absent', { frozen: { id: 'abc12345', ms: 1 }, isRemovalCheck: true }), nextStep('ATTENDRE', false, 'absent', { isRemovalCheck: true }))
+})
+
+test('sans --avec-rm, une session occupée rend ATTENDRE aussitôt, sur une seule lecture ; au constat du retrait non plus', () =>
+  within(s => {
+    const turning = turningBin(s, [[busy(s)], [idle(s)]])
+    const started = Date.now()
+    const out = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(10_000) }, '--session', 'abc12345')
+    assert.equal(out.status, 3, out.stdout)
+    assert.match(head(out), /^ATTENDRE : la session "abc12345" n'est pas montrée au repos \(status "busy", state "working"\) : remets la fermeture à plus tard$/)
+    assert.equal(turning.calls(), 1, 'une seule lecture des sessions')
+    assert.ok(Date.now() - started < 5_000, 'aucune attente')
+    // Le constat du retrait (la ligne « en une fois ») n'attend jamais : son worktree encore là, la session occupée fait ATTENDRE aussitôt.
+    rmSync(join(s.root, 'calls.log'))
+    const check = runEnv(s, { FLOW_BOARD_CLAUDE: turning.bin, ...REPOS(10_000) }, '--session', 'abc12345', '--constat-retrait', '--avec-rm')
+    assert.equal(check.status, 3, check.stdout)
+    assert.equal(turning.calls(), 1, 'une seule lecture au constat')
+    intact(s)
+  }))
+
+test('l’attente du repos ne fait que raccourcir : un entier de millisecondes au plus égal à 60 000, toute autre valeur ignorée', () => {
+  assert.equal(restWaitMs(null), 60_000)
+  assert.equal(restWaitMs('300'), 300)
+  assert.equal(restWaitMs('0'), 0)
+  assert.equal(restWaitMs('9999999'), 60_000)
+  for (const bad of ['abc', '-5', '1.5', '', ' 300', '300ms', '１２']) assert.equal(restWaitMs(bad), 60_000, JSON.stringify(bad))
 })
 
 test('après l’attente, tout se relit : un fichier laissé par la session pendant qu’elle finit de s’arrêter fait ARRÊT', () =>

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -364,6 +365,339 @@ class CitationsTest(Depot):
         text = f"Titre.\n\nLa série 1\nde `{CITED}` : « rien\nde tel ».\n"
         wrong, _, _ = renvois.check_citations(text, "t.md", self.repo, renvois.tracked(self.repo), {})
         self.assertEqual([(first, last) for first, last, _, _ in wrong], [(3, 5)])
+
+
+class BlocDecisionsTest(Depot):
+    """Le bloc des tickets « Décisions, mot pour mot (`<chemin>/DECISIONS.md`) : » et sa liste
+    « - Série <n>[, <suite>] : « … » », le chemin hérité de l'en-tête."""
+
+    def setUp(self):
+        super().setUp()
+        (self.repo / "travail/essai").mkdir(parents=True)
+        (self.repo / CITED).write_text(DECISIONS, encoding="utf-8")
+        git(self.repo, "add", CITED)
+
+    def bloc(self, *lines, path=CITED):
+        return (f"Spec : `travail/essai/spec.md`. Décisions, mot pour mot (`{path}`) :\n\n"
+                + "".join(f"{line}\n" for line in lines))
+
+    def test_un_bloc_juste_passe_guillemets_imbriques_gardes(self):
+        code, out = self.run_on(self.bloc("- Série 1 : « le compte rendu attend »",
+                                          "- Série 2, Q9 (accepté, série 2) : « la reprise « de nuit » refuse ce cas »",
+                                          "- Série 1, INV-09 : « elle n'emploie jamais `git branch -D` ni `--force` »"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 citation(s) de décisions fausse(s), 0 refusée(s) non lue(s), sur 3 relue(s)", out)
+        self.assertNotIn("aucune citation relue", out)
+
+    def test_une_phrase_fausse_echoue_et_nomme_sa_ligne(self):
+        code, out = self.run_on(self.bloc("- Série 1 : « le compte rendu attend »",
+                                          "- Série 2 : « le compte rendu attend »"))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"ticket.md:4 : « Série 2 » du bloc de `{CITED}` : citation absente : « le compte rendu "
+                      f"attend » n'est pas dans la série 2 de {CITED}", out)
+        self.assertIn("1 citation(s) de décisions fausse(s), 0 refusée(s) non lue(s), sur 2 relue(s)", out)
+
+    def test_une_serie_absente_echoue(self):
+        code, out = self.run_on(self.bloc("- Série 3 : « rien »"))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"ticket.md:3 : « Série 3 » du bloc de `{CITED}` : absent : série 3 n'est pas dans {CITED}", out)
+
+    def test_un_chemin_d_en_tete_refuse_n_est_pas_ouvert(self):
+        (self.repo / "travail/libre").mkdir()
+        (self.repo / "travail/libre/DECISIONS.md").write_text(DECISIONS, encoding="utf-8")
+        for path, reason in {"travail/libre/DECISIONS.md": "non suivi par git",
+                             "travail/../travail/essai/DECISIONS.md": "segment « .. »",
+                             f"{self.repo}/{CITED}": "chemin absolu"}.items():
+            with self.subTest(path=path):
+                with mock.patch.object(renvois, "read_cited", wraps=renvois.read_cited) as read:
+                    code, out = self.run_on(self.bloc("- Série 3 : « rien »", path=path))
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"refusé, non lu ({reason})", out)
+                self.assertIn("0 citation(s) de décisions fausse(s), 1 refusée(s) non lue(s), sur 1 relue(s)", out)
+                # Rien n'a été vérifié : la ligne à part le dit, même quand le compte des relues n'est pas 0.
+                self.assertIn("aucune citation relue", out)
+                self.assertEqual(read.call_args_list, [], "un fichier de décisions refusé n'est jamais ouvert")
+
+    def test_une_ligne_sans_serie_ou_sans_phrase_est_dite_non_relue_sans_echec(self):
+        code, out = self.run_on(self.bloc("- Série 1 : « le compte rendu attend »",
+                                          "- Série 2, sans phrase citée",
+                                          "- Q9 : « la reprise « de nuit » refuse ce cas »"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("ticket.md:4 : « - Série 2, sans phrase citée » du bloc de "
+                      f"`{CITED}` : non relue (pas de la forme « - Série <n> : « … » »)", out)
+        self.assertIn("ticket.md:5 : « - Q9 : « la reprise « de nuit » refuse ce cas » » du bloc de "
+                      f"`{CITED}` : non relue (pas de la forme « - Série <n> : « … » »)", out)
+        self.assertIn("sur 1 relue(s)", out)
+        self.assertIn("2 ligne(s) du bloc des décisions non relue(s)", out)
+
+    def test_la_liste_finit_a_la_premiere_ligne_qui_n_est_pas_une_puce(self):
+        code, out = self.run_on(self.bloc("- Série 1 : « le compte rendu attend »", "",
+                                          "Zone sensible : non", "", "- Série 3 : « rien »"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("sur 1 relue(s)", out)
+        # Un en-tête qui n'est pas en fin de paragraphe n'ouvre pas de bloc.
+        code, out = self.run_on(f"Décisions, mot pour mot (`{CITED}`) : voir plus bas.\n\n- Série 3 : « rien »\n")
+        self.assertEqual(code, 0, out)
+
+    def test_un_sous_titre_de_niveau_2_ne_clot_pas_la_serie(self):
+        # Comme `decisions.py` : seule la série suivante clôt une série, ses sous-titres en font partie.
+        (self.repo / CITED).write_text(DECISIONS.replace("## Série 2", "## Tranché en auto\n\nA4 : « sous le sous-titre ».\n\n## Série 2"),
+                                       encoding="utf-8")
+        code, out = self.run_on(self.bloc("- Série 1, A4 : « sous le sous-titre »") + "\n"
+                                + f"Et la série 1 de `{CITED}` : « sous le sous-titre ».\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 citation(s) de décisions fausse(s), 0 refusée(s) non lue(s), sur 2 relue(s)", out)
+        # La phrase n'est pas dans la série suivante.
+        code, out = self.run_on(self.bloc("- Série 2 : « sous le sous-titre »"))
+        self.assertEqual(code, 1, out)
+
+    def test_une_puce_qui_nomme_son_fichier_se_juge_contre_lui_une_fois(self):
+        (self.repo / "travail/autre").mkdir()
+        (self.repo / "travail/autre/DECISIONS.md").write_text("# Autre\n\n## Série 5 — X\n\n« ailleurs ».\n",
+                                                             encoding="utf-8")
+        git(self.repo, "add", "travail/autre/DECISIONS.md")
+        code, out = self.run_on(self.bloc("- Série 5 de `travail/autre/DECISIONS.md` : « ailleurs »",
+                                          "- Série 1 : « le compte rendu attend »"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("sur 2 relue(s)", out)
+        # Fausse, elle échoue contre son propre fichier.
+        code, out = self.run_on(self.bloc("- Série 5 de `travail/autre/DECISIONS.md` : « le compte rendu attend »"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("n'est pas dans la série 5 de travail/autre/DECISIONS.md", out)
+        # Une citation plus loin dans la suite ne fait pas de la puce une citation ordinaire.
+        code, out = self.run_on(self.bloc("- Série 1 (cf. série 5 de `travail/autre/DECISIONS.md`) : « phrase fausse »"))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"« Série 1 » du bloc de `{CITED}` : citation absente : « phrase fausse »", out)
+
+    def test_chaque_phrase_d_une_puce_qui_nomme_son_fichier_est_relue(self):
+        (self.repo / "travail/autre").mkdir()
+        (self.repo / "travail/autre/DECISIONS.md").write_text("# Autre\n\n## Série 5 — X\n\n« ailleurs ».\n",
+                                                             encoding="utf-8")
+        git(self.repo, "add", "travail/autre/DECISIONS.md")
+        code, out = self.run_on(self.bloc("- Série 5 de `travail/autre/DECISIONS.md` : « ailleurs » ; « inventée »"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("citation absente : « inventée » n'est pas dans la série 5 de travail/autre/DECISIONS.md", out)
+        self.assertIn("sur 2 relue(s)", out)
+
+    def test_une_citation_dans_la_suite_d_une_puce_n_est_pas_jugee_deux_fois(self):
+        code, out = self.run_on(self.bloc("- Série 1, reprise de Q9 de `travail/b/DECISIONS.md` : « le compte rendu attend »"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("sur 1 relue(s)", out)
+
+    def test_une_paraphrase_sur_deux_lignes_ne_clot_pas_la_liste(self):
+        code, out = self.run_on(self.bloc("- Série 1 résumée", "sur deux lignes", "- Série 1 : « faux »"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("citation absente : « faux »", out)
+
+    def test_une_seconde_phrase_qui_ne_se_ferme_pas_est_dite_non_relue(self):
+        code, out = self.run_on(self.bloc("- Série 1 : « le compte rendu attend » ; « faux sans fin"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("non relue (une phrase citée ne se ferme pas)", out)
+        self.assertIn("sur 1 relue(s)", out)
+
+    def test_un_bloc_de_code_en_retrait_ne_clot_pas_la_liste(self):
+        code, out = self.run_on(self.bloc("- Série 1 : « le compte rendu attend »", "", "  ```", "  exemple", "  ```",
+                                          "", "- Série 1 : « faux »"))
+        self.assertEqual(code, 1, out)
+
+    def test_une_ligne_collee_qui_n_est_pas_une_puce_ou_un_bloc_de_code_clot_la_liste(self):
+        code, out = self.run_on(self.bloc("- Série 1 : « le compte rendu attend »", "Critères :",
+                                          "- Série 3 : « rien »"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("sur 1 relue(s)", out)
+        code, out = self.run_on(self.bloc("- Série 1 : « le compte rendu attend »", "```", "exemple", "```",
+                                          "- Série 3 : « rien »"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("sur 1 relue(s)", out)
+
+    def test_chaque_phrase_citee_d_une_puce_est_relue(self):
+        code, out = self.run_on(self.bloc("- Série 1 : « le compte rendu attend » ; « INV-09 et FERM-0 tiennent »"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("sur 2 relue(s)", out)
+        code, out = self.run_on(self.bloc("- Série 1 : « le compte rendu attend » ; « une phrase fausse »"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("citation absente : « une phrase fausse »", out)
+
+    def test_une_suite_qui_porte_des_guillemets_est_relue(self):
+        code, out = self.run_on(self.bloc("- Série 2 (réponse de Mathis, « a ») : « la reprise « de nuit » refuse ce cas »"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("sur 1 relue(s)", out)
+
+    def test_aucune_citation_relue_se_dit_a_part(self):
+        code, out = self.run_on("Rien à relire ici.\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("aucune citation relue", out)
+
+    def test_le_chemin_de_l_en_tete_n_est_passe_a_aucune_commande(self):
+        calls = []
+        real = subprocess.run
+
+        def spy(args, **kw):
+            calls.append(list(args))
+            return real(args, **kw)
+
+        with mock.patch.object(renvois.subprocess, "run", spy):
+            code, out = self.run_on(self.bloc("- Série 1 : « x »") + "\n"
+                                    + self.bloc("- Série 1 : « x »", path="x;rm$(id)/DECISIONS.md"))
+        self.assertEqual(calls, [["git", "ls-files", "-z"]])
+        self.assertIn("du bloc de `x;rm$(id)/DECISIONS.md` : refusé, non lu (non suivi par git)", out)
+
+    def test_une_ligne_du_bloc_va_de_l_en_tete_a_la_fin_de_sa_phrase(self):
+        # Le hook relit une puce quand son en-tête change : sa plage part de l'en-tête.
+        text = "Titre.\n\n" + self.bloc("- Série 3 : « rien", "  de tel »")
+        wrong, _, _ = renvois.check_citations(text, "t.md", self.repo, renvois.tracked(self.repo), {})
+        self.assertEqual([(first, last) for first, last, _, _ in wrong], [(3, 6)])
+
+
+class NomsTest(Depot):
+    """Les paires « `nom` (`chemin`) » : le nom paraît en mot entier dans le fichier cité."""
+
+    def test_un_nom_present_passe_et_se_compte_a_part(self):
+        code, out = self.run_on("La fonction `premier` (`src/code.py`) et `second()` (`src/code.py`).\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 nom(s) absent(s), 0 non lu(s), sur 2 relu(s)", out)
+        self.assertNotIn("noms : aucun relu", out)
+
+    def test_un_nom_absent_echoue(self):
+        code, out = self.run_on("Puis `troisieme` (`src/code.py`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("ticket.md:1 : « `troisieme` (`src/code.py`) » : absent : troisieme n'est pas dans src/code.py", out)
+        self.assertIn("1 nom(s) absent(s), 0 non lu(s), sur 1 relu(s)", out)
+
+    def test_un_chemin_refuse_est_non_lu_sans_echec_et_n_est_pas_ouvert(self):
+        for path, reason in {"src/libre.py": "non suivi par git", "../dehors.py": "segment « .. »",
+                             "/etc/passwd.py": "chemin absolu"}.items():
+            with self.subTest(path=path):
+                with mock.patch.object(renvois, "read_cited", wraps=renvois.read_cited) as read:
+                    code, out = self.run_on(f"La fonction `premier` (`{path}`).\n")
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"« `premier` (`{path}`) » : non lu ({reason})", out)
+                self.assertEqual(read.call_args_list, [])
+                self.assertIn("noms : aucun relu", out)
+
+    def test_un_second_terme_qui_n_est_pas_un_chemin_ou_un_renvoi_est_ignore(self):
+        code, out = self.run_on("Le champ `step` (`facts`), `x` (`coordinate.close`), la fonction `premier` (`src/code.py:3`).\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 nom(s) absent(s), 0 non lu(s), sur 0 relu(s)", out)
+        self.assertIn("sur 1 relu(s)", out)  # le renvoi, toujours relu comme avant
+
+
+class RecherchesTest(Depot):
+    """Les recherches citées (`grep -c … — <n>`) d'une ligne « Recherche : » ou « Tests qui lisent la
+    fonction : », recomptées par le script lui-même."""
+
+    def test_un_compte_juste_passe(self):
+        code, out = self.run_on('Recherche : `grep -c "def " src/code.py` — 2 déclarations.\n')
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 recherche(s) au compte différent, 0 non relue(s), sur 1 relue(s)", out)
+        self.assertNotIn("recherches : aucun relu", out)
+
+    def test_un_compte_different_est_dit_a_relancer(self):
+        code, out = self.run_on('Tests qui lisent la fonction : `grep -c "pass" src/code.py` — 3.\n')
+        self.assertEqual(code, 1, out)
+        self.assertIn('ticket.md:1 : `grep -c "pass" src/code.py` : src/code.py : compte différent : écrit 3, lu 2 ; '
+                      "à relancer, le fichier a peut-être changé depuis", out)
+
+    def test_deux_fichiers_un_compte_chacun(self):
+        git(self.repo, "add", "src/libre.py")
+        code, out = self.run_on('Recherche : `grep -c "premier" src/code.py src/libre.py` — 1 et 1.\n')
+        self.assertEqual(code, 0, out)
+        code, out = self.run_on('Recherche : `grep -c "premier" src/code.py src/libre.py` — 1 et 2.\n')
+        self.assertEqual(code, 1, out)
+        self.assertIn("src/libre.py : compte différent : écrit 2, lu 1", out)
+
+    def test_les_modes_simple_etendu_et_litteral(self):
+        for cmd, count in (('grep -c "premier\\|second" src/code.py', 2), ('grep -c -E "premier|second" src/code.py', 2),
+                           ('grep -c -F "premier|second" src/code.py', 0), ('grep -c "pass$" src/code.py', 2),
+                           ('grep -c -E "^def (premier|second)\\(\\)" src/code.py', 2),
+                           ('grep -c "^def \\(premier\\|second\\)()" src/code.py', 2), ('grep -c -F "()" src/code.py', 2)):
+            with self.subTest(cmd=cmd):
+                code, out = self.run_on(f"Recherche : `{cmd}` — {count}.\n")
+                self.assertEqual(code, 0, out)
+                self.assertIn("sur 1 relue(s)", out)
+
+    def test_une_forme_que_le_script_ne_lit_pas_est_non_relue_sans_echec(self):
+        for cmd in ('grep -rc "premier" src', 'grep -c "premier" src/*.py', 'grep -c -i "premier" src/code.py',
+                    'grep -c "premier" src/code.py | wc -l', 'grep -c "\\(a\\)\\1" src/code.py',
+                    'grep -c -E "(a+)+" src/code.py', 'grep -c "[[:alpha:]]" src/code.py',
+                    'grep -c "premier" src/libre.py', 'grep -c "premier" ../dehors.py'):
+            with self.subTest(cmd=cmd):
+                code, out = self.run_on(f"Recherche : `{cmd}` — 1.\n")
+                self.assertEqual(code, 0, out)
+                self.assertIn("non relue (", out)
+                self.assertIn("recherches : aucun relu", out)
+
+    def test_un_motif_qui_ferait_exploser_le_temps_est_non_relu_sans_attendre(self):
+        (self.repo / "src/long.md").write_text("a" * 40 + "\n" + "a" * 200_000 + "\n", encoding="utf-8")
+        git(self.repo, "add", "src/long.md")
+        known = renvois.tracked(self.repo)
+        chain = "(a|a)" * 60 + "b"
+        for cmd in ('grep -c -E "(a|a)*b" src/long.md', 'grep -c "\\(a\\|aa\\)*b" src/long.md',
+                    'grep -c -E ".*.*.*.*y" src/long.md', f'grep -c -E "{chain}" src/long.md',
+                    'grep -c -E "(a|a)(a|a)(a|a)(a|a)(a|a)(a|a)(a|a)(a|a)(a|a)b" src/long.md',
+                    'grep -c -E "v\\d" src/long.md', 'grep -c -E "(?i)a" src/long.md'):
+            with self.subTest(cmd=cmd[:40]):
+                # Le recompte seul est chronométré (sans le lancement de git ls-files) : refusé d'avance.
+                began = time.monotonic()
+                wrong, skipped, seen = renvois.check_searches(f"Recherche : `{cmd}` — 0.\n", "t.md", self.repo, known, {})
+                self.assertLess(time.monotonic() - began, 0.5)
+                self.assertEqual((wrong, seen), ([], 0))
+                self.assertIn("non relue (", skipped[0][2])
+
+    def test_les_formes_que_les_grep_lisent_autrement_sont_non_relues(self):
+        (self.repo / "src/mots.md").write_text("alpha\nbeta\n<word> ici\nword ici\n", encoding="utf-8")
+        git(self.repo, "add", "src/mots.md")
+        for cmd in ('grep -c "^alpha\\|^beta" src/mots.md', 'grep -c "\\<word\\>" src/mots.md',
+                    'grep -c -E "\\<word\\>" src/mots.md', 'grep -c "a$#" src/mots.md',
+                    'grep -c "word\n  ici" src/mots.md'):
+            with self.subTest(cmd=cmd):
+                code, out = self.run_on(f"Recherche : `{cmd}` — 2.\n")
+                self.assertEqual(code, 0, out)
+                self.assertIn("non relue (", out)
+
+    def test_une_paire_vers_un_fichier_suivi_sans_dossier_ni_extension_connue_est_relue(self):
+        (self.repo / ".gitignore").write_text("*.log\n", encoding="utf-8")
+        git(self.repo, "add", ".gitignore")
+        code, out = self.run_on("La règle `motif` (`.gitignore`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("absent : motif n'est pas dans .gitignore", out)
+
+    def test_une_ligne_recherche_au_milieu_d_un_paragraphe_ou_en_gras_est_relue(self):
+        for text in ('Zone sensible : oui\nRecherche : `grep -c "pass" src/code.py` — 3.\n',
+                     '**Recherche** (25/11/2026) : `grep -c "pass" src/code.py` — 3.\n'):
+            with self.subTest(text=text[:20]):
+                code, out = self.run_on(text)
+                self.assertEqual(code, 1, out)
+                self.assertIn("compte différent : écrit 3, lu 2", out)
+
+    def test_les_blancs_du_motif_et_les_substitutions(self):
+        (self.repo / "src/blancs.md").write_text("if  x\nif x\n", encoding="utf-8")
+        git(self.repo, "add", "src/blancs.md")
+        code, out = self.run_on('Recherche : `grep -c "if  x" src/blancs.md` — 1.\n')
+        self.assertEqual(code, 0, out)
+        self.assertIn("sur 1 relue(s)", out)
+        code, out = self.run_on('Recherche : `grep -c "$HOME" src/blancs.md` — 0.\n')
+        self.assertEqual(code, 0, out)
+        self.assertIn("non relue (commande que le shell lirait autrement", out)
+
+    def test_un_recompte_trop_long_est_non_relu(self):
+        with mock.patch.object(renvois, "SEARCH_SECONDS", -1):
+            code, out = self.run_on('Recherche : `grep -c "def" src/code.py` — 5.\n')
+        self.assertEqual(code, 0, out)
+        self.assertIn("non relue (recompte de plus de", out)
+
+    def test_aucune_commande_ne_recoit_un_texte_du_ticket(self):
+        calls = []
+        real = subprocess.run
+
+        def spy(args, **kw):
+            calls.append(list(args))
+            return real(args, **kw)
+
+        with mock.patch.object(renvois.subprocess, "run", spy):
+            self.run_on('Recherche : `grep -c "def" src/code.py` — 2 ; `grep -c "x;rm -rf y" src/code.py` — 0.\n'
+                        "Et `premier` (`src/code.py`).\n")
+        self.assertEqual(calls, [["git", "ls-files", "-z"]])
 
 
 class FixTest(Depot):

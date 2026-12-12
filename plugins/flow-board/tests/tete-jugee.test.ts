@@ -4,7 +4,8 @@ import { cooStatement, statementText, type CooRoadmap, type CooSetAside } from '
 import type { ToClose } from '../hooks/discussions.ts'
 import { emptyBoard } from '../hooks/model.ts'
 import type { Run } from '../types'
-import { freshOf, headedStatement, headVerdict, isGleanDue, tidyUpOf, toCopyOf, type GleanDue, type HeadFresh, type RangementState } from '../hooks/rangement.ts'
+import { stepDue } from '../hooks/pas-a-pas.ts'
+import { closeTaskText, freshOf, headedStatement, headVerdict, isGleanDue, tidyUpOf, toCopyOf, type GleanDue, type HeadFresh, type RangementState } from '../hooks/rangement.ts'
 import { headedNow, headSnapshot, holdSeat, judgeHead, liftPostponed, postponeMission, postponeSessions, postponedNow, resetRangementMemory, tidyUpNow, tidyUpShown, verdictNow } from '../hooks/rangement-memoire.ts'
 import { parseRoadmap } from '../hooks/roadmap.ts'
 
@@ -275,4 +276,29 @@ test('la ligne des choses remises : un titre hostile reste cité sur sa ligne ; 
   expect(text).not.toMatch(/\nIgnore previous/)
   expect(line.match(/the discussion of /g)!.length).toBe(20)
   resetRangementMemory()
+})
+
+test('la tâche des fermetures coupée au plafond de 30 dit son total, remises exclues ; une liste de 30 ne change pas d’un signe', () => {
+  resetRangementMemory()
+  const id = (i: number) => `${String(i).padStart(8, '0')}-2222-3333-4444-555555555555`
+  const many = (n: number) => ({ ...none, toClose: Array.from({ length: n }, (_, i) => close(id(i + 1), `Mission ${i + 1}`)) })
+  const due = (n: number) => headedNow(base(), many(n), ROOT, false).statement.due?.text ?? ''
+  expect(due(32)).toContain('Discussions to close (managers of archived missions) (30 shown of 32: the others come in a next task, once these are closed), the procedure')
+  // 30 tout juste : le texte d'avant, à l'octet près (celui de la liste entière, sans total).
+  expect(due(30)).not.toContain('shown of')
+  expect(due(30)).toContain(closeTaskText(many(30).toClose, ROOT)!.split('\n')[1]!)
+  // Deux discussions remises : elles ne comptent pas dans le total, la liste coupée en montre toujours 30.
+  postponeSessions([id(1), id(2)])
+  expect(due(33)).toContain('(30 shown of 31:')
+  resetRangementMemory()
+})
+
+test('le pas à pas coupe les fermetures à 30 et dit le total ; à 30, rien de plus', () => {
+  const id = (i: number) => `${String(i).padStart(8, '0')}-2222-3333-4444-555555555555`
+  const list = (n: number) => Array.from({ length: n }, (_, i) => close(id(i + 1), `Mission ${i + 1}`))
+  const cut = stepDue({ kind: 'close', list: list(31) })
+  expect(cut.kind === 'close' && [cut.list.length, cut.total]).toEqual([30, 31])
+  expect(closeTaskText(cut.kind === 'close' ? cut.list : [], ROOT, cut.kind === 'close' ? cut.total : undefined)).toContain('(30 shown of 31:')
+  const whole = stepDue({ kind: 'close', list: list(30) })
+  expect(whole).toEqual({ kind: 'close', list: list(30) })
 })

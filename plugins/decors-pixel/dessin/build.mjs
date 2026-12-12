@@ -408,6 +408,12 @@ ALERTS.forEach((a, i) => {
   ratBody += g(`n${i}`, enc('rat', RT.alert(), a.x, a.y))
   ratCss += `@keyframes n${i}{0%{opacity:0}${pct(a.from)}{opacity:1}${pct(a.to)}{opacity:0}100%{opacity:0}}.n${i}{animation:n${i} ${T}s step-end infinite}`
 })
+// Le décor figé (`/decor fixe`, et `moments` entre deux moments) : le mod arrête la
+// boucle quand le chien et le chat sont assis côte à côte, à droite du panneau du
+// métro, hors de la colonne du texte ; le rat, immobile, les guette de loin, à gauche,
+// dans la lumière du premier réverbère, pour qu'on le voie aussi la nuit.
+const STILL_RAT_X = 100
+const stillBody = enc('rat', ratRun[0], STILL_RAT_X, RAT_Y)
 // Ce que le mod cale sur l'heure du poste : la boucle des acteurs (et du rat), puis
 // ce qui dérive lentement, pour qu'un nouveau dessin de la scène reprenne là où il en était.
 const LOOP_CLASSES = ['A', 'C', 'R']
@@ -500,5 +506,6 @@ emitScene(path.join(PLUGIN, 'hooks'), {
   end,
   loop: { seconds: T, classes: LOOP_CLASSES },
   rat: { at: RAT_AT, css: ratCss, body: ratBody },
+  still: { body: stillBody },
   ambient: AMBIENT,
 })

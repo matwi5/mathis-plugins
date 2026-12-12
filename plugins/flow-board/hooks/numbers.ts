@@ -2,7 +2,7 @@
 // numéro entier, pris à un compteur unique par projet et par poste. Une carte s'affiche « L<n> », une
 // mission « M<n> » ; lancée, la mission prend le numéro de sa carte (« L12 » devient « M12 »).
 //
-// Module pur, sans import du modèle : `register.tsx` lit et écrit le fichier (par le seul titulaire du
+// Module pur, sans import du modèle : `siege-coo.ts` lit et écrit le fichier (`readNumbers`, `putNumbers` ; par le seul titulaire du
 // siège), ce module dit sa forme, les numéros qu'il donne, ce qu'une veille du siège y ajoute et ce
 // qu'une écriture peut en changer.
 //

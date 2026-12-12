@@ -186,6 +186,32 @@ test('deux rétros en même temps : chacune se compare aussi à ce que l’autre
   expect(text).toMatch(/already in mission « Rétro B » .*chosen pistes « r3 » « Relire le siège au réveil »/)
 })
 
+
+test('une liste de pistes ou de tickets coupée au plafond de 30 dit son total ; une liste de 30 ne change pas d’un signe', () => {
+  const retro = (n: number): Run => {
+    const r = newRun('retro', NOW - 8000, 'Rétro A')
+    r.phases.find(p => p.skill === 'retro')!.items = Array.from({ length: n }, (_, i) => ({ id: `r${i + 1}`, label: `Piste ${i + 1}`, status: 'todo' as const }))
+    return { ...r, status: 'active' }
+  }
+  const other = (tickets: number, chosen: number): Run => {
+    const r = newRun('retro', NOW - 9000, 'Autre')
+    r.phases.find(p => p.skill === 'retro')!.items = Array.from({ length: chosen }, (_, i) => ({ id: `c${i + 1}`, label: `Choisie ${i + 1}`, status: 'done' as const }))
+    return { ...r, status: 'done', tickets: Array.from({ length: tickets }, (_, i) => ({ id: `${i + 1}`, name: `Ticket ${i + 1}`, status: 'todo' as const })) }
+  }
+  const text = (runs: Run[]) => statementText(cooStatement({ ...emptyBoard('', 'p'), runs, activeId: null }, { now: NOW }))
+  // Coupées : le total après le titre, et les pistes montrées sont les 30 premières, les tickets et pistes choisies les 30 derniers.
+  const cut = text([retro(31), other(45, 32)])
+  expect(cut).toContain('- retro « Rétro A » (mission id')
+  expect(cut).toMatch(/- retro « Rétro A » \(mission id «[^»]+»\) \(30 shown of 31, the first ones\): « r1 »/)
+  expect(cut).not.toContain('« r31 »')
+  expect(cut).toMatch(/already in mission « Autre » .*tickets \(30 shown of 45, the last ones\) « 16 » « Ticket 16 »/)
+  expect(cut).toMatch(/chosen pistes \(30 shown of 32, the last ones\) « c3 » « Choisie 3 »/)
+  // Entières (30 tout juste) : aucune mention de total.
+  const whole = text([retro(30), other(30, 30)])
+  expect(whole).not.toContain('shown of')
+  expect(whole).toMatch(/- retro « Rétro A » \(mission id «[^»]+»\): « r1 »/)
+  expect(whole).toMatch(/already in mission « Autre » .*: tickets « 1 » « Ticket 1 »/)
+})
 test('les titres et les pistes relus, dans le relevé du COO, ne coupent ni la ligne ni la citation, pour chaque entrée du corpus hostile', () => {
   const lines = (token: string) => {
     const r = newRun('retro', NOW - 8000, `Rétro ${token} x`)

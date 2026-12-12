@@ -151,6 +151,79 @@ class CitationsHookTest(TicketRepo):
         git(self.repo, "mv", TICKET, "travail/essai/issues/04-cite.md")
         check.staged()
 
+    def test_le_bloc_mot_pour_mot_se_relit_sur_ses_lignes_ajoutees(self):
+        head = f"# 03: essai\n\nDécisions, mot pour mot (`{CITED}`) :\n\n"
+        good, bad = "- Série 1 : « le compte rendu attend »\n", "- Série 1 : « le compte rendu part »\n"
+        self.stage(TICKET, head + good + bad)
+        self.assertEqual(check.citations_added([TICKET]),
+                         [f"{TICKET}:6 : « Série 1 » du bloc de `{CITED}` : citation absente : « le compte rendu "
+                          f"part » n'est pas dans la série 1 de {CITED}"])
+        self.refused()
+        # Déjà commitée, la puce fausse ne bloque pas un commit qui ne la touche pas.
+        git(self.repo, "commit", "-q", "-m", "bloc d'avant le contrôle")
+        self.stage(TICKET, head + good + bad + "\nZone sensible : non\n")
+        check.staged()
+        # Une puce fausse ajoutée à côté de l'ancienne est relue, et refusée.
+        self.stage(TICKET, head + good + bad + "- Série 2 : « rien »\n")
+        self.assertEqual(len(check.citations_added([TICKET])), 1)
+        git(self.repo, "reset", "-q")
+        # Dans un fichier de décisions, un bloc faux ajouté avertit sans refuser.
+        self.stage(CITED, DECISIONS + "\n## Série 2 — La suite (20/11/2026)\n\n"
+                   + f"Décisions, mot pour mot (`{CITED}`) :\n\n- Série 1 : « rien de tel »\n")
+        check.staged()
+        self.assertEqual(len(check.WARNINGS), 1)
+        self.assertIn("« Série 1 » du bloc de", check.WARNINGS[0])
+        check.WARNINGS.clear()
+
+    def test_une_phrase_sous_un_sous_titre_de_la_serie_passe_au_hook(self):
+        self.stage(CITED, DECISIONS + "\n## Tranché en auto\n\nA4 : « sous le sous-titre ».\n")
+        git(self.repo, "commit", "-q", "-m", "sous-titre")
+        self.stage(TICKET, f"# 03: essai\n\nDécisions, mot pour mot (`{CITED}`) :\n\n- Série 1 : « sous le sous-titre »\n")
+        self.assertEqual(check.citations_added([TICKET]), [])
+
+    def test_une_recherche_ajoutee_au_compte_faux_est_refusee_contre_l_index(self):
+        search = 'Recherche : `grep -c "Série" travail/essai/DECISIONS.md` — {n}.\n'
+        self.stage(TICKET, "# 03: essai\n\n" + search.format(n=2))
+        self.assertEqual(check.searches_added([TICKET]),
+                         [f'{TICKET}:3 : `grep -c "Série" travail/essai/DECISIONS.md` : travail/essai/DECISIONS.md : '
+                          "compte faux : écrit 2, lu 1"])
+        self.assertIn("recherche(s) citée(s) au compte faux", self.refused())
+        self.stage(TICKET, "# 03: essai\n\n" + search.format(n=1))
+        check.staged()
+
+    def test_une_recherche_deja_commitee_n_est_jamais_recomptee(self):
+        self.stage(TICKET, "# 03: essai\n\n" + 'Recherche : `grep -c "Série" travail/essai/DECISIONS.md` — 7.\n')
+        git(self.repo, "commit", "-q", "-m", "ticket d'avant le contrôle")
+        self.stage(TICKET, "# 03: essai\n\n" + 'Recherche : `grep -c "Série" travail/essai/DECISIONS.md` — 7.\n'
+                   + "\n- [x] critère\n")
+        self.assertEqual(check.searches_added([TICKET]), [])
+        # Le fichier cité changé dans l'index : la ligne d'avant n'est pas recomptée non plus.
+        self.stage(CITED, DECISIONS + "\n## Série 2 — Suite (20/11/2026)\n")
+        self.assertEqual(check.searches_added([TICKET]), [])
+
+    def test_une_recherche_qui_borde_une_suppression_n_est_pas_recomptee(self):
+        search = 'Recherche : `grep -c "Série" travail/essai/DECISIONS.md` — 7.\n'
+        self.stage(TICKET, "# 03: essai\n\nUne note à retirer.\n" + search)
+        git(self.repo, "commit", "-q", "-m", "ticket d'avant le contrôle")
+        self.stage(TICKET, "# 03: essai\n\n" + search)
+        self.assertEqual(check.searches_added([TICKET]), [])
+
+    def test_une_recherche_inchangee_sur_une_ligne_qui_change_autour_n_est_pas_recomptee(self):
+        search = 'Recherche : `grep -c "Série" travail/essai/DECISIONS.md` — 7 ; voir {ref}.\n'
+        self.stage(TICKET, "# 03: essai\n\n" + search.format(ref="travail/essai/DECISIONS.md:3"))
+        git(self.repo, "commit", "-q", "-m", "ticket d'avant le contrôle")
+        self.stage(TICKET, "# 03: essai\n\n" + search.format(ref="travail/essai/DECISIONS.md:4"))
+        self.assertEqual(check.searches_added([TICKET]), [])
+        # Le compte lui-même changé est recompté.
+        self.stage(TICKET, "# 03: essai\n\n" + search.format(ref="x").replace("— 7", "— 8"))
+        self.assertEqual(len(check.searches_added([TICKET])), 1)
+
+    def test_un_compte_change_sur_la_ligne_suivante_est_recompte(self):
+        self.stage(TICKET, "# 03: essai\n\nRecherche : `grep -c \"Série\" travail/essai/DECISIONS.md`\n— 1 ligne.\n")
+        git(self.repo, "commit", "-q", "-m", "ticket juste")
+        self.stage(TICKET, "# 03: essai\n\nRecherche : `grep -c \"Série\" travail/essai/DECISIONS.md`\n— 9 lignes.\n")
+        self.assertEqual(len(check.searches_added([TICKET])), 1)
+
     def test_une_fusion_ne_juge_pas_les_citations(self):
         self.stage(TICKET, "# 03: essai\n\n" + BAD)
         check.staged(merging=True)

@@ -2,10 +2,10 @@
 // Invariant : la revue d'un projet où la personne l'a activée n'est jamais désactivée sans un clic d'elle.
 // D'où : seul un fichier absent vaut « désactivée » (jamais réglé), l'absence constatée par la liste de son
 // dossier après une lecture ratée ; ce fichier est le même pour toutes les discussions du poste, quel que soit
-// l'emplacement du mod (le dossier personnel, `securityHome` dans `register.tsx`). Tout autre doute (lecture qui
+// l'emplacement du mod (le dossier personnel, `securityHome` dans `siege-coo.ts`). Tout autre doute (lecture qui
 // lève sur un fichier présent ou un dossier illisible, dossier personnel qui ne se lit pas, texte vide, JSON
 // abîmé, valeur inconnue, racine absente ou d'un autre projet) vaut `unread`, que chaque lecteur traite comme
-// « activée ». Les lectures et l'écriture vivent dans `register.tsx`.
+// « activée ». Les lectures et l'écriture vivent dans `siege-coo.ts` (`loadSecuritySetting`, `toggleSecuritySetting`).
 
 /** L'état lu : `unread` vaut « activée » partout où une décision le lit. */
 export type SecurityReview = 'on' | 'off' | 'unread'

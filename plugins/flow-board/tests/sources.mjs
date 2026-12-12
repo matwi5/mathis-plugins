@@ -12,3 +12,6 @@ export const hookSources = () =>
     .filter(name => /\.tsx?$/.test(name) && !name.endsWith('.d.ts'))
     .sort()
     .map(name => ({ file: `hooks/${name}`, text: readFileSync(new URL(name, HOOKS), 'utf8') }))
+
+/** Les modules sortis de `register.tsx` par sa découpe par domaine : les tests qui lisent `register.tsx` comme un texte les lisent avec lui. */
+export const REGISTER_PARTS = ['hooks/socle-session.ts', 'hooks/relais-choix.ts', 'hooks/siege-coo.ts', 'hooks/missions-coo.ts', 'hooks/gestes-ui.ts']

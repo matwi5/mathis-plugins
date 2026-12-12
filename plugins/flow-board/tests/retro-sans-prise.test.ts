@@ -6,11 +6,11 @@ import type { CoordRetro } from '../hooks/coordination.ts'
 import { LAUNCH_TTL_MS, launchKey, type LaunchRecord } from '../hooks/launch.ts'
 import { newRun } from '../hooks/model.ts'
 import { RETRO_RESUME_PROMPT, retroResumeCommand } from '../hooks/night.ts'
-import { RETRO_CLAIM_WAIT_MS, retroFallbackText } from '../hooks/register.tsx'
 import { RETRO_RESUME_LEAD_MS, RETRO_TAKE_MARGIN_MS, isRetroResumeUseful, retroCardId, retroResumeUntil } from '../hooks/retro-coo.ts'
 import type { Run } from '../types'
 import { PANE, PLUGIN, TOOL, entries, openCoo, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
 import { pressAny } from './page-coo.ts'
+import { RETRO_CLAIM_WAIT_MS, retroFallbackText } from '../hooks/missions-coo.ts'
 
 // La demande de rétro que personne ne prend : au terminal, la reprise de la discussion du manager, sinon
 // une nouvelle discussion. Invariant : « Une demande de rétro n'est jamais appliquée deux fois, ni dans une discussion

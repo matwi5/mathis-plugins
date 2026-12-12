@@ -5,7 +5,7 @@
 //   arrêté quand le fil principal a fini et que plus aucune tâche de fond de la requête ne tourne,
 //   avec leur nombre en attendant), la vitesse du modèle en tokens/s depuis ce message, le temps
 //   restant avant que le cache de prompt expire, l'heure, et des boutons : Fichiers (navigateur
-//   files-board) et Diff au terminal, Réécrire et Effort auto partout. Sur
+//   files-board), Diff et Effort auto au terminal, Réécrire partout, Bandeaux sur desktop. Sur
 //   desktop, le pied est trop étroit : les valeurs passent dans un bandeau au-dessus du prompt.
 // - Réécrire : le brouillon du champ de saisie, réécrit en prompt (option `model`, Opus par défaut,
 //   effort low) avec la consigne de `rewrite-system.ts`, remplace le brouillon sans être envoyé.
@@ -41,6 +41,16 @@ const choosingEffort = { plugin: "session-tools", key: "choosingEffort" } as con
 const responseTimer = { plugin: "session-tools", key: "responseTimer" } as const;
 const generationSpeed = { plugin: "session-tools", key: "generationSpeed" } as const;
 const backgroundTasks = { plugin: "session-tools", key: "backgroundTasks" } as const;
+const infosHidden = { plugin: "session-tools", key: "isBandHidden" } as const;
+const bandsHidden = { plugin: "session-tools", key: "areBandsHidden" } as const;
+
+// La ligne « Infos » du bandeau desktop : sa commande courte, celle de `commands/infos.md`
+// (connue dès le premier message), et son étiquette, une barre verticale et son nom en gras,
+// comme celles des autres bandeaux (git-board, flow-board, stats-board), en gris.
+const INFOS = "infos";
+const STATIC_INFOS = "session-tools:infos";
+const TAG_COLOR = "#8B8B93";
+const NB = "\u00a0";
 
 // Les prompts reçus au repos, en attente du `turn.start` de leur tour, et les messages envoyés
 // pendant un tour, que le moteur peut livrer au tour suivant (un message livré dans le tour en
@@ -70,6 +80,14 @@ export const register: Register = (on, options) => {
     // Un rechargement pendant un appel au modèle laisserait « Réécriture… » ou « Effort… » pour de bon.
     await $.state.set(rewriting, false);
     await $.state.set(choosingEffort, false);
+    // Un enregistrement refusé ne doit pas empêcher le redessin du pied.
+    await $.command
+      .register({
+        name: INFOS,
+        description: "Ligne « Infos » au-dessus du prompt (chrono, tokens/s, cache) : la cacher ou la remettre",
+        argumentHint: "[hide|show]",
+      })
+      .catch(() => undefined);
     // Redessine le pied chaque seconde (compte à rebours, heure), tant que le module est chargé.
     $.clock.every(1000, () => $.ui.invalidate("ui.render"));
     return result;
@@ -78,6 +96,13 @@ export const register: Register = (on, options) => {
   // `/session-tools:start` (commands/start.md) : un premier message qui démarre la session, donc
   // tous les mods et leurs bandeaux, sans passer par le modèle ni ouvrir de panneau.
   on("command.run", { command: "session-tools:start" }, async () => ({ text: "Mods démarrés." }));
+
+  // `/infos hide` et `/infos show` : la ligne « Infos » du bandeau desktop, masquée ou remise le
+  // temps de la session. `/session-tools:infos` (commands/infos.md) répond de même, dès le premier
+  // message ; `/infos` sort du menu, où elle ferait doublon.
+  on("command.run", { command: INFOS }, answerInfos);
+  on("command.run", { command: STATIC_INFOS }, answerInfos);
+  on("command.describe", { command: INFOS }, async ($, e, next) => ({ ...(await next(e)), isHidden: true }));
 
   // Chrono de la requête : lancé à l'envoi d'un message, arrêté quand le fil principal a fini et
   // qu'aucune tâche de fond de la requête ne tourne plus (`classic.Stop` en donne la liste).
@@ -184,7 +209,20 @@ export const register: Register = (on, options) => {
     ];
     // Le mod dessine lui-même le pied : l'app desktop ignore une liste `modes`
     // réécrite et laissée au dessin du moteur.
+    // Lu avant tout retour : l'écriture de l'état redessine le pied.
+    const { value: areHidden = false } = await $.state.get(bandsHidden);
     const { Box, Text, Button } = $.ui.resolve(e);
+    // Desktop : cache ou remet d'un clic tous les bandeaux au-dessus du prompt, ceux des autres
+    // mods compris, le temps de la session. Une ligne masquée par sa propre croix reste masquée.
+    const bandsButton = Button({
+      key: "bands",
+      label: areHidden ? "Bandeaux ▸" : "Bandeaux ▾",
+      plain: true,
+      dimColor: true,
+      onPress: () => {
+        $.state.set(bandsHidden, !areHidden).catch((error) => $.ui.toast(`Bandeaux : ${String(error)}`));
+      },
+    });
     const rewriteButton = Button({
       key: "rewrite",
       label: isRewriting ? "Réécriture…" : "Réécrire",
@@ -212,7 +250,8 @@ export const register: Register = (on, options) => {
     const texts = drawItems(Text, items);
     if (!isTerminal) {
       // L'app desktop place elle-même ses boutons natifs devant le texte, quel que soit l'ordre.
-      return Box({ flexDirection: "row", flexShrink: 0, children: [rewriteButton, effortButton, ...texts] });
+      // Pas de bouton « Effort auto » ici : il reste au terminal.
+      return Box({ flexDirection: "row", flexShrink: 0, children: [rewriteButton, bandsButton, ...texts] });
     }
     // Terminal seulement (l'app desktop a les siens) : « Fichiers » ouvre ou ferme le navigateur
     // de files-board, « Diff » le panneau de diff (`/diff` est une bascule en plein écran).
@@ -241,24 +280,66 @@ export const register: Register = (on, options) => {
     return Box({ flexDirection: "row", flexGrow: 1, flexShrink: 0, justifyContent: "flex-end", children });
   });
 
-  // Desktop seulement : chrono, tokens/s et cache sur une ligne au-dessus du prompt, en haut à
-  // gauche du bloc des bandeaux, au-dessus de ceux des autres plugins (stats-board, flow-board…).
+  // Desktop seulement : la ligne « Infos », chrono, tokens/s et cache au-dessus du prompt, en haut
+  // à gauche du bloc des bandeaux, au-dessus de ceux des autres plugins (stats-board, flow-board…).
+  // Elle commence par son étiquette et finit par une croix qui la masque (`/infos show` la remet).
   on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
     if (e.surface !== "desktop" || e.props.hasSurvey) return next(e);
+    // Lu avant de savoir si la ligne a de quoi s'afficher : l'écriture de l'état redessine le
+    // bandeau.
+    const { value: isHidden = false } = await $.state.get(infosHidden);
     const items = await metrics($, await $.clock.now());
     const below = await next(e);
-    if (!items.length) return below;
-    const { Box, Text } = $.ui.resolve(e);
+    if (isHidden || !items.length) return below;
+    const { Box, Text, Button } = $.ui.resolve(e);
     const width = e.props.bodyColumns;
+    const tag = Box({
+      flexDirection: "row",
+      flexShrink: 0,
+      children: [
+        Text({ color: TAG_COLOR, bold: true, children: "▍" }),
+        Text({ color: TAG_COLOR, bold: true, children: `${NB}Infos${NB}` }),
+      ],
+    });
     const own = Box({
       key: "session-tools",
       flexDirection: "row",
       flexShrink: 0,
       width,
-      children: drawItems(Text, items),
+      justifyContent: "space-between",
+      children: [
+        Box({ flexDirection: "row", flexShrink: 1, children: [tag, ...drawItems(Text, items)] }),
+        // Pas de role="dismiss" : plusieurs bandeaux empilés auraient chacun leur fermeture native
+        // au même endroit (comme git-board et stats-board).
+        Box({
+          flexDirection: "row",
+          flexShrink: 0,
+          marginLeft: 1,
+          children: [
+            Button({
+              key: "infos-band-hide",
+              label: "x",
+              plain: true,
+              dimColor: true,
+              onPress: () => {
+                hideInfos($).catch((error) => $.ui.toast(`Infos : ${String(error)}`));
+              },
+            }),
+          ],
+        }),
+      ],
     });
     if (below.type === "engine") return own;
     return Box({ flexDirection: "column", width, children: [own, below] });
+  });
+
+  // Desktop : quand le bouton « Bandeaux » du pied les a cachés, aucune ligne n'est empilée
+  // au-dessus du prompt, quel que soit son mod. Au terminal, où le pied n'a pas ce bouton, rien
+  // n'est caché.
+  on("ui.render", { component: "AbovePromptList" }, async ($, e, next) => {
+    const { value: areHidden = false } = await $.state.get(bandsHidden);
+    if (e.surface !== "desktop" || !areHidden) return next(e);
+    return next({ ...e, props: { ...e.props, rows: [] } });
   });
 };
 
@@ -533,6 +614,33 @@ function effortChoice(text: string) {
 }
 
 // ─── Pied du prompt ─────────────────────────────────────────────────────────
+
+// La croix de la ligne « Infos » : la masque et dit comment la remettre.
+async function hideInfos($: EngineInterface) {
+  await $.state.set(infosHidden, true);
+  await $.ui.toast("Bandeau Infos masqué : /infos show pour le réafficher");
+}
+
+// `/infos hide`, `/infos show`, et sans mot l'état de la ligne.
+async function answerInfos($: EngineInterface, e: { args: string }) {
+  const word = e.args.trim().toLowerCase();
+  if (word === "hide") {
+    await $.state.set(infosHidden, true);
+    return { text: "Bandeau Infos masqué (/infos show pour le réafficher)." };
+  }
+  if (word === "show") {
+    await $.state.set(infosHidden, false);
+    // Le bouton « Bandeaux » cache encore toute la zone : la ligne ne reparaît qu'avec lui.
+    const { value: areHidden = false } = await $.state.get(bandsHidden);
+    return {
+      text: areHidden
+        ? "Bandeau Infos réaffiché, mais tous les bandeaux sont cachés : le bouton « Bandeaux ▸ », en bas, les remet."
+        : "Bandeau Infos réaffiché.",
+    };
+  }
+  const { value: isHidden = false } = await $.state.get(infosHidden);
+  return { text: `Bandeau Infos ${isHidden ? "masqué" : "affiché"}. Usage : /infos hide | show.` };
+}
 
 // Durée de vie du cache de prompt : 1 h pour Claude Code (5 min en dépassement d'usage).
 // Passé ce délai, le tour suivant repaie l'écriture de tout le contexte.

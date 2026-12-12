@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { parseEnvoi, parseEnvoiA, splitCommand } from '../hooks/register.tsx'
+import { noteDeTaille, parseEnvoi, parseEnvoiA, splitCommand } from '../hooks/register.tsx'
 
 // Le moteur sous la sonde : la session, la commande enregistrée, et les envois du mod consignés.
 // `sid`, quand il est donné : l'id de session que rend le moteur, changeable en cours de test (`/clear`,
@@ -107,6 +107,57 @@ test('SONDE_CONTEXTE ajoute sa note au contexte d’un message', async ($, on) =
   const seen = submitted.at(-1) as any
   expect(seen.text).toBe('Quel est le mot du jour ?')
   expect((seen.context ?? []).some((c: string) => c.includes('pamplemousse'))).toBe(true)
+})
+
+test('noteDeTaille : exactement n signes, un repère par tranche de 1 000, et la fin', () => {
+  for (const n of [5, 999, 1000, 1007, 100_000, 123_456]) expect(noteDeTaille(n).length).toBe(n)
+  const note = noteDeTaille(100_000)
+  expect(note.endsWith('FIN 100000')).toBe(true)
+  // Le repère k finit au signe k × 1 000 : le 99e est la dernière ligne entière avant la fin.
+  expect(note.indexOf('REPERE 50 ')).toBe(49_000)
+  expect(note).toContain('REPERE 99 ')
+  expect(note).not.toContain('REPERE 100 ')
+  // Remplie d'un « é » : même taille en signes, deux fois plus d'octets dans le remplissage.
+  const accent = noteDeTaille(60_000, 'é')
+  expect(accent.length).toBe(60_000)
+  expect(new TextEncoder().encode(accent).length).toBeGreaterThan(110_000)
+})
+
+test('SONDE_CONTEXTE_LETTRE remplit la note de ce signe', async ($, on) => {
+  const { submitted } = engine(on, { SONDE_JOURNAUX: '/j', SONDE_CONTEXTE_SIGNES: '3000', SONDE_CONTEXTE_LETTRE: 'é' })
+  await start($)
+  await $.prompt.submit({ text: 'Quel repère ?' } as any)
+  const note: string = ((submitted.at(-1) as any).context ?? [])[0]
+  expect(note.length).toBe(3000)
+  expect(note).toContain('REPERE 1 éé')
+})
+
+for (const [nom, lettre] of [['plusieurs signes', 'ab'], ['une espace', ' '], ['un signe hors du plan de base', '😀']] as const) {
+  test(`SONDE_CONTEXTE_LETTRE hors forme (${nom}) : la note reste remplie de « x »`, async ($, on) => {
+    const { submitted } = engine(on, { SONDE_JOURNAUX: '/j', SONDE_CONTEXTE_SIGNES: '3000', SONDE_CONTEXTE_LETTRE: lettre })
+    await start($)
+    await $.prompt.submit({ text: 'Quel repère ?' } as any)
+    const note: string = ((submitted.at(-1) as any).context ?? [])[0]
+    expect(note.length).toBe(3000)
+    expect(note).toContain('REPERE 1 xx')
+  })
+}
+
+test('SONDE_CONTEXTE_SIGNES ajoute une note de cette taille, à la place du mot', async ($, on) => {
+  const { submitted, journal } = engine(on, { SONDE_JOURNAUX: '/j', SONDE_CONTEXTE: 'pamplemousse', SONDE_CONTEXTE_SIGNES: '120000' })
+  await start($)
+  await $.prompt.submit({ text: 'Quel repère ?' } as any)
+  const context: string[] = (submitted.at(-1) as any).context ?? []
+  expect(context.map(c => c.length)).toEqual([120_000])
+  expect(context[0]!.endsWith('FIN 120000')).toBe(true)
+  expect(journal.some(l => l.includes('"ev":"contexte:ajouté"') && l.includes('"signes":120000'))).toBe(true)
+})
+
+test('SONDE_CONTEXTE_SIGNES hors forme est ignoré : le mot de SONDE_CONTEXTE reste', async ($, on) => {
+  const { submitted } = engine(on, { SONDE_JOURNAUX: '/j', SONDE_CONTEXTE: 'pamplemousse', SONDE_CONTEXTE_SIGNES: '12abc' })
+  await start($)
+  await $.prompt.submit({ text: 'Quel est le mot du jour ?' } as any)
+  expect(((submitted.at(-1) as any).context ?? []).some((c: string) => c.includes('pamplemousse'))).toBe(true)
 })
 
 test('sans SONDE_CONTEXTE, rien n’est ajouté au contexte', async ($, on) => {

@@ -4,6 +4,29 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.92.0 — 2026-12-12
+
+Une mission : « Découpage des pistes de rétro » (58 pistes de rétro en 41 tickets).
+
+### Ajouté
+- **Fusion d'un groupe par un script** : un groupe rendu se fusionne dans la branche de travail par un script qui ne fait que des avances rapides, sans rien forcer ni laisser de fusion en cours, et s'arrête sur une branche de travail réécrite.
+- **Groupe renvoyé à son worker** : le manager peut renvoyer un groupe déjà rendu à son worker (marque « reparti chez son worker ») sans que l'auto s'éteigne ; le groupe se montre « en cours » dans la liste des agents du COO.
+- **Fermeture** : la fermeture attend jusqu'à une minute qu'une session de worker occupée passe au repos ; un worker resté figé en « working » s'arrête avec l'accord de la personne ; la branche d'un groupe fermé après la validation du rapport est supprimée ; le bloc « Close now » vient en entier une fois, puis en une ligne de rappel.
+- **Mode auto** : les questions d'expérience d'un worker sont groupées et il commite en attendant ; une vague de groupes retenue par un tour ouvert part à la fin de ce tour ; un choix déclaré que la réponse de la personne remplace est retiré ; une compaction s'ajoute à la fin de la spec ; la consigne cite les règles écrites.
+- **Surveillance des workers** : un worker qui finit son tour avec un ticket ouvert est relancé ; le lancement d'un spécialiste ou d'un skill compte comme signal ; une alerte de silence déjà donnée tient après un redémarrage du manager ; consigne pour un worker hors ligne.
+- **Compte rendu** : le manager peut donner son rapport par le chemin d'un fichier ; un rapport de plus de 60 lignes comptées est refusé ; `{"step": "facts"}` redonne les faits pendant le compte rendu ; les phrases changées des fichiers chargés partout sont toujours citées ; un critère coché cite la preuve du rouge de son test ; un instantané de revue resté devient une question du rapport.
+- **Outil flow** : ses réponses nomment ce qui retient un groupe ; le relecteur Spec se désigne par sa description ; les critères de la tâche de jugement en liste titrée ; un worker renvoyé amène la branche de travail.
+
+### Modifié
+- **`register.tsx` découpé** en cinq modules de domaine (870 Ko, contre 1 042 Ko), loin du plafond du moteur.
+- **Statut relayé d'un fichier de ticket** : relayé seulement quand l'outil a changé sa ligne de statut, jamais par une commande de lecture.
+- **Relevé** : le total d'une liste coupée est dit ; le seuil du contexte joint est mesuré.
+
+### Corrigé
+- Trois signaux trompeurs de l'outil flow ; le chemin court du relais n'est plus montré quand le dossier de Claude est inconnu ; un identifiant de trace ne passe qu'en argument de sa commande, entre apostrophes et vérifié.
+
+---
+
 ## 0.91.0 — 2026-11-24
 
 Une mission : « Rétro chez le manager ».

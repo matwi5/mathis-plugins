@@ -64,7 +64,8 @@ describe("session-tools", () => {
         // Le pied desktop, trop étroit, ne garde que les boutons : les valeurs sont dans le bandeau.
         const footer = await $.ui.mount({ plugin: "session-tools", surface, component: "SessionMode", props: { modes: [] } } as any);
         expect(await footer.find({ type: "Text", text: /^Cache/ })).toBeUndefined();
-        expect(await footer.find({ key: "effort" })).toBeDefined();
+        // Réécrire et Bandeaux ; « Effort auto » reste au terminal
+        expect((await footer.findAll({ type: "Button" })).map((button: any) => button.props.key)).toEqual(["rewrite", "bands"]);
       }
     });
   }
@@ -302,7 +303,8 @@ describe("session-tools", () => {
     return runs;
   };
 
-  for (const surface of ["terminal", "desktop"] as const) {
+  // Au terminal seulement : l'app desktop n'a plus ce bouton.
+  for (const surface of ["terminal"] as const) {
     test(`Effort auto : Opus low choisit le niveau du brouillon, réglé par /effort (${surface})`, async ($, on) => {
       mock.clock(on, { now: 1_000_000 });
       on("session.start", ($, e) => ({ cwd: e.cwd }));
@@ -943,7 +945,8 @@ describe("session-tools", () => {
     const root = await ui.find({ type: "Box" });
     const [mine, other] = (root?.children ?? []) as any[];
     expect(mine.props.key).toBe("session-tools");
-    expect(mine.props.justifyContent).toBeUndefined();
+    // l'étiquette et les valeurs à gauche, la croix à droite
+    expect(mine.props.justifyContent).toBe("space-between");
     expect(JSON.stringify(other)).toContain("Stats");
   });
 
@@ -963,5 +966,126 @@ describe("session-tools", () => {
     expect(String(out.text)).toBe("Mods démarrés.");
     expect(reachedBelow).toBe(false);
     expect(opened).toEqual([]);
+  });
+});
+
+// Une session desktop dont le premier tour a commencé : la ligne « Infos » a de quoi s'afficher.
+// Sous le plugin, le bandeau d'un autre mod (stats-board…) et les messages affichés (`toasts`).
+async function startedDesktop($: any, on: any) {
+  const toasts: string[] = [];
+  mock.clock(on, { now: 1_000_000 });
+  on("session.start", ($: any, e: any) => ({ cwd: e.cwd }));
+  on("command.register", () => ({ value: {} }) as any);
+  on("ui.toast", ($: any, e: any) => {
+    toasts.push(e.text);
+    return { value: undefined } as any;
+  });
+  on("ui.render", ($: any, e: any) => {
+    const { Text } = $.ui.resolve(e);
+    if (e.component === "AbovePrompt") return Text({ key: "autre", children: "Stats" });
+    return Text({ children: "" });
+  });
+  on("prompt.submit", (_: any, e: any) => ({ text: e.text }));
+  on("turn.start", ($: any, e: any) => ({ turnId: e.turnId }));
+  await $.session.start({ surface: "desktop", isInteractive: true, cwd: "/work" } as any);
+  await $.prompt.submit({ text: "bonjour", wait: false, origin: { kind: "sdk" } } as any);
+  await $.turn.start({ text: "bonjour", turnId: "t1" } as any);
+  return { toasts };
+}
+
+describe("session-tools : ligne Infos et bouton Bandeaux", () => {
+  test("desktop : la ligne commence par l'étiquette Infos et finit par une croix", async ($, on) => {
+    await startedDesktop($, on);
+    const ui = await mountValues($, "desktop");
+    const texts = (await ui.findAll({ type: "Text" })).map((found: any) => found.text);
+    // la barre verticale, puis le nom en gras, avant le chrono
+    expect(texts.slice(0, 2)).toEqual(["▍", "\u00a0Infos\u00a0"]);
+    expect(texts[2]).toMatch(/^Réponse/);
+    const tag = await ui.find({ type: "Text", text: "▍" });
+    expect(tag?.props.color).toBe("#8B8B93");
+    expect(tag?.props.bold).toBe(true);
+    expect((await ui.find({ type: "Button", key: "infos-band-hide" }))?.props.label).toBe("x");
+    await ui.unmount();
+  });
+
+  test("desktop : la croix masque la ligne Infos, sans toucher au bandeau d'un autre mod ; /infos show la remet", async ($, on) => {
+    const { toasts } = await startedDesktop($, on);
+    const ui = await mountValues($, "desktop");
+    expect(await ui.find({ type: "Text", text: /^Réponse/ })).toBeDefined();
+    await ui.press({ key: "infos-band-hide" });
+    expect(await ui.find({ type: "Text", text: /^Réponse/ })).toBeUndefined();
+    expect(await ui.find({ type: "Text", text: "Stats" })).toBeDefined();
+    expect(toasts).toEqual(["Bandeau Infos masqué : /infos show pour le réafficher"]);
+    const shown = await $.command.run({ command: "infos", args: "show" } as any);
+    expect(String(shown.text)).toBe("Bandeau Infos réaffiché.");
+    expect(await ui.find({ type: "Text", text: /^Réponse/ })).toBeDefined();
+    await ui.unmount();
+  });
+
+  test("/infos hide masque la ligne, /session-tools:infos répond de même, et sans mot dit l'état", async ($, on) => {
+    await startedDesktop($, on);
+    const ui = await mountValues($, "desktop");
+    const hidden = await $.command.run({ command: "infos", args: "hide" } as any);
+    expect(String(hidden.text)).toBe("Bandeau Infos masqué (/infos show pour le réafficher).");
+    expect(await ui.find({ type: "Text", text: /^Réponse/ })).toBeUndefined();
+    expect(String((await $.command.run({ command: "infos", args: "" } as any)).text)).toContain("Bandeau Infos masqué.");
+    const shown = await $.command.run({ command: "session-tools:infos", args: "show" } as any);
+    expect(String(shown.text)).toBe("Bandeau Infos réaffiché.");
+    expect(await ui.find({ type: "Text", text: /^Réponse/ })).toBeDefined();
+    expect(String((await $.command.run({ command: "infos", args: "" } as any)).text)).toContain("Bandeau Infos affiché.");
+    await ui.unmount();
+  });
+
+  test("desktop : le bouton Bandeaux du pied cache toutes les lignes au-dessus du prompt, puis les remet", async ($, on) => {
+    await startedDesktop($, on);
+    const list = {
+      plugin: "session-tools",
+      surface: "desktop",
+      component: "AbovePromptList",
+      props: {
+        rows: [
+          { plugin: "git-board", tree: { type: "Text", props: {}, children: ["git"] } },
+          { plugin: "stats-board", tree: { type: "Text", props: {}, children: ["stats"] } },
+        ],
+        hasSurvey: false,
+        isCollapsed: false,
+        isWorking: false,
+        maxRows: 6,
+        bodyColumns: 80,
+        scroll: { offset: 0, bodyRows: 6 },
+        view: {},
+      },
+    };
+    const rows = async () => {
+      const band = await $.ui.mount(list as any);
+      const texts = (await band.findAll({ type: "Text" })).map((found: any) => found.text);
+      await band.unmount();
+      return texts;
+    };
+    const foot = await $.ui.mount({ plugin: "session-tools", surface: "desktop", component: "SessionMode", props: { modes: [] } } as any);
+    // au départ : les lignes passent, et le bouton propose de les cacher
+    expect(await rows()).toEqual(["git", "stats"]);
+    expect((await foot.find({ type: "Button", key: "bands" }))?.props.label).toBe("Bandeaux ▾");
+    await foot.press({ key: "bands" });
+    expect(await rows()).toEqual([]);
+    expect((await foot.find({ type: "Button", key: "bands" }))?.props.label).toBe("Bandeaux ▸");
+    // tant que tout est caché, /infos show le dit au lieu d'annoncer une ligne qui ne reparaît pas
+    expect(String((await $.command.run({ command: "infos", args: "show" } as any)).text)).toBe(
+      "Bandeau Infos réaffiché, mais tous les bandeaux sont cachés : le bouton « Bandeaux ▸ », en bas, les remet.",
+    );
+    // au terminal, qui n'a pas ce bouton, les lignes restent
+    const terminal = await $.ui.mount({ ...list, surface: "terminal" } as any);
+    expect((await terminal.findAll({ type: "Text" })).map((found: any) => found.text)).toEqual(["git", "stats"]);
+    await terminal.unmount();
+    await foot.press({ key: "bands" });
+    expect(await rows()).toEqual(["git", "stats"]);
+    await foot.unmount();
+  });
+
+  test("terminal : pas de bouton Bandeaux dans le pied", async ($, on) => {
+    await startedDesktop($, on);
+    const foot = await $.ui.mount({ plugin: "session-tools", surface: "terminal", component: "SessionMode", props: { modes: [] } } as any);
+    expect((await foot.findAll({ type: "Button" })).map((button: any) => button.props.key)).toEqual(["files", "diff", "rewrite", "effort"]);
+    await foot.unmount();
   });
 });

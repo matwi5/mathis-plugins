@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { memoryDisk } from './disque-memoire.ts'
 
-import { branchCleanup, branchCleanupText, closingScript, readClosing, reopenText } from '../hooks/closing.ts'
+import { branchCleanup, branchCleanupText, closingScript, lateBranchCleanup, lateCleanupKeys, readClosing, reopenText, reportValidated } from '../hooks/closing.ts'
 import { emptyBoard, mergeBoards, newRun } from '../hooks/model.ts'
 import { markCleanupSent } from '../hooks/link.ts'
 import type { Board, Closing, Run } from '../types'
@@ -257,6 +257,7 @@ const world = (on: any, isRepo: boolean, answer: 'entered' | 'refused' | 'entere
   on('command.list', () => ({ value: [] }))
   on('tool.call', { tool: START }, () => ({ result: { text: 'Started session abcd1234.' } }))
   on('prompt.fill', () => ({ isFilled: true }))
+  on('turn.complete', (_$: unknown, e: { answer: string }) => ({ text: e.answer }))
   const submitted: string[] = []
   on('prompt.submit', (_$: unknown, e: { text: string }) => {
     submitted.push(e.text)
@@ -586,4 +587,203 @@ test('la marque et le plan de la consigne lisent une fermeture relue par le mêm
   const out = markCleanupSent(board, run.id, ['worktree-groupe-boutique-A', 'worktree-groupe-boutique-B'], 9_000)!
   expect(out.board.runs[0]!.groups![0]!.delegated!.closing!.cleanupAt).toBe(9_000)
   expect(out.board.runs[0]!.groups![1]!.delegated!.closing as unknown).toBe('closed')
+})
+
+// ─── Une fermeture notée après la validation du compte rendu ─────────────────────────────────────
+// Invariant étendu à la fermeture d'un groupe après la validation : ni une validation du compte rendu, ni cette fermeture,
+// ne supprime jamais une branche qui n'est pas entièrement contenue dans la branche de travail, ni une branche qui n'est
+// pas celle notée pour un groupe fermé de la mission ; jamais `git branch -D` ni `--force`.
+
+/** Les fermetures qu'un appel à l'heure `at` vient de noter (`lateCleanupKeys`), puis leur consigne à la fin du tour. */
+const late = (run: Run, opts: Partial<{ before: Run | undefined; isValidated: boolean; at: number; busy: ReadonlySet<string> }> = {}) =>
+  lateBranchCleanup({ run, isRepo: true, root: ROOT, keys: lateCleanupKeys({ run, before: opts.before, at: opts.at ?? 5_000 }), isValidated: opts.isValidated ?? true, busy: opts.busy ?? new Set() }).cleanup
+
+test('après la validation, la consigne ne vise que la fermeture « closed » que l’appel vient de noter, pas encore marquée', () => {
+  const run = runWith({ A: { ...closed('worktree-groupe-boutique-A'), at: 1_000, cleanupAt: 1_500 }, B: closed('worktree-groupe-boutique-B'), C: { ...closed('worktree-groupe-boutique-C'), at: 4_000 } })
+  const out = withScript(SCRIPT_PATH, () => late(run))!
+  expect(out.branches).toEqual(['worktree-groupe-boutique-B'])
+  expect(out.text).toContain("--branches --dossier '/Users/m/proj' 'worktree-groupe-boutique-B' »")
+  expect(out.text).toMatch(/^Fermeture\(s\) notée\(s\) après la validation du compte rendu, pas encore traitée\(s\) par une consigne entrée : /)
+  // Les autres branches n'y sont pas, ni dans la liste ni dans les gardées.
+  for (const other of ['A', 'C']) expect(out.text).not.toContain(`worktree-groupe-boutique-${other}`)
+  expect(out.text).not.toMatch(FORCED_D)
+  expect(out.text).not.toContain('--force')
+  // Commande par commande (sans le script) : la même seule branche.
+  const manual = withScript(null, () => late(run))!
+  expect(manual.branches).toEqual(['worktree-groupe-boutique-B'])
+  expect(manual.text).toContain("branch -d 'worktree-groupe-boutique-B'")
+})
+
+test('rien avant la validation ou sans git, pour une fermeture stopped ou app, déjà marquée, d’un autre appel ou déjà dans un envoi ; une branche gardée : le seul bilan', () => {
+  const run = runWith({ B: closed('worktree-groupe-boutique-B') })
+  expect(late(run, { isValidated: false })).toBeNull()
+  expect(lateBranchCleanup({ run, isRepo: false, root: ROOT, keys: lateCleanupKeys({ run, before: undefined, at: 5_000 }), isValidated: true, busy: new Set() }).cleanup).toBeNull()
+  // Notée par l'appel puis marquée avant la fin du tour (la consigne de la validation l'a visée) : rien.
+  const keys = lateCleanupKeys({ run, before: undefined, at: 5_000 })
+  expect(lateBranchCleanup({ run: runWith({ B: { ...closed('worktree-groupe-boutique-B'), cleanupAt: 5_500 } }), isRepo: true, root: ROOT, keys, isValidated: true, busy: new Set() }).cleanup).toBeNull()
+  for (const state of ['stopped', 'app'] as const) expect(late(runWith({ B: { state, at: 5_000, branch: 'worktree-groupe-boutique-B' } }))).toBeNull()
+  expect(late(runWith({ B: { ...closed('worktree-groupe-boutique-B'), cleanupAt: 5_000 } }))).toBeNull()
+  expect(late(run, { at: 6_000 })).toBeNull()
+  // Une branche au nom inattendu : gardée, et le seul bilan part, sans aucune commande, comme à la validation.
+  const kept = late(runWith({ B: closed('main') }))!
+  expect(kept.branches).toEqual([])
+  expect(kept.text).toMatch(/groupe B : .*nom de branche inattendu/)
+  expect(kept.text).toContain('Aucune branche à supprimer pour ces fermetures.')
+  expect(kept.text).not.toContain('pour cette mission')
+  expect(kept.text).not.toContain('branch -d')
+  expect(late(run, { busy: new Set(['worktree-groupe-boutique-B']) })).toBeNull()
+})
+
+test('une fermeture dont la branche est tenue par un envoi en cours attend le tour suivant, sans retenir les autres', () => {
+  const run = runWith({ B: closed('worktree-groupe-boutique-B'), C: closed('worktree-groupe-boutique-C') })
+  const keys = lateCleanupKeys({ run, before: undefined, at: 5_000 })
+  expect(keys.size).toBe(2)
+  const out = lateBranchCleanup({ run, isRepo: true, root: ROOT, keys, isValidated: true, busy: new Set(['worktree-groupe-boutique-B']) })
+  expect(out.cleanup!.branches).toEqual(['worktree-groupe-boutique-C'])
+  expect(out.cleanup!.text).not.toContain('worktree-groupe-boutique-B')
+  expect(out.held.size).toBe(1)
+  // Rendue au tour suivant, l'envoi fini : la seule branche de B.
+  const next = lateBranchCleanup({ run, isRepo: true, root: ROOT, keys: out.held, isValidated: true, busy: new Set() })
+  expect(next.cleanup!.branches).toEqual(['worktree-groupe-boutique-B'])
+  // Marquée entre-temps puis renvoyée sous une autre branche : la clé gardée ne la reconnaît plus, rien ne part.
+  const moved = runWith({ B: closed('claude/groupe-boutique-B-x7k2'), C: closed('worktree-groupe-boutique-C') })
+  expect(lateBranchCleanup({ run: moved, isRepo: true, root: ROOT, keys: out.held, isValidated: true, busy: new Set() }).cleanup).toBeNull()
+})
+
+test('la validation laisse de côté une branche qu’un envoi en cours tient déjà', () => {
+  const run = runWith({ B: closed('worktree-groupe-boutique-B'), C: closed('worktree-groupe-boutique-C') })
+  const out = withScript(SCRIPT_PATH, () => reportValidated(run, true, ROOT, new Set(['worktree-groupe-boutique-B'])))
+  expect(out.branches).toEqual(['worktree-groupe-boutique-C'])
+  expect(out.text).not.toContain('worktree-groupe-boutique-B')
+  // Sa fermeture revient pour la fin du tour, sous sa branche notée : elle n'est pas perdue si l'envoi en cours est refusé.
+  expect([...out.held.values()]).toEqual(['worktree-groupe-boutique-B'])
+  expect(lateBranchCleanup({ run, isRepo: true, root: ROOT, keys: out.held, isValidated: true, busy: new Set() }).cleanup!.branches).toEqual(['worktree-groupe-boutique-B'])
+})
+
+test('la session des pistes d’une phase et deux phases du même skill ont chacune leur clé', () => {
+  const run = runWith({})
+  // Les phases du constructeur partagé, avec leur session des pistes.
+  const base = newRun('retro', 1_000, 'Boutique').phases.find(p => p.skill === 'retro')!
+  const phase = (at: number, closing?: Closing) => ({ ...base, linked: { at, session: 'local_s', seq: 1, ...(closing ? { closing } : {}) } })
+  run.phases = [phase(1_000, { ...closed('pistes-boutique-1'), at: 2_000, cleanupAt: 2_500 }), phase(3_000, closed('pistes-boutique-1'))] as never
+  const keys = lateCleanupKeys({ run, before: undefined, at: 5_000 })
+  expect(keys.size).toBe(1)
+  // La première phase, marquée, ne fait pas taire la seconde : sa clé est à elle.
+  const before = runWith({})
+  before.phases = [phase(1_000, { ...closed('pistes-boutique-1'), at: 2_000, cleanupAt: 2_500 }), phase(3_000)] as never
+  expect(lateCleanupKeys({ run, before, at: 5_000 }).size).toBe(1)
+})
+
+test('une fermeture marquée renvoyée sous une autre branche ne fait partir aucune consigne : la nouvelle branche reste', () => {
+  const before = runWith({ A: { ...closed('worktree-groupe-boutique-A'), at: 1_000, cleanupAt: 1_500 } })
+  // Le renvoi de l'appel : la marque part avec le changement de branche (closingOf), l'heure est celle de l'appel.
+  const after = runWith({ A: closed('claude/groupe-boutique-A-x7k2') })
+  expect(late(after, { before })).toBeNull()
+  // Sans marque avant lui (une fermeture arrêtée ou un envoi raté), la consigne part.
+  expect(late(after, { before: runWith({ A: { state: 'stopped', at: 1_000 } }) })!.branches).toEqual(['claude/groupe-boutique-A-x7k2'])
+})
+
+test('un envoi précédent d’un groupe et la session des pistes suivent les mêmes règles', () => {
+  const run = runWith({ A: undefined })
+  run.groups![0]!.delegated = { at: 2_000, seq: 2, earlier: [{ at: 1_000, seq: 1, closing: closed('worktree-groupe-boutique-A') }] } as never
+  expect(late(run)!.branches).toEqual(['worktree-groupe-boutique-A'])
+})
+
+test('la fusion de deux copies garde la marque posée après une consigne tardive : rien ne repart', () => {
+  const run = runWith({ B: closed('worktree-groupe-boutique-B') })
+  const board: Board = { ...emptyBoard(ROOT, 'proj'), runs: [run], activeId: run.id }
+  const marked = markCleanupSent(board, run.id, ['worktree-groupe-boutique-B'], 9_000)!.board
+  const merged = mergeBoards(board, marked)
+  expect(merged.runs[0]!.groups![0]!.delegated!.closing!.cleanupAt).toBe(9_000)
+  expect(mergeBoards(marked, board).runs[0]!.groups![0]!.delegated!.closing!.cleanupAt).toBe(9_000)
+  expect(late(merged.runs[0]!)).toBeNull()
+})
+
+const WT_B = `${ROOT}/.claude/worktrees/groupe-boutique-B`
+const closeB = ($: any) => $.tool.call({ tool: TOOL, closed: [{ group: 'B', state: 'closed', sessionId: UUID, branch: 'worktree-groupe-boutique-B', worktree: WT_B }] } as any)
+/** La fin d'un tour du fil principal, répondu (ou interrompu), puis le temps que le mod écrive. */
+let turnSeq = 0
+const endTurn = async ($: any, clock: any, isAborted = false) => {
+  turnSeq += 1
+  await $.turn.complete({ answer: 'Fait.', durationMs: 10, isAborted, turnId: `tf-${turnSeq}`, reason: isAborted ? 'aborted' : 'answer' })
+  for (let i = 0; i < 6; i++) await clock.advance(1000)
+}
+
+test('un groupe fermé après la validation : sa seule branche part, une seule fois, et sa marque efface « ↺ Rouvrir »', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: 93_000_000 })
+  memoryDisk(on)
+  const w = world(on, true)
+  await atReport($, clock)
+  // Avant la validation, la fermeture de A n'a rien envoyé.
+  expect(w.submitted).toHaveLength(0)
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  await ui.press({ key: 'report-ok' })
+  await ui.unmount()
+  for (let i = 0; i < 6; i++) await clock.advance(1000)
+  expect(w.submitted).toHaveLength(1)
+  await clock.advance(60_000)
+  await closeB($)
+  for (let i = 0; i < 6; i++) await clock.advance(1000)
+  // L'outil ne peut pas envoyer pendant son appel : rien avant la fin du tour, la consigne à sa fin.
+  expect(w.submitted).toHaveLength(1)
+  await endTurn($, clock)
+  expect(w.submitted).toHaveLength(2)
+  expect(w.submitted[1]).toContain("--branches --dossier '/Users/m/proj' 'worktree-groupe-boutique-B' »")
+  expect(w.submitted[1]).not.toContain('worktree-groupe-boutique-A')
+  const after = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  expect(await after.find({ type: 'Text', text: /session et worktree fermés/ })).toBeDefined()
+  expect(await after.find({ key: 'reopen-B' })).toBeUndefined()
+  await after.unmount()
+  // Le même « closed » renvoyé : déjà marqué, aucune seconde consigne.
+  await clock.advance(60_000)
+  await closeB($)
+  await endTurn($, clock)
+  expect(w.submitted).toHaveLength(2)
+})
+
+test('un tour interrompu garde la consigne pour le tour répondu suivant ; une fermeture notée avant la validation n’en envoie aucune', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: 93_000_000 })
+  memoryDisk(on)
+  const w = world(on, true)
+  await atReport($, clock)
+  // La fermeture de A notée avant la validation, puis un tour fini : rien.
+  await endTurn($, clock)
+  expect(w.submitted).toHaveLength(0)
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  await ui.press({ key: 'report-ok' })
+  await ui.unmount()
+  for (let i = 0; i < 6; i++) await clock.advance(1000)
+  await clock.advance(60_000)
+  await closeB($)
+  await endTurn($, clock, true)
+  expect(w.submitted).toHaveLength(1)
+  await endTurn($, clock)
+  expect(w.submitted).toHaveLength(2)
+  expect(w.submitted[1]).toContain("'worktree-groupe-boutique-B' »")
+})
+
+test('un envoi refusé ne marque rien : la consigne repart au « closed » suivant du groupe', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: 93_000_000 })
+  memoryDisk(on)
+  const w = world(on, true, 'refused')
+  await atReport($, clock)
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  await ui.press({ key: 'report-ok' })
+  await ui.unmount()
+  for (let i = 0; i < 6; i++) await clock.advance(1000)
+  await clock.advance(60_000)
+  await closeB($)
+  await endTurn($, clock)
+  await clock.advance(60_000)
+  await closeB($)
+  await endTurn($, clock)
+  // La validation, puis la consigne de B deux fois (rien n'est marqué), jamais celle de A, qui n'est pas de ces appels.
+  expect(w.submitted).toHaveLength(3)
+  for (const text of w.submitted.slice(1)) {
+    expect(text).toContain("'worktree-groupe-boutique-B' »")
+    expect(text).not.toContain('worktree-groupe-boutique-A')
+  }
+  const after = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  expect(await after.find({ key: 'reopen-B' })).toBeDefined()
+  await after.unmount()
 })

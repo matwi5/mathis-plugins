@@ -94,7 +94,7 @@ test('un worktree constaté déjà retiré au départ : pas de claude rm, la ses
   // L'effet d'abord : claude rm suit bien un retrait fait par la fermeture.
   expect(cli).toContain("claude rm '178bd61c', sans aucune option")
   expect(cli).toContain(
-    "le worktree est déjà retiré : fais quand même le point 3, puis passe au point 6, sans les points 8, 9 et 10 : pas de claude rm (son worktree n’a pas été vu retiré ici) ; une session du CLI que le point 6 trouve encore dans claude agents y reste : dis-le-moi",
+    "le worktree est déjà retiré : fais quand même le point 3, puis passe au point 6, sans les points 8, 9 et 10 : pas de claude rm (son worktree n’a pas été vu retiré ici) ; une session du CLI que le point 6 trouve encore dans claude agents --json y reste : dis-le-moi",
   )
   expect(cli).toContain('un worktree constaté déjà retiré au point 2 : pas de claude rm, dis-moi que la session reste dans la liste de claude agents')
   expect(cli).not.toContain('ou constaté déjà retiré au point 2')

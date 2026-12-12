@@ -7,14 +7,16 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
+import { REGISTER_PARTS } from './sources.mjs'
+
 const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
 /** Le noyau, lu par chaque worker et relu après une compaction. */
 const procedure = read('reference/procedure-groupe.md')
 const template = read('reference/consignes-revue.md')
 /** La consigne des relecteurs : la ligne de citation du gabarit, seul endroit de la procédure où elle est écrite (la section 7 du noyau y renvoie). */
 const consigne = template.split('\n').find(line => line.startsWith('> '))
-/** `register.tsx`, avec les consignes qui en sont sorties (`decoupage.ts`, `auto-consignes.ts`). */
-const register = ['hooks/register.tsx', 'hooks/decoupage.ts', 'hooks/auto-consignes.ts'].map(read).join('\n')
+/** `register.tsx`, avec les consignes qui en sont sorties (`decoupage.ts`, `auto-consignes.ts`) et les modules de sa découpe par domaine. */
+const register = ['hooks/register.tsx', 'hooks/decoupage.ts', 'hooks/auto-consignes.ts', ...REGISTER_PARTS].map(read).join('\n')
 /** La description et le schéma de l'outil `flow`, sortis de register.tsx. */
 const toolSchema = read('hooks/tool-schema.ts')
 
@@ -179,7 +181,7 @@ test('chaque ticket : décisions relues, statut, TDD, revue à deux axes en un r
     'n\'est pas un blocage externe : le ticket reste « en cours », ligne « Statut : en attente (porteur) », jamais « blocked » au tableau de bord',
     '`<tdd>` ne sert qu\'à un ticket qui change un comportement testable : le sauter pour un ticket de texte ou de renommage',
     'sur les seuls changements du ticket (point fixe : le commit d\'avant le ticket). Pour un ticket hors zone sensible, les deux axes dans un seul spécialiste relecteur (outil Agent, modèle opus, effort medium, passés explicitement), quelle que soit la taille du diff',
-    'Pour un ticket sensible ou très sensible (un ticket muet compte comme sensible), l\'axe Spec seul, sans l\'axe Standards que sa passe « bogues » refait, dans un seul spécialiste relecteur (outil Agent, modèle opus, effort high, passés explicitement), nommé « Spec · <ticket> », d\'après la variante « axe Spec seul » du gabarit `prompt-relecteur.md`',
+    'Pour un ticket sensible ou très sensible (un ticket muet compte comme sensible), l\'axe Spec seul, sans l\'axe Standards que sa passe « bogues » refait, dans un seul spécialiste relecteur (outil Agent, modèle opus, effort high, passés explicitement), de description « Spec · <ticket> » (et son `name` : gabarit), d\'après la variante « axe Spec seul » du gabarit `prompt-relecteur.md`',
     'il ne juge pas le code sur `CODING_STANDARDS.md`, et ses constats partent avec `"standards": 0` (point 8)',
     'arguments « <niveau> --max-findings all <plage de l\'instantané> consignes : <chemin> »',
     '<niveau> valant xhigh si le ticket supprime des données (ou décide ou garde une suppression : ce qui est effacé dépend de son code, même s\'il n\'efface rien lui-même) ou touche la concurrence',
@@ -389,8 +391,16 @@ test('version : un worker ne touche ni aux versions ni aux CHANGELOG, et liste c
   has(section(6), 'ce que le CHANGELOG devra dire, plugin ou paquet par plugin ou paquet')
 })
 
-test('les critères du ticket cochés avant son commit, chacun avec son test', () => {
-  has(section(2), 'avant le commit, cocher chaque critère du fichier de ticket (`- [x]`) et nommer à côté le test qui le couvre')
+test('les critères du ticket cochés avant son commit, chacun avec son test et sa preuve du rouge', () => {
+  has(section(2), 'avant le commit, cocher chaque critère du fichier de ticket (`- [x]`) et nommer à côté le test qui le couvre et sa preuve du rouge (`procedure-groupe-cas.md`)')
+  has(
+    files['procedure-groupe-cas.md'],
+    'Un critère coché sur un test cite, à côté du nom du test, sa preuve du rouge',
+    'la commande du projet qui lance un test contre l\'ancien code, quand il en a une, lancée contre le commit d\'avant le ticket, et sa ligne « ÉCHEC » qui nomme ce test',
+    '`scripts/check.sh --test <fichier> --contre <commit d\'avant le ticket> <plugin>`',
+    'la mutation nommée qui le rend rouge',
+    'Un test qui ne peut pas être prouvé rouge le dit à côté du critère, avec la raison, au lieu d\'être cité comme une preuve',
+  )
 })
 
 test('les règles de travail disent ce que le garde-fou refuse vraiment, sans cd ni enveloppe timeout inutile', () => {
@@ -475,8 +485,9 @@ test('du code écrit après la passe « bogues » repasse en revue, la ligne « 
 
 test('décisions lues par leur entrée, réglages du poste relevés à un essai, confiance du dossier lue sans afficher le fichier', () => {
   has(section(2), 'un fichier de décisions long se lit par la série ou l\'entrée que citent le ticket ou le prompt')
-  // Les trois cas rares de la section 3 (session hors Opus, essai, ticket qui bute) sont dans une annexe, que le noyau nomme.
-  has(section(3), 'Trois cas se lisent dans `procedure-groupe-cas.md` (dossier de ce fichier), seulement quand ils se présentent', 'un ticket qui bute (deux approches ratées, même erreur)')
+  // Les quatre cas rares de la section 3 (session hors Opus, essai, ticket qui bute, cause réelle hors de la liste du
+  // ticket) sont dans une annexe, que le noyau nomme.
+  has(section(3), 'Quatre cas se lisent dans `procedure-groupe-cas.md` (dossier de ce fichier), seulement quand ils se présentent', 'un ticket qui bute (deux approches ratées, même erreur)', 'une cause réelle hors de la liste du ticket')
   // Le ticket qui bute : la définition d'un essai, l'advisor avant la troisième approche, la mise de côté.
   has(
     files['procedure-groupe-cas.md'],
@@ -809,4 +820,56 @@ test('le geste de fin, entre les sections 5 et 6 : la branche de travail entre d
   // Le compte rendu le dit, et l'ancienne fusion du manager n'est plus nulle part dans la procédure.
   has(section(6), 'le commit de la branche de travail que le geste de fin y a amené')
   assert.ok(!whole.includes('--no-ff'))
+})
+
+test('en auto, un worker commite avec sa recommandation d’expérience et regroupe ses questions ; le manager les fond', () => {
+  has(
+    section(10),
+    'En attendant la réponse, la session code sa recommandation de façon réversible (qu\'elle se change facilement) et commite le ticket : seul ce que la question bloque attend',
+    'Elle regroupe ses questions d\'expérience en un seul message au manager, en fin de ticket, ou dans son compte rendu quand elles ne bloquent rien, chacune avec ses options, la recommandée en tête, et ce qui est déjà codé',
+  )
+  assert.ok(!section(10).includes('pour un choix d\'expérience, elle code sa recommandation'), 'la phrase est encore dans la puce des choix sensibles')
+  has(section(3), '(section 10, sauf un choix d\'expérience : fixer ou affaiblir un invariant')
+  has(
+    section(11),
+    'Avant de déclarer une question, il la fond avec une question déjà ouverte sur le même élément (le même id et sa cible, renvoyés par `waiting` avec son texte complété',
+    'pose en une fois celles d\'un même message, et ne me reliste que les nouvelles, les autres par leur id',
+  )
+})
+
+test('un worker renvoyé appliquer des correctifs amène la branche de travail ; les critères de la tâche de jugement sont une liste sous un titre stable', () => {
+  has(
+    section(11),
+    'Un message qui renvoie un worker appliquer des correctifs après un commit du manager sur la branche de travail lui dit d\'amener cette branche dans celle du groupe avant son geste de fin (le « Geste de fin » de `procedure-groupe-fin.md`, dont la règle d\'avance rapide reste)',
+    'est sous « Critères de la tâche de jugement », à la fin de cette section',
+    '\n### Critères de la tâche de jugement\n',
+    '- **Jugement sur un existant** :\n',
+    '- **Objectif ouvert** : le but sans le chemin, et un résultat qui ne se vérifie pas tout de suite :\n',
+    '- « Jugement : oui (jugement sur un existant) » ;\n- « Jugement : oui (objectif ouvert) » ;\n- « Jugement : non ».',
+  )
+  // La puce d'origine ne porte plus les critères en prose.
+  assert.ok(!section(11).includes('pas de produire le changement : un *jugement sur un existant*'), 'les critères sont encore en prose')
+})
+
+test('les accords d’un renommage vivent dans l’annexe des cas, le noyau y renvoie', () => {
+  has(section(2), 'Un ticket qui renomme du vocabulaire relève avant sa revue les accords restés à l\'ancien nom (`procedure-groupe-cas.md`).')
+  has(files['procedure-groupe-cas.md'], '## Suite du point 3 de la section 2 : les accords d\'un renommage', '`python3 scripts/accords.py <ancien:gn>=<nouveau:gn>... -- <fichiers du ticket>`')
+  assert.ok(!procedure.includes('scripts/accords.py'), 'la commande des accords est encore dans le noyau')
+})
+
+test('fin d’un groupe : un instantané que --clean refuse encore devient une question du compte rendu ; deux formes de commande dites', () => {
+  has(
+    section(6),
+    'Avant de le déposer, lancer `git for-each-ref refs/worktree/flow-board/`, seule dans son appel ; pour chaque instantané de revue qui reste (`refs/worktree/flow-board/<id du ticket>`), relancer `node <dossier de flow-board>/scripts/snapshot.mjs --clean <id du ticket>` (point 6 de la section 2 ; sans Node, la vérification à la main de `procedure-groupe-cas.md`)',
+    'un refus qui nomme un changement encore non commité de ses fichiers dit que le ticket n\'est pas fini : il suit le point 6 de la section 2 (instantané reposé, puis le commit), pas une question',
+    'pour chacun que `--clean` refuse encore, écrire dans les questions du compte rendu une question explicite : « retirer l\'instantané <id du ticket> ? », sans retour, avec le refus recopié (les fichiers qu\'il nomme, s\'il en nomme), que le manager me pose avec les autres (en mode auto, une question bloquante, jamais un choix déclaré : une suppression sans retour me revient toujours)',
+    'La session ne supprime jamais la référence elle-même, hors de `--clean` et, sans Node, de la vérification à la main qui en tient lieu',
+  )
+  assert.ok(!section(6).includes('se règle d\'abord par ce commit'), 'un commit hors de la procédure du ticket au moment du compte rendu')
+  has(files['procedure-groupe-fin.md'], 's\'il en reste un, relancer d\'abord `--clean` sur chacun, comme à la section 6 ; s\'il en reste encore, ne rebase pas')
+  has(section(10), 'Pour un choix d\'expérience, ce regroupement l\'emporte sur les « tout de suite » de la section 3')
+  assert.ok(section(6).indexOf('git for-each-ref refs/worktree/flow-board/') < section(6).indexOf('Le déposer en entier par l\'outil flow'), 'l\'étape des instantanés doit venir avant le dépôt')
+  has(section(2), 'et la référence reste (question du compte rendu : section 6)')
+  has(files['procedure-groupe-fin.md'], 'les deux `git merge-base --is-ancestor` ci-dessous comprises : leur code se lit dans le résultat de l\'outil (« Exit code 1 » quand elle rend 1, rien quand elle rend 0), sans rien y ajouter')
+  has(section(3), 'un programme Python assemblé dans la commande (`python3 -c`) ou lu sur l\'entrée standard (`python3 - <<\'X\'`)')
 })

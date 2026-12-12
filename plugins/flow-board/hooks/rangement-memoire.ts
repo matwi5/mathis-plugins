@@ -88,7 +88,9 @@ export const headedNow = (s: CooStatement, state: HeadedState, root: unknown, is
   // ferment (id de session en forme) : ni des remises ni des ids hors forme en tête de liste ne cachent les suivantes.
   let open = 0
   const shown = all.filter(d => postponedSessions.has(d.session) || (isSessionId(d.session) && open++ < TO_CLOSE_MAX))
-  const withPostponed = { ...state, toClose: shown, postponed: postponedNow() }
+  // `open` compte toutes les discussions qui se ferment, remises exclues (le filtre l'avance pour chacune) : le total
+  // que la tâche des fermetures dit quand la liste montrée est coupée.
+  const withPostponed = { ...state, toClose: shown, postponed: postponedNow(), ...(open > TO_CLOSE_MAX ? { toCloseTotal: open } : {}) }
   const headed = headedStatement(s, withPostponed, root, isClick)
   verdict = null
   headGen += 1

@@ -7,6 +7,7 @@ emploi d'un nom, avec la déclaration qui l'englobe.
     python3 scripts/show.py --liste <fichier> <motif>
     python3 scripts/show.py --decl <fichier> <nom>
     python3 scripts/show.py --appelants <fichier> <nom>
+    python3 scripts/show.py --phrase <fichier> <motif>
 
 Le motif est un texte littéral (ni expression régulière, ni joker) : la plage commence à la première
 ligne qui le contient et compte N lignes de plus (30 sans `+N`), chacune précédée de son numéro et
@@ -60,6 +61,16 @@ d'un gabarit, mais ses `${…}`), sinon (un littéral laissé ouvert) dans les l
 commentaire ; dans un fichier `.py`, un nom (`Name`), un attribut (`.nom`, à la ligne qui le porte) ou un nom importé (ou son alias) de l'arbre syntaxique, sinon
 (erreur de syntaxe) dans les lignes qui ne commencent pas par `#`. Seul ce fichier est lu : les appelants
 d'un autre module se cherchent dans ce module. Un nom sans emploi le dit, en code 0.
+
+`--phrase` donne, pour chaque occurrence du motif littéral, la phrase entière qui le porte : son numéro de
+ligne, une tabulation, puis la phrase, du début de la ligne ou de la fin de la phrase d'avant jusqu'au
+point, point d'interrogation, point d'exclamation ou point-virgule suivi d'un blanc qui la finit, ou la fin
+de la ligne ; une phrase qui porte le motif plusieurs fois ne se donne qu'une fois. Un signe dans un texte
+entre accents graves ou dans une citation entre guillemets français (« … »), un point d'un nombre (`0.91.0`, sans blanc après) ou un point suivi d'un blanc puis
+d'une minuscule (une abréviation : « cf. la », « p. ex. »), ne finit pas la phrase. Une phrase de plus
+de 2 000 signes est coupée autour du motif, « … » marquant la coupure, et la ligne finit par « (phrase
+coupée : <n> signes) ». Pour lire une phrase d'une ligne de plusieurs milliers de signes (le README) sans
+`sed -n <ligne>p … | grep -o` à fenêtre. Un motif absent le dit, en code 0.
 Sans dépendance hors de la bibliothèque standard.
 """
 
@@ -77,7 +88,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 DEFAULT_AFTER = 30
-# Les formes de la commande, lues dans la docstring, dans son ordre : la plage, `--liste`, `--decl`, puis `--appelants`.
+# Les formes de la commande, lues dans la docstring, dans son ordre : la plage, `--liste`, `--decl`, `--appelants`,
+# puis `--phrase`.
 USAGE = [line.strip() for line in __doc__.splitlines() if line.strip().startswith("python3 scripts/")]
 # Les caractères gardés de part et d'autre du motif dans un extrait de `--liste`.
 AROUND = 100
@@ -186,6 +198,68 @@ def occurrences(path, motif, around=AROUND):
             at = line.find(motif, at + len(motif))
     if not found:
         raise ValueError(f"{path} : motif absent : « {motif} »{nearest_text(lines, motif)}")
+    return found
+
+
+# Les signes au plus d'une phrase de `--phrase` ; au-delà, elle est coupée autour du motif.
+PHRASE_MAX = 2000
+# Une fin de phrase possible : un point, point d'interrogation, point d'exclamation ou point-virgule suivi
+# d'un blanc, ou de la fin de la ligne.
+PHRASE_END = re.compile(r"[.?!;](?=\s|$)")
+
+
+def phrase_ends(line):
+    """Les positions des signes qui finissent une phrase de la ligne : ni dans un texte entre accents
+    graves, ni dans une citation entre guillemets français (« … », imbriqués compris), ni un point suivi
+    d'un blanc puis d'une minuscule (une abréviation)."""
+    quoted, inside, depth, opened = set(), None, 0, None
+    for k, char in enumerate(line):
+        if char == "`":
+            if inside is None:
+                inside = k
+            else:
+                quoted.update(range(inside, k + 1))
+                inside = None
+        elif inside is None and char == "«":
+            opened = k if depth == 0 else opened
+            depth += 1
+        elif inside is None and char == "»" and depth:
+            depth -= 1
+            if depth == 0:
+                quoted.update(range(opened, k + 1))
+    ends = []
+    for m in PHRASE_END.finditer(line):
+        k = m.start()
+        rest = line[k + 1:].lstrip()
+        if k in quoted or line[k] == "." and rest[:1].islower():
+            continue
+        ends.append(k)
+    return ends
+
+
+def phrases(path, motif, longest=PHRASE_MAX):
+    """Chaque phrase qui porte le motif, dans l'ordre : (numéro de ligne, phrase), une phrase qui le porte
+    plusieurs fois donnée une fois, une phrase de plus de `longest` signes coupée autour du motif."""
+    found = []
+    for n, line in enumerate(read_lines(path), 1):
+        at, ends, seen = line.find(motif), None, set()
+        while at >= 0:
+            ends = phrase_ends(line) if ends is None else ends
+            last = at + len(motif) - 1
+            start = max([k + 1 for k in ends if k < at] or [0])
+            end = min([k + 1 for k in ends if k >= last] or [len(line)])
+            while start < at and line[start].isspace():
+                start += 1
+            if (start, end) not in seen:
+                seen.add((start, end))
+                text = line[start:end]
+                if len(text) > longest:
+                    keep = max(0, (longest - len(motif)) // 2)
+                    a, b = max(start, at - keep), min(end, at + len(motif) + keep)
+                    text = (("…" if a > start else "") + line[a:b] + ("…" if b < end else "")
+                            + f" (phrase coupée : {end - start} signes)")
+                found.append((n, text))
+            at = line.find(motif, at + len(motif))
     return found
 
 
@@ -442,9 +516,29 @@ def liste(argv):
     return 0
 
 
+def phrase(argv):
+    """`--phrase <fichier> <motif>` : la phrase entière de chaque occurrence, avec son numéro de ligne."""
+    if len(argv) != 2 or argv[1] == "":
+        print(USAGE[4], file=sys.stderr)
+        return 2
+    path, motif = argv
+    if not Path(path).is_file():
+        print(f"ÉCHEC : fichier introuvable : {path}", file=sys.stderr)
+        return 1
+    found = phrases(path, motif)
+    if not found:
+        print(f"aucune phrase ne porte « {motif} » dans {path}{nearest_text(read_lines(path), motif)}")
+        return 0
+    for n, text in found:
+        print(f"{n}\t{text}")
+    return 0
+
+
 def main(argv):
     if argv[:1] == ["--liste"]:
         return liste(argv[1:])
+    if argv[:1] == ["--phrase"]:
+        return phrase(argv[1:])
     if argv[:1] == ["--decl"]:
         return decl(argv[1:])
     if argv[:1] == ["--appelants"]:

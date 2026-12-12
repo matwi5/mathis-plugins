@@ -14,7 +14,8 @@ import type { Board, Run } from '../types'
 // pastille que le manager en tire.
 // Invariant du ticket : « Le statut relayé d'un ticket est toujours celui du fichier que l'outil du worker vient
 // d'écrire ou de nommer, jamais celui d'une autre copie du même ticket ; quand ce fichier ne peut pas être visé avec
-// certitude, rien n'est relayé pour lui. »
+// certitude, rien n'est relayé pour lui. » Resserré depuis (« ou de nommer » retiré) : seul l'outil qui a changé la ligne
+// de statut la relaie, une lecture ne relaie rien (`statut-ecrit.test.ts`) ; les faux outils écrivent donc le fichier (`writes`).
 // Le monde : le moteur résout un chemin relatif sous le dossier de travail de la session (`$.fs`, types du moteur ;
 // le faux moteur fait de même) ; la copie posée par son chemin relatif est donc celle de ce dossier, une autre copie
 // est posée par son chemin absolu (`/wt/…`, le worktree du groupe).
@@ -35,18 +36,27 @@ const missionOf = (w: ReturnType<typeof world>): Run => {
   return mission
 }
 
-/** Le worker du groupe C, délégué ; `here` : la copie du ticket dans le dossier de la session, `there` : celle du worktree. */
+/**
+ * Le worker du groupe C, délégué ; `here` : la copie du ticket dans le dossier de la session, `there` : celle du worktree ;
+ * `writes` : ce que le prochain faux outil écrit sur le disque, comme le vrai (seul un changement de la ligne de statut se relaie).
+ */
 const workerOf = async ($: any, on: any, here: string, there: string) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)
-  for (const tool of ['Edit', 'Write', 'Bash']) on('tool.call', { tool: tool as any }, () => ({ result: { text: 'ok', stdout: '' } }))
+  const writes: Record<string, string> = {}
+  for (const tool of ['Edit', 'Write', 'Bash'])
+    on('tool.call', { tool: tool as any }, () => {
+      for (const [path, text] of Object.entries(writes)) w.files[path] = text
+      for (const path of Object.keys(writes)) delete writes[path]
+      return { result: { text: 'ok', stdout: '' } }
+    })
   const mission = missionOf(w)
   await start($)
   await $.tool.call({ tool: TOOL, delegate: mission.id, group: 'C', main: '[abc123]' } as any)
   w.files[REL] = here
   w.files[WT] = there
   await clock.advance(1000)
-  return { w, clock, mission }
+  return { w, clock, mission, writes }
 }
 
 /** L'entrée de relais du worker, la plus récente de ses deux copies. */
@@ -71,7 +81,8 @@ const relayed = (w: ReturnType<typeof world>, mission: Run) => entryOf(w, missio
 const written: Record<string, any> = {}
 
 test('outil Edit sur le chemin absolu du worktree : « fait » relayé, la pastille monte', { timeoutMs: 20000 }, async ($, on) => {
-  const { w, mission } = await workerOf($, on, READY, DONE)
+  const { w, mission, writes } = await workerOf($, on, READY, READY)
+  writes[WT] = DONE
   await $.tool.call({ tool: 'Edit', file_path: WT, old_string: 'ready-for-agent', new_string: 'fait' } as any)
   expect(relayed(w, mission)).toBe('done')
   expect(pillOf(mission, entryOf(w, mission.id))).toBe('↗C 1/1')
@@ -86,14 +97,16 @@ test('outil Write : le texte écrit fait foi, « fait » relayé', { timeoutMs: 
 
 test('commande scripts/patch.py au chemin relatif, la session dans le worktree : « fait » relayé', { timeoutMs: 20000 }, async ($, on) => {
   // Le dossier de la session est le worktree : sa copie (le chemin relatif) est la bonne.
-  const { w, mission } = await workerOf($, on, DONE, DONE)
+  const { w, mission, writes } = await workerOf($, on, READY, DONE)
+  writes[REL] = DONE
   await $.tool.call({ tool: 'Bash', command: `python3 scripts/patch.py ${REL} "**Status:** en cours" "**Status:** fait"` } as any)
   expect(relayed(w, mission)).toBe('done')
   expect(pillOf(mission, entryOf(w, mission.id))).toBe('↗C 1/1')
 })
 
 test('commande au chemin absolu, la session dans un autre dossier : la copie nommée, « fait » relayé', { timeoutMs: 20000 }, async ($, on) => {
-  const { w, mission } = await workerOf($, on, READY, DONE)
+  const { w, mission, writes } = await workerOf($, on, READY, READY)
+  writes[WT] = DONE
   await $.tool.call({ tool: 'Bash', command: `python3 scripts/patch.py ${WT} "**Status:** en cours" "**Status:** fait"` } as any)
   expect(relayed(w, mission)).toBe('done')
   expect(pillOf(mission, entryOf(w, mission.id))).toBe('↗C 1/1')
@@ -117,9 +130,12 @@ for (const command of [
 ]) {
   test(`« ${command} » : le chemin relatif ne vise pas avec certitude le fichier écrit, rien n’est relayé pour lui`, { timeoutMs: 20000 }, async ($, on) => {
     // La session tourne dans le clone principal (sa copie : « ready-for-agent ») ; le worker a passé le ticket « fait » dans le worktree.
-    const { w, mission } = await workerOf($, on, READY, DONE)
+    const { w, mission, writes } = await workerOf($, on, READY, READY)
+    writes[WT] = DONE
     await $.tool.call({ tool: 'Edit', file_path: WT, old_string: 'ready-for-agent', new_string: 'fait' } as any)
     expect(relayed(w, mission)).toBe('done')
+    // La copie du dossier de la session change aussi pendant la commande : seule la garde du changement de dossier la tait.
+    writes[REL] = '# 31: Un\n\n**Status:** en cours\n\n- [ ] critère\n'
     await $.tool.call({ tool: 'Bash', command } as any)
     // Avant le correctif : la copie du clone principal était relue, « à faire » relayé, et la pastille retombait à 0.
     expect(relayed(w, mission)).toBe('done')
@@ -128,7 +144,10 @@ for (const command of [
 }
 
 test('un statut passé par une commande qui change de dossier, sans autre geste : rien n’est relayé, le résultat de l’outil le dit, et un set le relaie', { timeoutMs: 20000 }, async ($, on) => {
-  const { w, mission } = await workerOf($, on, READY, DONE)
+  const { w, mission, writes } = await workerOf($, on, READY, READY)
+  // Les deux copies changent : la garde du changement de dossier seule fait que rien n'est relayé.
+  writes[WT] = DONE
+  writes[REL] = DONE
   const out: any = await $.tool.call({ tool: 'Bash', command: `( cd /wt && python3 scripts/patch.py ${REL} "**Status:** en cours" "**Status:** fait" )` } as any)
   expect(relayed(w, mission)).toBeUndefined()
   // Pas en silence : le résultat de l'outil nomme le fichier non relayé et le geste qui le relaie.
@@ -171,11 +190,13 @@ test('les chemins qu’une commande nomme : relatifs gardés sans changement de 
 })
 
 test('un spécialiste qui nomme un ticket par un chemin relatif (son dossier est peut-être un autre worktree) : rien n’est relayé ; par un chemin absolu, oui', { timeoutMs: 20000 }, async ($, on) => {
-  const { w, mission } = await workerOf($, on, READY, DONE)
+  const { w, mission, writes } = await workerOf($, on, READY, READY)
+  writes[REL] = DONE
   const out: any = await $.tool.call({ tool: 'Bash', command: `sed -i '' 's/a/b/' ${REL}`, agentId: 'agent-1' } as any)
   expect(relayed(w, mission)).toBeUndefined()
   // Pas en silence : le résultat de son outil le dit.
   expect((out?.context ?? []).join('\n')).toContain(`not relayed: ${REL}`)
+  writes[WT] = DONE
   await $.tool.call({ tool: 'Bash', command: `sed -i '' 's/a/b/' ${WT}`, agentId: 'agent-1' } as any)
   expect(relayed(w, mission)).toBe('done')
 })

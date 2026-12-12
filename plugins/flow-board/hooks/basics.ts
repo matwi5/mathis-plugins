@@ -326,3 +326,68 @@ export const keepChoices = <T,>(list: readonly T[], room: number | null): T[] =>
 
 
 export const normRoot = (root: string): string => root.replace(/\\/g, '/').replace(/\/+$/, '')
+
+/**
+ * Où en est la marque « reparti chez son worker » d'un groupe rendu (`GroupLink.reopenedAt`, `backAgainAt`) : `yes`,
+ * reparti (« reparti le » plus récent que « rendu de nouveau le ») ; `no`, jamais reparti, rendu de nouveau, ou en vol
+ * (un envoi en cours n'est pas reparti : son lien rendu attend d'être remplacé à son retour), ou fermé (`closing.state`
+ * « closed » : sa session et son worktree n'existent plus, rien ne peut y travailler) ; `doubt`, une des deux dates
+ * présente mais abîmée (pas un nombre de date : `reopenDateOf`). Les dates se comparent par leur valeur absolue : une
+ * date future gardée en négatif (`clampedReopen` de link.ts) n'est pas un doute, et chaque écriture la dépasse.
+ * Chaque lecteur dit comment il lit le doute : `isReopened` (le strict : la fermeture, le silence, et par `workingLink`
+ * les lecteurs du lien du worker au travail) le tient pour « pas reparti », `mayBeReopened` (le large : la pause, le lot
+ * fini, le compte rendu, les envois de l'auto) pour « reparti ». Un doute ne change rien à la fermeture : le groupe reste
+ * candidat seulement s'il l'était (rien n'est fermé d'office sur un doute) ; rien ne part non plus ; la réponse de
+ * l'outil du manager le nomme à chaque appel (`reopenDoubtText` de model.ts).
+ */
+export type ReopenState = 'no' | 'yes' | 'doubt'
+
+export const reopenStateOf = (g: TicketGroup | null | undefined): ReopenState => {
+  if (g === null || typeof g !== 'object' || g.linked !== undefined) return 'no'
+  const link: unknown = g.delegated
+  if (link === null || typeof link !== 'object') return 'no'
+  if ((link as { closing?: { state?: unknown } | null }).closing?.state === 'closed') return 'no'
+  const { reopenedAt, backAgainAt } = link as Record<string, unknown>
+  if (reopenedAt === undefined && backAgainAt === undefined) return 'no'
+  const reopened = reopenDateOf(reopenedAt)
+  const back = reopenDateOf(backAgainAt)
+  if ((reopenedAt !== undefined && reopened === undefined) || (backAgainAt !== undefined && back === undefined)) return 'doubt'
+  return reopened !== undefined && (back === undefined || reopened > back) ? 'yes' : 'no'
+}
+
+/**
+ * Une date de la marque « reparti chez son worker », lue pour la comparer : la date elle-même, ou sa valeur absolue
+ * quand elle est gardée en négatif parce que datée dans le futur (`clampedReopen` de link.ts) ; rien pour une valeur
+ * qui n'est pas un nombre de date (abîmée : un doute, `reopenStateOf`).
+ */
+export const reopenDateOf = (v: unknown): number | undefined => (isTime(v) ? v : typeof v === 'number' && isTime(-v) ? -v : undefined)
+
+/**
+ * « Reparti le » d'un groupe sûrement reparti (`isReopened`), en valeur absolue : l'heure d'où se mesurent son silence
+ * et ses comptes rendus d'après le renvoi ; dans le futur, rien ne s'en mesure encore. Rien sinon.
+ */
+export const reopenedSince = (g: TicketGroup | null | undefined): number | undefined => (isReopened(g) ? reopenDateOf(g!.delegated!.reopenedAt) : undefined)
+
+/**
+ * Reparti chez son worker, sûrement (le doute vaut « pas reparti ») : la lecture de la fermeture et du silence, et, par
+ * `workingLink`, celle des lecteurs du lien du worker au travail (le filet des comptes rendus, les adresses des workers,
+ * la référence du manager, les notes d'arrêt, l'avancement et la pastille).
+ */
+export const isReopened = (g: TicketGroup | null | undefined): boolean => reopenStateOf(g) === 'yes'
+
+/** Reparti, ou peut-être (le doute vaut « reparti ») : la lecture de la pause, du lot fini, du compte rendu et des envois. */
+export const mayBeReopened = (g: TicketGroup | null | undefined): boolean => reopenStateOf(g) !== 'no'
+
+/**
+ * Un groupe au travail chez un worker : en vol (`linked`), ou reparti chez celui qui l'avait rendu (doute compris). Le
+ * prédicat des lecteurs qui ne doivent ni le compter fini, ni le relancer, ni mettre l'auto en pause pendant qu'il travaille.
+ */
+export const isAwayGroup = (g: TicketGroup): boolean => g.linked !== undefined || mayBeReopened(g)
+
+/**
+ * Le lien du worker au travail d'un groupe : son envoi en vol, sinon son lien rendu quand il est reparti chez ce worker,
+ * sûrement (`isReopened` : un doute ne nomme aucune session ni date sûre) ; rien sinon. Le lien que lisent le silence,
+ * le filet des comptes rendus et les adresses des workers.
+ */
+export const workingLink = (g: TicketGroup | null | undefined): TicketGroup['linked'] =>
+  g === null || typeof g !== 'object' ? undefined : g.linked !== undefined ? g.linked : isReopened(g) ? g.delegated : undefined

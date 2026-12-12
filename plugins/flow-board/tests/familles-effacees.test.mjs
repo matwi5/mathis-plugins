@@ -22,6 +22,7 @@ const EXCEPTIONS = {
   tracesKey: "traces de l'auto : `pruneConfirms` les efface (forgetOwnTraces, isErased) dès que la mission quitte le board",
   reportKey: "identifiant d'un compte rendu à l'intérieur du relais, ni clé de `$.store` ni fichier : il part avec le relais",
   phaseKey: "identifiant d'une phase, calculé en mémoire, jamais gardé",
+  closingKey: "identifiant d'un bloc de fermeture déjà donné, dans la mémoire du mod (`seenClosings`), jamais gardé : vidé à la compaction, à /clear et au démarrage",
   missionDecisionsPath: 'le `DECISIONS.md` du projet, écrit par la personne dans son dépôt : le mod ne l’efface jamais',
   nightResultPath: 'résultats des gestes de nuit d’une mission, à côté du fichier de coordination : une copie de ce que le journal de la nuit garde, bornée à 200, que le moteur ne sait pas effacer (pas de suppression de fichier) ; rien ne la lit pour une mission effacée',
   nightResultStoreKey: 'la même chose dans `$.store` à défaut du dossier de Claude : gardée comme le journal de la nuit, qu’aucun effacement de mission ne touche',

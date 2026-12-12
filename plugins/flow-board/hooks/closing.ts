@@ -211,8 +211,8 @@ export type CloseInput = {
   hasReport: boolean
   /** Le compte rendu qui compte (`hasReport`) est celui que le manager a déposé pour le worker (`groupReportOf` de model.ts) : la note le dit. */
   isReportByManager?: boolean
-  /** Le dossier du relais que le mod calcule (`relayDirOpt` de register.tsx), que nomme la note du compte rendu (`relayReportNote`). */
-  relayDir?: string
+  /** Le dossier du relais que le mod calcule (`relayDirOpt` de relais-choix.ts), que nomme la note du compte rendu (`relayReportNote`) ; `null` : dossier de Claude inconnu. */
+  relayDir?: string | null
   /** La fermeture déjà notée pour cet envoi (`closing` de son lien) : gardée faute de compte rendu, elle rend `claude rm` à la suivante. */
   noted?: Closing | null
   /**
@@ -499,18 +499,23 @@ const SCRIPT_RESUME =
  * dossier seul, et dit qu'aucun fichier n'y garde le compte rendu entier (`reportPath` ne l'écrit pas sans slug). Le
  * nom entier n'est pas composé : l'id de session qui le nomme est celui que le worker lit chez lui, pas celui noté ici.
  * `isByManager` : le compte rendu déposé par le manager pour le worker (depot-manager.ts), au préfixe `<parcours>.manager-`.
- * `dir` : le dossier du relais que le mod calcule (`relayDirOpt` de register.tsx), la forme courte quand il ne connaît
- * pas le dossier de Claude, comme `relayReportsPattern` ; un dossier que la neutralisation changerait (`shownRelayPath`)
- * n'est pas nommé, jamais remplacé par la forme courte, qui nommerait un autre dossier.
+ * `dir` : le dossier du relais que le mod calcule (`relayDirOpt` de relais-choix.ts) ; `null` quand la réponse au
+ * manager sait que son mod ne connaît pas le dossier de Claude : aucun chemin, le motif sous `<dossier de Claude>` ;
+ * absent, la forme courte d'avant, comme `relayReportsPattern` ; un dossier que la neutralisation changerait
+ * (`shownRelayPath`) n'est pas nommé, jamais remplacé par la forme courte, qui nommerait un autre dossier.
  */
-export const relayReportNote = (runId: unknown, isByManager = false, groupId: unknown = undefined, dir = RELAY_DIR_SHORT): string => {
+export const relayReportNote = (runId: unknown, isByManager = false, groupId: unknown = undefined, dir: string | null = RELAY_DIR_SHORT): string => {
   const slug = typeof runId === 'string' ? relayFileSlug(runId) : ''
-  const shown = shownRelayPath(dir)
-  const where = shown ?? 'son dossier du relais (chemin qui ne se montre pas tel quel)'
+  const isUnknown = dir === null
+  const shown = isUnknown ? null : shownRelayPath(dir)
+  // Le dossier d'où se composent les motifs : le dossier montré, ou, dossier de Claude inconnu, sa forme sous `<dossier de Claude>`.
+  const base = isUnknown ? '<dossier de Claude>/flow-board/relais' : shown
+  const where = base ?? 'son dossier du relais (chemin qui ne se montre pas tel quel)'
+  const unknownNote = isUnknown ? ' (chemin que cette réponse ne peut pas montrer : le dossier de Claude ne se lit pas ici)' : ''
   // Déposé par le manager (depot-manager.ts) : la mission en garde la marque, le texte entier est dans son fichier du relais.
   if (isByManager)
-    return `son compte rendu, que tu as déposé pour lui (l’outil flow lui manquait), reste au relais (claude rm ne l’efface pas) : ne le recopie nulle part ; ${slug === '' ? `aucun fichier de ${where}/ ne le garde pour cette mission` : shown !== null ? `il est entier dans ${shown}/${slug}.manager-${isGroupId(groupId) ? `${relayFileSlug(groupId)}-` : ''}*.report.md` : `il est entier dans ${where}`}`
-  const whole = slug === '' ? ` (aucun fichier de ${where}/ ne le garde entier pour cette mission)` : shown !== null ? `, et entier dans ${shown}/${slug}.*.report.md (* : l’id de session que le worker lit chez lui) s’il a pu s’écrire` : `, et entier dans ${where} s’il a pu s’écrire`
+    return `son compte rendu, que tu as déposé pour lui (l’outil flow lui manquait), reste au relais (claude rm ne l’efface pas) : ne le recopie nulle part ; ${slug === '' ? `aucun fichier de ${where}/${unknownNote} ne le garde pour cette mission` : base !== null ? `il est entier dans ${base}/${slug}.manager-${isGroupId(groupId) ? `${relayFileSlug(groupId)}-` : ''}*.report.md${unknownNote}` : `il est entier dans ${where}`}`
+  const whole = slug === '' ? ` (aucun fichier de ${where}/${unknownNote} ne le garde entier pour cette mission)` : base !== null ? `, et entier dans ${base}/${slug}.*.report.md (* : l’id de session que le worker lit chez lui)${unknownNote} s’il a pu s’écrire` : `, et entier dans ${where} s’il a pu s’écrire`
   return `son compte rendu reste au relais (claude rm ne l’efface pas) : ne le recopie nulle part ; il est dans le champ « report » de l’entrée de sa session${whole}`
 }
 
@@ -543,6 +548,27 @@ export const isScriptPath = (value: unknown): value is string =>
   value.length <= 400 &&
   /^(?:\/|[A-Za-z]:[\\/])[A-Za-z0-9._~+@\\/-]*[\\/]fermeture\.mjs$/.test(value) &&
   value.split(/[\\/]/).every(part => part !== '.' && part !== '..')
+
+/**
+ * Le script de fusion d'un groupe, `scripts/fusion-groupe.mjs` du plugin installé, à côté du script des vérifications
+ * d'une fermeture : son chemin absolu, tiré de `closingScript` (déjà vérifié par `isScriptPath`), ou null sans lui.
+ */
+export const mergeScriptPath = (closing: unknown = closingScript.path): string | null => (isScriptPath(closing) ? closing.replace(/fermeture\.mjs$/, 'fusion-groupe.mjs') : null)
+
+/** Une série de décisions commitée entre l'amenée de la branche de travail et l'avance rapide la referait bouger. */
+const MERGE_SERIES = 'une série de décisions se commite après la fusion ou avant, jamais pendant (elle casserait l’avance rapide)'
+
+/**
+ * La fusion d'un groupe rendu, dans la demande de lancement (`delegationText`) et la consigne de la revue du groupe
+ * (`linkedReviewText`) : par le script de fusion quand le mod connaît son chemin (`mergeScriptPath`), qui tente
+ * l'avance rapide, amène au besoin la branche de travail dans le worktree du groupe et retente une fois, et rend son
+ * verdict en dernière ligne ; sans lui (un test, une racine inconnue), le geste à la main. Les noms du worktree et de
+ * la branche de travail restent à remplir par la discussion : le script les vérifie contre git avant tout geste.
+ */
+export const mergeMovedText = (script: string | null = mergeScriptPath()): string =>
+  script === null
+    ? `seulement en avance rapide, dans le clone principal : git merge --ff-only <branche du groupe> ; refusée (la branche de travail a bougé depuis le geste de fin du worker), refaire ce geste dans le worktree du groupe, encore là avant sa fermeture, tel que le dit la procédure d'un worker (son « Geste de fin », dans procedure-groupe-fin.md : la branche de travail amenée par une fusion, ou par un rebase quand elle a été réécrite depuis, par un /project:sync par exemple, jamais fusionnée alors ; la suite complète passée là), puis recommencer l'avance rapide : jamais une fusion laissée en cours dans le clone principal pendant qu'une suite tourne ; ${MERGE_SERIES}`
+    : `par le script de fusion, depuis le clone principal, timeout Bash à 600000 (au-delà : arrière-plan et Monitor) : node ${shellQuote(script)} --worktree '<nom du worktree du groupe>' --travail '<branche de travail>', valeurs citées et en forme (sinon ne lance rien, dis-le-moi) ; il fait l’avance rapide, amène au besoin la branche de travail dans le worktree, et rend en dernière ligne son verdict (FUSIONNÉ, ARRÊT, ÉCHEC) et son bilan, à suivre tel quel ; ${MERGE_SERIES}`
 
 /** La plus grande avance tolérée sur l'horloge pour la date d'un accord relu (horloges de deux processus). */
 const CONSENT_SKEW_MS = 60_000
@@ -897,13 +923,16 @@ type CleanupInput = { run: Run; isRepo: boolean; root: unknown }
  * Ce que la validation du compte rendu fait des branches des workers de la mission (groupes, leurs
  * envois précédents, sessions des pistes) : à supprimer, une branche notée sur une fermeture « closed »
  * sous un nom de sa session (séries 18 et 22), le dossier de la mission connue ; gardées, les autres, avec la raison.
+ * `only` (un plan réduit) n'y laisse entrer que les fermetures qu'il retient, par leur clé (`placeKey`).
  */
-const cleanupPlan = ({ run, isRepo, root }: CleanupInput): { folder: string | undefined; toDelete: Map<string, string[]>; kept: string[] } => {
+const cleanupPlan = ({ run, isRepo, root }: CleanupInput, only?: CleanupOnly): { folder: string | undefined; toDelete: Map<string, string[]>; kept: string[] } => {
   const folder = runFolder(root)
   const toDelete = new Map<string, string[]>()
   const kept: string[] = []
   if (!isRepo) return { folder, toDelete, kept }
-  const note = (who: string, target: CloseTarget, seq: unknown, closing: unknown, send?: SendName) => {
+  const note = (who: string, target: CloseTarget, seq: unknown, closing: unknown, send: SendName | undefined, key: string) => {
+    // Réduit (`only`) : une fermeture qu'il ne retient pas n'entre ni dans la consigne ni dans les gardées.
+    if (only && !only(key, readClosing(closing))) return
     const fate = branchFate(run, target, seq, readClosing(closing), send)
     if ('kept' in fate) kept.push(`${who} : ${fate.kept}`)
     else if (folder === undefined) kept.push(`${who} : fermé, dossier de la mission hors forme, branche gardée`)
@@ -921,19 +950,94 @@ const cleanupPlan = ({ run, isRepo, root }: CleanupInput): { folder: string | un
     // commandes ; deux groupes hors forme se distinguent par leur rang dans le plan.
     const who = (seq: unknown) => `groupe ${isGroupId(g.id) ? g.id : `(id hors forme, ${rank + 1}e groupe du plan)`}${sent(seq)}`
     const target = { kind: 'group', id: g.id, name: g.name } as const
-    for (const prev of earlierLinks(link?.earlier)) note(who(prev.seq), target, prev.seq, prev.closing, prev)
-    if (link) note(who(link.seq), target, link.seq, link.closing, link)
-    if (isEntry(g.linked)) note(who(g.linked.seq), target, g.linked.seq, undefined, g.linked)
+    const at = `groupe ${asciiJson(g.id)}`
+    for (const prev of earlierLinks(link?.earlier)) note(who(prev.seq), target, prev.seq, prev.closing, prev, placeKey(at, prev))
+    if (link) note(who(link.seq), target, link.seq, link.closing, link, placeKey(at, link))
+    if (isEntry(g.linked)) note(who(g.linked.seq), target, g.linked.seq, undefined, g.linked, `${placeKey(at, g.linked)} lié`)
   }
-  for (const phase of (Array.isArray(run.phases) ? run.phases : []).filter(isEntry)) {
+  for (const [rank, phase] of (Array.isArray(run.phases) ? run.phases : []).entries()) {
+    if (!isEntry(phase)) continue
     const label = SKILLS[phase.skill]?.items?.label
     if (!label) continue
     const who = (seq: unknown) => `${label.toLowerCase()} de la phase ${SKILLS[phase.skill]!.label}${sent(seq)}`
     const target = { kind: 'items', skill: phase.skill } as const
-    if (isEntry(phase.linkedEarlier)) note(who(phase.linkedEarlier.seq), target, phase.linkedEarlier.seq, phase.linkedEarlier.closing)
-    if (isEntry(phase.linked) && phase.linked.session) note(who(phase.linked.seq), target, phase.linked.seq, phase.linked.closing)
+    // Deux phases du même skill ne partagent pas de clé : la phase s'y nomme par son rang. Limite : une phase insérée ou
+    // retirée avant elle entre l'appel et la fin du tour change ce rang, et la clé en attente ne la retrouve plus.
+    const at = `pistes ${rank}`
+    if (isEntry(phase.linkedEarlier)) note(who(phase.linkedEarlier.seq), target, phase.linkedEarlier.seq, phase.linkedEarlier.closing, undefined, placeKey(at, phase.linkedEarlier))
+    if (isEntry(phase.linked) && phase.linked.session) note(who(phase.linked.seq), target, phase.linked.seq, phase.linked.closing, undefined, placeKey(at, phase.linked))
   }
   return { folder, toDelete, kept }
+}
+
+/** Ce que retient un plan réduit : la clé de la fermeture (`placeKey`) et la fermeture relue. */
+type CleanupOnly = (key: string, closing: Closing | undefined) => boolean
+
+/**
+ * La clé d'une fermeture : sa cible (l'id du groupe, ou le rang de la phase des pistes) et l'envoi qui l'a portée (sa
+ * date, `at`, la même identité que la fusion des fermetures, puis son numéro), la même d'une copie de la mission à
+ * l'autre et quand un envoi passe du lien en cours aux envois précédents.
+ */
+const placeKey = (target: string, link: unknown): string => {
+  const l = link !== null && typeof link === 'object' ? (link as { at?: unknown; seq?: unknown }) : {}
+  return `${target} @${JSON.stringify(typeof l.at === 'number' && Number.isFinite(l.at) ? l.at : null)} #${JSON.stringify(sendNumber(l.seq) ?? null)}`
+}
+
+/** Les fermetures « closed » de la mission que le plan lit, par leur clé, chacune passée à `visit` (aucun plan écrit). */
+const eachPlanClosing = (run: Run, visit: (key: string, closing: Closing | undefined) => void): void => {
+  cleanupPlan({ run, isRepo: true, root: '/' }, (key, closing) => {
+    visit(key, closing)
+    return false
+  })
+}
+
+/**
+ * Les fermetures qu'un appel de l'outil vient de noter « closed » (`at`, l'heure de l'appel, que `closingOf` leur donne),
+ * pas encore marquées, et qui ne l'étaient pas avant lui (`before` : une fermeture marquée renvoyée sous une autre branche
+ * perd sa marque, et sa nouvelle branche reste à la main) : leurs clés (`placeKey`), que la fin du tour reprend
+ * (`lateBranchCleanup`) ; l'outil ne peut pas envoyer de message pendant son propre appel.
+ */
+export const lateCleanupKeys = ({ run, before, at }: { run: Run; before: Run | undefined; at: number }): Map<string, string> => {
+  const wasMarked = new Set<string>()
+  if (before) eachPlanClosing(before, (key, closing) => {
+    if (closing?.state === 'closed' && closing.cleanupAt !== undefined) wasMarked.add(key)
+  })
+  const keys = new Map<string, string>()
+  eachPlanClosing(run, (key, closing) => {
+    if (closing?.state === 'closed' && closing.cleanupAt === undefined && closing.at === at && !wasMarked.has(key)) keys.set(key, notedBranch(closing))
+  })
+  return keys
+}
+
+/** La branche notée d'une fermeture, telle quelle, ou vide : ce qu'une clé en attente garde pour la reconnaître. */
+const notedBranch = (closing: Closing | undefined): string => (typeof closing?.branch === 'string' ? closing.branch : '')
+
+/**
+ * La consigne des fermetures notées après la validation du compte rendu (l'invariant étendu à la fermeture d'un groupe
+ * après elle), relue sur la mission du moment : le texte et les gardes de `branchCleanup` (son bilan seul quand il n'y a
+ * que des branches gardées), réduits aux fermetures des clés `keys` (`lateCleanupKeys`) encore « closed », pas encore
+ * marquées et sous la branche notée quand la clé a été prise (une fermeture marquée puis renvoyée sous une autre branche
+ * entre-temps n'y entre pas). Une fermeture dont la branche notée est déjà dans une consigne en cours d'envoi (`busy`)
+ * n'y entre pas : sa clé revient dans `held`, pour le tour suivant ; `used`, les clés qui y entrent. Rien tant que le
+ * rapport n'est pas validé (`isValidated`, `isReportValidated` de basics.ts, qui importe ce module). La marque se pose
+ * après l'envoi (`markCleanupSent`).
+ */
+export const lateBranchCleanup = ({ run, isRepo, root, keys, isValidated, busy }: CleanupInput & { keys: ReadonlyMap<string, string>; isValidated: boolean; busy: ReadonlySet<string> }): { cleanup: { text: string; branches: string[] } | null; held: Map<string, string>; used: Map<string, string> } => {
+  const held = new Map<string, string>()
+  const used = new Map<string, string>()
+  if (!isValidated || !isRepo || keys.size === 0) return { cleanup: null, held, used }
+  const out = branchCleanup({ run, isRepo, root }, (key, closing) => {
+    if (!keys.has(key) || closing?.state !== 'closed' || closing.cleanupAt !== undefined || keys.get(key) !== notedBranch(closing)) return false
+    if (busy.has(notedBranch(closing))) {
+      held.set(key, notedBranch(closing))
+      return false
+    }
+    used.set(key, notedBranch(closing))
+    return true
+  })
+  // Le bilan de la validation parle de toute la mission : ici, des seules fermetures de la consigne.
+  const text = out?.text.replace('Aucune branche de worker à supprimer pour cette mission.', 'Aucune branche à supprimer pour ces fermetures.')
+  return { cleanup: out && text !== undefined ? { text: `Fermeture(s) notée(s) après la validation du compte rendu, pas encore traitée(s) par une consigne entrée : ${text}`, branches: out.branches } : null, held, used }
 }
 
 
@@ -953,9 +1057,10 @@ export const branchCleanupText = (input: CleanupInput): string | null => branchC
 /**
  * Le texte de `branchCleanupText` et les branches que sa consigne vise, tirés d'un même plan : leurs
  * fermetures se marquent une fois le message entré dans la session (série 24) ; un bilan sans consigne n'en vise aucune.
+ * `only` réduit le plan aux fermetures qu'il retient (`lateBranchCleanup`), les autres n'y entrant pas même gardées.
  */
-export const branchCleanup = (input: CleanupInput): { text: string; branches: string[] } | null => {
-  const { folder, toDelete, kept } = cleanupPlan(input)
+export const branchCleanup = (input: CleanupInput, only?: CleanupOnly): { text: string; branches: string[] } | null => {
+  const { folder, toDelete, kept } = cleanupPlan(input, only)
   const keptList = `${kept.join(' ; ')}.`
   if (toDelete.size === 0 || folder === undefined)
     return kept.length > 0 ? { text: `Aucune branche de worker à supprimer pour cette mission. Gardées, sans aucune commande : ${keptList} Redis-les-moi en une liste, avant la suite.`, branches: [] } : null
@@ -1005,7 +1110,7 @@ export const branchCleanup = (input: CleanupInput): { text: string; branches: st
  * faute de compte rendu (`isKeptForReport`), qu'aucun compte rendu ne débloquera ici.
  */
 const NO_SESSION_KEPT =
-  'pas de claude rm : aucune session n’est notée pour cet envoi, donc la session est gardée ; ne lance pas claude rm et ne cherche pas son id pour cela ; si son compte rendu ne t’est parvenu ni par SendMessage ni par l’outil flow, dis-le-moi et ne me propose pas claude rm : il effacerait son dossier de job, peut-être le seul exemplaire de ce compte rendu ; sinon, dis-moi que je peux la retirer moi-même, une fois le worktree retiré, par claude rm suivi de l’id court que montre claude agents (une session de l’app n’y est pas : elle s’archive dans l’app, jamais par claude rm) ; rapporte cette fermeture en "state": "stopped", pas "closed" (la session reste), avec "why": "aucune session notée pour cet envoi : session gardée", sans "worktree" ni "sessionId"'
+  'pas de claude rm : aucune session n’est notée pour cet envoi, donc la session est gardée ; ne lance pas claude rm et ne cherche pas son id pour cela ; si son compte rendu ne t’est parvenu ni par SendMessage ni par l’outil flow, dis-le-moi et ne me propose pas claude rm : il effacerait son dossier de job, peut-être le seul exemplaire de ce compte rendu ; sinon, dis-moi que je peux la retirer moi-même, une fois le worktree retiré, par claude rm suivi de l’id court de son entrée dans claude agents --json --all (une session de l’app n’y est pas : elle s’archive dans l’app, jamais par claude rm) ; rapporte cette fermeture en "state": "stopped", pas "closed" (la session reste), avec "why": "aucune session notée pour cet envoi : session gardée", sans "worktree" ni "sessionId"'
 
 /** La fin d'un refus de fermeture : rien ne se ferme, et l'arrêt se rapporte. */
 const CLOSE_NOTHING = 'Ne ferme rien : n’arrête aucune session, ne retire aucun worktree ; dis-le-moi, puis envoie "state": "stopped" avec cette raison.'
@@ -1020,17 +1125,36 @@ const knownBranches = (target: CloseTarget, worktree: string, seq?: number): str
 }
 
 /**
+ * Le délai de la vérification sous `--avec-rm` : le script y relit une session montrée occupée jusqu'à son repos,
+ * 60 s au plus (`restWaitMs` de scripts/fermeture.mjs), et chaque lecture de `claude agents --json` peut prendre
+ * jusqu'à 60 s ; les 120 s par défaut de l'outil Bash couperaient la commande avant son verdict.
+ */
+const REST_TIMEOUT = '(timeout de l’outil Bash : 300000 ; il peut attendre 60 s le repos de la session)'
+
+/**
+ * Le seul ATTENDRE où une session s'arrête, sous `--avec-rm` (SÛR et DÉJÀ RETIRÉ d'une session au repos gardent leur
+ * arrêt) : la session d'arrière-plan vue figée pendant toute l'attente du repos, sa ligne « suite » proposant claude stop.
+ * Elle ne s'arrête que sur l'accord de la personne, jamais tranché par une recommandation, une question bloquante sur le
+ * groupe en mode auto, déclarée dans le même appel (`waiting`, sa forme entière) : une phrase fixe, vraie que l'auto
+ * s'allume avant ou après.
+ */
+const frozenException = (group: string): string =>
+  `sur ATTENDRE dont la « suite » propose claude stop (session figée), le seul ATTENDRE où une session s’arrête : jamais sans mon accord, de moi seul, jamais tranché par ta recommandation ; en mode auto, pose-moi la question en texte et, dans le même message, déclare-la à l’outil flow en question bloquante sur ce groupe, {"waiting": [{"id": "fige-${group}-<n>", "group": "${group}", "text": "Session du groupe ${group} figée, <n>e fois : l’arrêter par claude stop ?"}]} (<n> : 1, puis un de plus à chaque nouvelle question, même pour la même session : un id répondu ne se repose pas), et attends ma réponse ; `
+
+/**
  * La procédure d'une fermeture dans un dépôt, quand le script de vérification est là (`closingScript`) : la
  * commande qui vérifie (lecture seule) et les gestes à faire sur son verdict, au lieu des 11 000 caractères de
- * la procédure entière. Les mêmes gardes : rien d'arrêté sans « SÛR », rien de retiré sans « SÛR » de la même
+ * la procédure entière. Les mêmes gardes : rien d'arrêté sans « SÛR » ou « DÉJÀ RETIRÉ » d'une session au repos (sauf, sous `--avec-rm`, une session figée sur mon accord : `frozenException`), rien de retiré sans « SÛR » de la même
  * commande relancée après l'arrêt (`--apres-arret`), la branche jamais supprimée, `claude rm` selon la session notée et le relais,
  * au bout de la ligne « en une fois » que le script imprime sous `--avec-rm`, après le retrait constaté (`--constat-retrait`) ;
  * une ligne qui ne le porte pas ou s'arrête après le retrait, et une session gardée faute de compte rendu à la fermeture
  * précédente (worktree déjà retiré : aucune ligne), le lancent à part, sur un DÉJÀ RETIRÉ constaté.
  * Le point 4 fait lire le sessionId sur la ligne « session : » du script (`SCRIPT_RESUME`), et, quand le relais a le
- * compte rendu, dit qu'il y reste (`relayReportNote`, `runId` : l'id de la mission, qui n'y entre que réduit).
+ * compte rendu, dit qu'il y reste (`relayReportNote`, `runId` : l'id de la mission, qui n'y entre que réduit). Sous
+ * `--avec-rm`, le point 1 donne aussi le délai de la commande (`REST_TIMEOUT`), avant elle pour qu'il ne se recopie pas
+ * avec elle, et le point 3 d'une session gardée le reprend : le script y attend le repos de la session.
  */
-const scriptProcedure = (d: ReturnType<typeof describe>, target: CloseTarget, script: string, session: string | undefined, seq: number | undefined, isApp: boolean, isKept: boolean, hasReport: boolean, runId: unknown, isByManager = false, relayDir: string | undefined = undefined): string => {
+const scriptProcedure = (d: ReturnType<typeof describe>, target: CloseTarget, script: string, session: string | undefined, seq: number | undefined, isApp: boolean, isKept: boolean, hasReport: boolean, runId: unknown, isByManager = false, relayDir: string | null | undefined = undefined): string => {
   // --avec-rm (claude rm au bout de la ligne « en une fois », après le retrait constaté) : seulement là où la
   // fermeture lance claude rm, une session du CLI notée pour l'envoi, son compte rendu au relais.
   const withRm = !isApp && target.kind !== 'items' && session !== undefined && hasReport
@@ -1048,15 +1172,15 @@ const scriptProcedure = (d: ReturnType<typeof describe>, target: CloseTarget, sc
         : !hasReport
           ? `3) pas de claude rm : le relais n’a pas son compte rendu ; demande-le-lui (SendMessage), la session est gardée ; rapporte "state": "stopped", "why": "compte rendu absent du relais : session gardée", avec "worktree" et "sessionId" ; `
           : isKept
-            ? `3) seulement une fois le retrait constaté (la même commande relancée rend DÉJÀ RETIRÉ) : claude rm ${id}, sans aucune option ; s’il refuse pour des commits non poussés, ne force rien et dis-le-moi ; `
+            ? `3) seulement une fois le retrait constaté (la même commande, avec le même délai, relancée rend DÉJÀ RETIRÉ) : claude rm ${id}, sans aucune option ; s’il refuse pour des commits non poussés, ne force rien et dis-le-moi ; `
             : `3) claude rm ${id}, sans aucune option, seulement après le retrait constaté : au bout de la ligne qui le porte ; une telle ligne arrêtée après le retrait : seulement quand la même commande relancée avec --apres-arret rend DÉJÀ RETIRÉ, sa ligne « session : » la disant arrêtée ; « claude rm : pas dans la ligne », ou pas de ligne : pas de claude rm, rapporte "state": "stopped" sans "worktree" (session gardée) ; s’il refuse pour des commits non poussés, ne force rien et dis-le-moi ; `
   return (
     `Ferme ${d.what} et son worktree par le script de vérification, qui ne fait que lire ; rien n’est forcé, la fermeture ne fusionne jamais. ` +
     `0) ${openQuestionStep('une question de son compte rendu qui attend', 'le script seul juge (SÛR)')}` +
-    `1) dans ce dossier, lance ${cmd} : sa première ligne est le verdict, sa dernière (« suite : ») le seul geste à faire ; sans verdict en première ligne (node ou le script introuvable) : rien n’est sûr, envoie "state": "stopped" avec sa sortie ; sur SÛR, reconnais d’abord dans les commits qu’il liste ceux ${d.owner} (au moindre doute, demande-moi) ; DÉJÀ RETIRÉ dès ce premier lancement : ${gone} ; ` +
+    `1) dans ce dossier${withRm ? ` ${REST_TIMEOUT}` : ''}, lance ${cmd} : sa première ligne est le verdict, sa dernière (« suite : ») le seul geste à faire ; sans verdict en première ligne (node ou le script introuvable) : rien n’est sûr, envoie "state": "stopped" avec sa sortie ; sur SÛR, reconnais d’abord dans les commits qu’il liste ceux ${d.owner} (au moindre doute, demande-moi) ; DÉJÀ RETIRÉ dès ce premier lancement : ${gone} ; ${withRm && target.kind === 'group' ? frozenException(String(target.id)) : ''}` +
     (isApp
       ? `2) seulement quand sa dernière ligne le demande (sur SÛR, ou sur DÉJÀ RETIRÉ) et une fois ListAgents la montrant au repos (busy : n’arrête rien, remets la fermeture à plus tard), arrêter une session de l’app, c’est l’archiver : si l’app te donne l’outil archive_session, ${appArchive(d.title)} ; sinon, demande-moi en clair de l’archiver (titre qui commence par ${d.titles}) et de te dire « archivée », sans attendre pour le reste de la mission ; puis `
-      : '2) après l’arrêt fait sur SÛR, ') +
+      : `2) après l’arrêt fait sur SÛR${withRm ? ' (ou sur mon accord pour une session figée)' : ''}, `) +
     `la même commande avec --apres-arret : seulement sur SÛR, la ligne « en une fois » qu’il imprime, telle quelle (le retrait, puis son constat${withRm ? ', puis claude rm' : ''} ; sans elle, sa commande de retrait) ; sur ATTENDRE, la relancer comme le dit sa dernière ligne ; la branche reste : ne la supprime pas ; ` +
     removal +
     `4) dis-moi ce qui a été fermé et ce qui reste, avec la ligne ${COMMITS_LINE} ; ${isApp ? APP_RESUME : SCRIPT_RESUME}${hasReport ? ` ; ${relayReportNote(runId, isByManager, target.kind === 'group' ? target.id : undefined, relayDir)}` : ''}.`
@@ -1132,7 +1256,7 @@ export const closingProcedure = ({ run, target, isRepo, session, seq, hasReport,
   const isKept = !isApp && hasReport && isKeptForReport(run, target, seq, noted, send)
   const alreadyGone = isKept
     ? 'le worktree est déjà retiré, par la fermeture précédente de cette session, notée, qui l’a gardée faute de compte rendu au relais (il l’a maintenant) : fais quand même le point 3, puis passe au point 6 (une session montrée arrêtée : déjà fait) et au point 7 (déjà arrêtée : déjà fait), sans les points 8 et 9, puis le point 10 ; '
-    : 'le worktree est déjà retiré : fais quand même le point 3, puis passe au point 6, sans les points 8, 9 et 10 : pas de claude rm (son worktree n’a pas été vu retiré ici) ; une session du CLI que le point 6 trouve encore dans claude agents y reste : dis-le-moi ; '
+    : 'le worktree est déjà retiré : fais quand même le point 3, puis passe au point 6, sans les points 8, 9 et 10 : pas de claude rm (son worktree n’a pas été vu retiré ici) ; une session du CLI que le point 6 trouve encore dans claude agents --json y reste : dis-le-moi ; '
   const unpushed = `si claude rm refuse pour des commits non poussés, ne force rien : dis-moi que la session reste dans la liste de claude agents, que ses N commits sont tous dans <branche de travail> (vérifié), et qu’un ctrl+x de ma part ne supprimerait que la branche <branche>, pas ces commits ; `
   const removal = isApp
     ? '10) pas de claude rm : une session de l’app n’est pas dans la liste du CLI ; '
@@ -1169,7 +1293,7 @@ export const closingProcedure = ({ run, target, isRepo, session, seq, hasReport,
 export const relayFileSlug = (id: string): string => id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
 /**
- * Un chemin du relais calculé par le mod (`reportPath` de register.tsx), dit tel quel dans une réponse de l'outil, ou
+ * Un chemin du relais calculé par le mod (`reportPath` de relais-choix.ts), dit tel quel dans une réponse de l'outil, ou
  * null : un chemin que la neutralisation changerait (un signe de structure, un saut de ligne dans le dossier de Claude)
  * n'est jamais montré, plutôt que montré faux.
  */
@@ -1213,20 +1337,71 @@ export async function systemTempDir($: any): Promise<string | null> {
  * Le message que « ✓ Valider le rapport » envoie à Claude : la validation, la suite qu'elle ouvre,
  * et, dans un dépôt git, ce qu'elle fait des branches des workers (`branchCleanup`), avec les
  * branches que vise sa consigne. Avec elles, le titre de la mission, du texte libre, n'y entre pas : il
- * ne peut pas se glisser parmi les commandes.
+ * ne peut pas se glisser parmi les commandes. `busy` : les branches qu'un envoi en cours tient déjà, laissées de côté ;
+ * leurs fermetures reviennent dans `held` (clé et branche notée, `lateBranchCleanup`), pour la fin du tour.
  */
-export const reportValidated = (run: Run | undefined, isRepo: boolean, root: unknown): { text: string; branches: string[] } => {
+export const reportValidated = (run: Run | undefined, isRepo: boolean, root: unknown, busy: ReadonlySet<string> = new Set()): { text: string; branches: string[]; held: Map<string, string> } => {
   let cleanup: { text: string; branches: string[] } | null = null
   let isBroken = false
+  const held = new Map<string, string>()
   // Une consigne qui ne s'écrit pas (un tableau de bord mal formé) ne fait perdre ni la validation, ni le dire.
+  // Une branche déjà tenue par une consigne en cours d'envoi (`busy`, celle d'une fermeture notée après une validation
+  // précédente) n'y entre pas : elle n'en reçoit pas une seconde, et sa fermeture attend la fin du tour.
+  const only = (key: string, closing: Closing | undefined): boolean => {
+    if (closing?.state !== 'closed' || !busy.has(notedBranch(closing))) return true
+    if (closing.cleanupAt === undefined) held.set(key, notedBranch(closing))
+    return false
+  }
   try {
-    cleanup = run ? branchCleanup({ run, isRepo, root }) : null
+    cleanup = run ? branchCleanup({ run, isRepo, root }, busy.size === 0 ? undefined : only) : null
   } catch {
     isBroken = true
   }
   const suite = "dis-moi la suite en une ligne, d'après la réponse de l'outil flow."
-  if (cleanup) return { text: `J'ai validé le compte rendu depuis le tableau de bord (✓ Valider le rapport). Ne me le redemande pas. ${cleanup.text} Puis ${suite}`, branches: cleanup.branches }
+  if (cleanup) return { text: `J'ai validé le compte rendu depuis le tableau de bord (✓ Valider le rapport). Ne me le redemande pas. ${cleanup.text} Puis ${suite}`, branches: cleanup.branches, held }
   const head = `J'ai validé le compte rendu${run?.title ? ` de la mission « ${neutralInPrompt(run.title)} »` : ''} depuis le tableau de bord (✓ Valider le rapport). Ne me le redemande pas`
   const text = isBroken ? `${head}. La consigne des branches des workers n’a pas pu s’écrire : aucune n’est supprimée ; dis-le-moi. Puis ${suite}` : `${head} ; ${suite}`
-  return { text, branches: [] }
+  return { text, branches: [], held }
+}
+
+/**
+ * Les blocs « Close now » déjà donnés dans cette discussion : la clé d'une fermeture (`closingKey`) et l'empreinte de
+ * ce qui la décidait quand son bloc entier est parti (`closingFingerprint`). Lue par la réponse de l'outil
+ * (`closingText`, par les `opts` d'`applyReport`, en lecture seule), écrite seulement par la discussion (register.tsx)
+ * après une réponse au fil principal ; vidée à chaque compaction (le hook `session.compact` et le `$.session.compact`
+ * du mod), à chaque `session.start` (qu'il suive bien un /clear reste à confirmer, README « Cycle de vie ») et pour la
+ * mission reprise ici : le bloc entier revient alors une fois, le cas prudent. Sans elle (un redémarrage du mod), le
+ * bloc entier revient aussi. Seul le bloc du lien du moment d'un groupe se réduit : celui d'un envoi précédent reste
+ * entier, son geste de relance n'existant pas.
+ */
+export const seenClosings = new Map<string, string>()
+
+/** La clé d'une fermeture de groupe : la mission, le groupe et l'envoi que la fermeture vise (sa date). */
+export const closingKey = (runId: string, groupId: string, sendAt: number): string => JSON.stringify([runId, groupId.toLowerCase(), sendAt])
+
+/**
+ * L'empreinte d'un bloc « Close now » : son texte même (l'état de la mission et de la fermeture qu'il décrit), puis
+ * le dernier signal relayé de la session (son entrée, sa dernière activité, son compte rendu, sa fin), un appel qui
+ * touche le groupe (`touchedAt`) et « ↻ Relancer la fermeture » (`closeAskedAt`) : un seul qui change redonne le bloc.
+ */
+export const closingFingerprint = (block: string, relayed: { at?: unknown; last?: { at?: unknown } | null; report?: { at?: unknown } | null; endedAt?: unknown } | null | undefined, link: { touchedAt?: unknown; closeAskedAt?: unknown } | undefined): string =>
+  JSON.stringify([block, relayed?.at ?? null, relayed?.last?.at ?? null, relayed?.report?.at ?? null, relayed?.endedAt ?? null, link?.touchedAt ?? null, link?.closeAskedAt ?? null])
+
+/**
+ * La ligne qui remplace un bloc « Close now » déjà donné quand rien n'a changé depuis (`seenClosings`) : le groupe, la
+ * fermeture en attente et le geste qui redonne la procédure entière. Elle ne commence jamais par « Close now » : une
+ * réponse sans fermeture à faire n'en porte aucun (tests de la fermeture d'office).
+ */
+export const closingReminder = (name: string, groupId: string): string =>
+  ` · Closing pending: ${name} — its whole closing procedure is in an earlier answer of this tool, and nothing changed since (the same procedure, no new relayed signal from its session, no call touching the group); it comes back whole on the next change. If its closing script answered ATTENDRE, run that same command again later, as written in that earlier answer. To have the whole procedure again now: send {"closed": [{"group": ${asciiJson(groupId)}, "state": "stopped", "why": "<why>"}]}, then « ↻ Relancer la fermeture » on the dashboard gives it again.`
+
+/** Le bloc « Close now » d'une fermeture, ou sa ligne de rappel quand il a déjà été donné sans changement depuis ; `shown` reçoit son empreinte. */
+export const closingOrReminder = (block: string, key: string, fingerprint: string, reminder: string, seen: ReadonlyMap<string, string> | undefined, shown: Map<string, string> | undefined): string => {
+  shown?.set(key, fingerprint)
+  return seen?.get(key) === fingerprint ? reminder : block
+}
+
+/** Oublie les blocs donnés (`seenClosings`) : tous, ou ceux d'une mission (reprise ici) ; le prochain bloc de chacun revient entier. */
+export const forgetClosings = (runId?: string): void => {
+  for (const key of [...seenClosings.keys()]) if (runId === undefined || (JSON.parse(key) as unknown[])[0] === runId) seenClosings.delete(key)
 }

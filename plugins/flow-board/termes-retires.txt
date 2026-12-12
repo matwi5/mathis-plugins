@@ -145,3 +145,10 @@
 0.90.0	Ce qui t’attend
 0.90.0	dans « Lancements »
 0.90.0	page « Lancements »
+0.92.0	jamais par `reportPath`
+0.92.0	d'après les critères de la section 11 de la procédure
+0.92.0	by the criteria of the judgement task in section 11
+0.92.0	nommé « Spec · <ticket> »
+0.92.0	Nom du spécialiste : « Spec
+0.92.0	recopiée telle quelle du compte rendu du worker
+0.92.0	for the report, under « Phrases fusionnées sans relecture »

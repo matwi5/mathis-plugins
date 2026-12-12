@@ -11,6 +11,12 @@ import { dur } from './road.ts'
 const NB = ' '
 
 /**
+ * Le libellé d'un worker au travail : un groupe confié dont la session tourne, ou un groupe rendu que le manager a
+ * renvoyé chez le même worker (`reopenStateOf` de basics.ts), dit de même aux deux endroits, sans libellé à lui.
+ */
+export const WORKING_LABEL = { page: `↗${NB}en cours · worker`, list: `en${NB}cours`, color: C.blue, isWorking: true } as const
+
+/**
  * Où en est le worker d'un groupe : à lancer, arrêté par une erreur (rouge, tant que sa note d'arrêt est son dernier
  * signal et que sa session n'a pas fini depuis : `shownWorkerStop`, un des textes fixes du mod), au travail, ou terminé
  * avec des tickets ouverts (ambre). `page` : le texte de la ligne du groupe de la page Mission ; `list` : celui de la
@@ -34,5 +40,5 @@ export const workerLabel = (
     if (open > 0) return { page: `↗${NB}worker terminé il y a ${dur(now - relay.endedAt)}`, list: `worker terminé il y a ${dur(now - relay.endedAt)}`, color: C.amber, isWorking: false }
     return { page: `↗${NB}worker terminé · à rendre`, list: `worker terminé · à rendre`, color: C.blue, isWorking: false }
   }
-  return { page: `↗${NB}en cours · worker`, list: `en${NB}cours`, color: C.blue, isWorking: true }
+  return WORKING_LABEL
 }

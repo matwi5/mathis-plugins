@@ -1,6 +1,6 @@
 """Tests du contrôle de taille des modules de `hooks/` (scripts/check.py) : le moteur ne lit pas un module
 de plus de 1 048 576 octets (« is over 1048576 bytes and was not read », et le mod ne se charge plus) ;
-`check.sh --quick` et le pre-commit échouent au-delà, et avertissent, sans échouer, sous 16 384 octets
+`check.sh --quick` et le pre-commit échouent au-delà, et avertissent, sans échouer, sous 65 536 octets
 de marge (lignes « AVERTISSEMENT : … » après le verdict d'une réussite, juste avant la ligne « ÉCHEC : … »
 d'un échec, qui n'est suivie que du relevé « à relire avant commit » de `--quick` quand il y en a un).
 python3 -m unittest discover -s scripts/tests."""
@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import check  # noqa: E402
 
 CEILING = 1_048_576
-MARGIN = 16_384
+MARGIN = 65_536
 
 
 def git(cwd, *args):
@@ -64,7 +64,7 @@ class ModuleSizesTest(unittest.TestCase):
         self.assertIn("1048577 octets", over[0])
         self.assertIn("1 au-delà", over[0])
 
-    def test_16384_octets_de_marge_n_avertit_pas_16383_avertit(self):
+    def test_65536_octets_de_marge_n_avertit_pas_65535_avertit(self):
         self.module("hooks/model.ts", sized(CEILING - MARGIN))
         self.assertEqual(check.module_sizes(self.plugin), ([], []))
         self.module("hooks/model.ts", sized(CEILING - MARGIN + 1))
@@ -72,7 +72,8 @@ class ModuleSizesTest(unittest.TestCase):
         self.assertEqual(over, [])
         self.assertEqual(len(near), 1)
         self.assertIn("essai/hooks/model.ts", near[0])
-        self.assertIn("16383 octets de marge", near[0])
+        self.assertIn("65535 octets de marge", near[0])
+        self.assertIn("(moins de 65536)", near[0])
 
     def test_la_taille_se_mesure_en_octets_pas_en_caracteres(self):
         # « é » fait deux octets : le fichier dépasse en octets, pas en caractères.

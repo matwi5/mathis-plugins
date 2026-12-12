@@ -1,5 +1,5 @@
 // Le cycle de vie du lien d'un groupe ou de pistes : l'envoi à un worker, la session relevée,
-// l'annulation, la relance de fermeture, le retour, les envois précédents, la fermeture notée et la
+// l'annulation, la relance de fermeture, le retour, le renvoi chez le même worker (`reopenGroups`), les envois précédents, la fermeture notée et la
 // fusion de deux copies du tableau de bord, et les champs qu'un groupe garde quand son plan est réécrit
 // (`KEPT_GROUP_FIELDS`). Les écritures et les recopies des champs du lien passent par ce module ; le
 // modèle lit encore le lien, des groupes comme des pistes, pour les décisions qu'il garde (quels groupes
@@ -12,7 +12,7 @@
 
 import type { Board, ClosedLink, Closing, FlowItem, FlowPhase, GroupLink, LinkedLaunch, LinkedWork, Relay, Run, SecurityCheck, TicketGroup } from '../types'
 import { SKILLS } from './catalog.ts'
-import { activeRun, addedCount, clip, clone, currentPhase, formText, hasGroupReview, hasUnreadableCounts, isoMinute, isTime, log, noFx, type Outcome, reviewTimeOf, sentGroupOf, setStep, shownGroupId, str, bugsText } from './basics.ts'
+import { activeRun, addedCount, clip, clone, currentPhase, formText, hasGroupReview, hasUnreadableCounts, isoMinute, isTime, log, noFx, type Outcome, reviewTimeOf, sentGroupOf, setStep, shownGroupId, str, bugsText, isReopened, mayBeReopened, reopenDateOf } from './basics.ts'
 import { hasSeparator, type LinkedSession, ownPart } from './linked.ts'
 import { branchFate, type CloseTarget, groupWorktree, isNotedWorktree, isSafeBranch, isSafeId, isSessionId, isWorktreePath, linkedPrefix, neutralRelayed, readClosing, type SendName, sendNumber } from './closing.ts'
 import { declaredGroup, isRelay, keepDecisions, relayedDecisions, relayForGroup, UNREADABLE_COUNT } from './relay.ts'
@@ -193,7 +193,8 @@ export const returnedLink = (at: number): GroupLink => ({ at })
 /**
  * L'envoi des groupes choisis, chacun à un worker : son numéro d'envoi et son lien en cours ;
  * un groupe déjà relu perd sa revue et son avis de sécurité, que le journal cite, et garde la marque
- * de la remise à zéro (`isReset`) jusqu'au retour d'un envoi. Change la mission reçue : un clone.
+ * de la remise à zéro (`isReset`) jusqu'au retour d'un envoi ; un groupe reparti chez son worker perd sa marque
+ * (`liftedReopen`). Change la mission reçue : un clone.
  */
 export const sendGroups = (run: Run, picked: readonly string[], now: number): void => {
   const resets: string[] = []
@@ -205,7 +206,9 @@ export const sendGroups = (run: Run, picked: readonly string[], now: number): vo
     // relit, même si le titre de la mission change ensuite. Seulement en forme : sinon, aucun nom noté.
     const name = groupWorktree(run, g.id, seq > 1 ? seq : undefined)
     const worktreeName = isNotedWorktree(name, g.id, seq) ? { worktreeName: name } : {}
-    const sent: TicketGroup = { ...g, sends: seq, linked: { at: now, ...(seq > 1 ? { seq } : {}), ...worktreeName } }
+    // Reparti chez son worker (doute compris) : un nouvel envoi lève la marque, qu'une annulation de cet envoi ne ramène pas.
+    const lifted = mayBeReopened(g) && g.delegated ? { delegated: liftedReopen(g.delegated, now) } : {}
+    const sent: TicketGroup = { ...g, ...lifted, sends: seq, linked: { at: now, ...(seq > 1 ? { seq } : {}), ...worktreeName } }
     // Tout envoi d'un groupe déjà relu, ici ou par un envoi précédent (même un lien rendu relu d'un autre
     // type) : sa revue et son avis de sécurité ne valent pas pour ce nouvel envoi, qui demande les siens.
     if (g.reviewedAt === undefined && g.security === undefined) return sent
@@ -489,20 +492,31 @@ export const withoutLink = (group: TicketGroup): TicketGroup => {
 
 /**
  * Les ids reçus dans `returned` : les groupes que leurs workers ont rendus. Une revue
- * (`/code-review`, `/security-review`) que la session a relayée vaut celle du groupe.
+ * (`/code-review`, `/security-review`) que la session a relayée vaut celle du groupe. Un groupe reparti
+ * chez son worker (`reopenGroups`, doute compris) est rendu de nouveau (`again`) : sa marque levée, sans relire
+ * le relais ni rien recompter, ni retour ni envoi de plus.
  */
-export const returnGroups = (run: Run, value: unknown, now: number, stored?: unknown): { back: string[]; unknown: string[] } => {
+export const returnGroups = (run: Run, value: unknown, now: number, stored?: unknown): { back: string[]; unknown: string[]; again: string[] } => {
   const relay = isRelay(stored, run.id) ? stored : null
   const ids = (Array.isArray(value) ? value : []).filter(x => String(x).trim() !== '')
   const back: string[] = []
   const unknown: string[] = []
+  const again: string[] = []
   for (const id of ids) {
     const g = sentGroupOf(run, id)
     if (!g?.linked) {
-      unknown.push(shownGroupId(id))
+      // Reparti chez son worker, doute compris (le manager lève ainsi une marque illisible) : rendu de nouveau, sans
+      // relire le relais ni recompter quoi que ce soit (`reopenGroups`).
+      if (g && mayBeReopened(g)) {
+        if (!again.includes(g.id)) again.push(g.id)
+      } else unknown.push(shownGroupId(id))
       continue
     }
     back.push(g.id)
+  }
+  if (again.length > 0) {
+    run.groups = run.groups!.map(g => (again.includes(g.id) && g.delegated ? { ...g, delegated: liftedReopen(g.delegated, now) } : g))
+    log(run, now, '↩', `${again.length > 1 ? `Groupes ${again.join(', ')} rendus` : `Groupe ${again[0]} rendu`} de nouveau par ${again.length > 1 ? 'leurs workers' : 'son worker'} (relais non relu, revues inchangées)`, 'ok')
   }
   if (back.length > 0) {
     // Avant de défaire le lien : le relais d'un groupe ne se lit que tant qu'il est confié.
@@ -589,7 +603,114 @@ export const returnGroups = (run: Run, value: unknown, now: number, stored?: unk
     if (reviewedThere.length > 0) log(run, now, '◆', `Revue du groupe faite dans son worker : ${reviewedThere.join(', ')}`, 'accent')
     log(run, now, '↩', `${back.length > 1 ? `Groupes ${back.join(', ')} rendus` : `Groupe ${back[0]} rendu`} par ${back.length > 1 ? 'leurs workers' : 'son worker'}`, 'ok')
   }
-  return { back, unknown }
+  return { back, unknown, again }
+}
+
+/** La date « reparti le » ou « rendu de nouveau le » qu'on écrit : maintenant, toujours après la valeur absolue de chaque date du lien (elles ne font qu'avancer, une date future gardée en négatif comprise). */
+const reopenWriteAt = (link: GroupLink, now: number): number =>
+  maxOf([link.reopenedAt, link.backAgainAt].map(reopenDateOf).filter(isTime).map(x => x + 1), now)
+
+/**
+ * Une écriture de la marque : `key` daté après tout (`reopenWriteAt`) ; l'autre date gardée telle quelle, signe compris
+ * (une date future gardée en négatif n'est ni effacée ni dépassée par une date plus ancienne, et une autre copie qui la
+ * porte encore ne la réimpose pas : `keepReopened`) ; une valeur abîmée y est remplacée par la date juste avant celle
+ * écrite, pour que la copie d'avant le geste ne ramène pas son doute à la fusion. Une date n'est jamais effacée.
+ */
+const writtenReopen = (link: GroupLink, key: 'reopenedAt' | 'backAgainAt', now: number): GroupLink => {
+  const at = reopenWriteAt(link, now)
+  const other = key === 'reopenedAt' ? 'backAgainAt' : 'reopenedAt'
+  const kept: unknown = link[other]
+  return { ...link, ...(kept !== undefined && reopenDateOf(kept) === undefined ? { [other]: at - 1 } : {}), [key]: at }
+}
+
+/** La marque posée : « reparti le » daté après tout (`writtenReopen`). */
+const markedReopen = (link: GroupLink, now: number): GroupLink => writtenReopen(link, 'reopenedAt', now)
+
+/** La marque levée (le groupe rendu de nouveau, ou confié à un nouvel envoi) : « rendu de nouveau le » daté après tout (`writtenReopen`). */
+const liftedReopen = (link: GroupLink, now: number): GroupLink => writtenReopen(link, 'backAgainAt', now)
+
+/**
+ * Les ids reçus dans `reopened` : les groupes rendus que le manager renvoie chez le même worker (appliquer des réponses
+ * ou des correctifs). Seulement dans la discussion qui tient la mission : un worker est refusé avant (`delegatedReportText`).
+ * Refusé, sans rien écrire : un groupe inconnu, encore en vol, jamais rendu (jamais confié, ou son seul envoi annulé),
+ * ou fermé (`closing.state` « closed » ; « stopped » et « app » l'acceptent). Un groupe déjà reparti ne change pas (la
+ * date du premier envoi reste) ; une marque illisible (un doute) est reposée nette. Rien d'autre ne change : ni le numéro
+ * d'envoi, ni le compte des retours, ni les revues, ni la fermeture, ni l'auto. Change la mission reçue : un clone.
+ */
+export const reopenGroups = (run: Run, value: unknown, now: number): { marked: string[]; kept: { id: string; at: number }[]; refused: string[] } => {
+  const marked: string[] = []
+  const kept: { id: string; at: number }[] = []
+  const refused: string[] = []
+  for (const id of (Array.isArray(value) ? value : [value]).filter(x => String(x ?? '').trim() !== '')) {
+    const g = sentGroupOf(run, id)
+    const link: unknown = g?.delegated
+    if (!g) refused.push(`${shownGroupId(id)} (no such group in this mission)`)
+    else if (marked.includes(g.id) || kept.some(k => k.id === g.id)) continue
+    else if (g.linked !== undefined) refused.push(`${shownGroupId(g.id)} (still in a worker: not returned yet)`)
+    else if (link === null || typeof link !== 'object') refused.push(`${shownGroupId(g.id)} (never returned by a worker)`)
+    else if ((link as GroupLink).closing?.state === 'closed') refused.push(`${shownGroupId(g.id)} (closed: its session and worktree are gone)`)
+    else if (isReopened(g)) kept.push({ id: g.id, at: reopenDateOf((link as GroupLink).reopenedAt)! })
+    else marked.push(g.id)
+  }
+  if (marked.length > 0) {
+    run.groups = run.groups!.map(g => (marked.includes(g.id) ? { ...g, delegated: markedReopen(g.delegated!, now) } : g))
+    log(run, now, '↪', `${marked.length > 1 ? `Groupes ${marked.join(', ')} repartis` : `Groupe ${marked[0]} reparti`} chez ${marked.length > 1 ? 'leurs workers' : 'son worker'}`, 'info')
+  }
+  return { marked, kept, refused }
+}
+
+/** La tolérance d'une date de la marque dans le futur, comme pour les autres dates de la mission (`clampFuture`). */
+const REOPEN_AHEAD_MS = 60_000
+
+/**
+ * À la lecture : une date de la marque datée au-delà de la tolérance dans le futur (horloge d'une autre machine,
+ * fichier retouché) est gardée en négatif (rien n'est effacé), et repasse en positif une fois l'horloge revenue dans
+ * la tolérance. L'état, les écritures et la fusion lisent sa valeur absolue (`reopenDateOf`) : chaque écriture la
+ * dépasse, si bien que la marque reste toujours posable et levable ; seuls les lecteurs qui la prennent pour une heure
+ * (le silence, le filet des comptes rendus) la voient dans le futur et n'en mesurent rien. Le groupe reçu tel quel
+ * quand aucun signe ne change.
+ */
+export const clampedReopen = (g: TicketGroup, now: number): TicketGroup => {
+  const link: unknown = g !== null && typeof g === 'object' ? g.delegated : undefined
+  if (link === null || typeof link !== 'object') return g
+  let next = link as GroupLink
+  for (const key of ['reopenedAt', 'backAgainAt'] as const) {
+    const v: unknown = next[key]
+    const at = reopenDateOf(v)
+    if (at === undefined) continue
+    const signed = at > now + REOPEN_AHEAD_MS ? -at : at
+    if (signed !== v) next = { ...next, [key]: signed }
+  }
+  return next === link ? g : { ...g, delegated: next }
+}
+
+/**
+ * La fusion de deux copies d'une même mission garde la plus récente ; la marque « reparti chez son worker » du lien
+ * rendu, elle, n'est ni perdue ni ramenée : sur le même envoi (même `at` du lien rendu, jamais une entrée d'`earlier`
+ * ni le lien en vol), chaque date prend celle de plus grande valeur absolue (`reopenDateOf` : une date future gardée en
+ * négatif d'un côté et encore positive de l'autre est la même date), la copie gardée à égalité. Une valeur abîmée de
+ * l'autre copie n'est jamais reprise (une marque levée ne revient pas) ; une valeur abîmée de la copie gardée cède à une
+ * date de l'autre copie (la copie d'avant un geste ne ramène pas le doute qu'il a levé : `writtenReopen`).
+ */
+export const keepReopened = (kept: Run, other: Run | undefined): Run => {
+  if (!other || !Array.isArray(kept.groups)) return kept
+  const isLink = (x: unknown): x is GroupLink => x !== null && typeof x === 'object'
+  let changed = false
+  const groups = kept.groups.map(g => {
+    if (!isLink(g) || !isLink(g.delegated)) return g
+    const theirs: unknown = (Array.isArray(other.groups) ? other.groups : []).find(x => isLink(x) && x.id === g.id)?.delegated
+    if (!isLink(theirs) || theirs.at !== g.delegated.at) return g
+    let delegated = g.delegated
+    for (const key of ['reopenedAt', 'backAgainAt'] as const) {
+      const ours = reopenDateOf(delegated[key])
+      const their = reopenDateOf(theirs[key])
+      if (their !== undefined && (ours === undefined || their > ours)) delegated = { ...delegated, [key]: theirs[key] }
+    }
+    if (delegated === g.delegated) return g
+    changed = true
+    return { ...g, delegated }
+  })
+  return changed ? { ...kept, groups } : kept
 }
 
 export const CLOSE_STATES: readonly Closing['state'][] = ['closed', 'app', 'stopped']

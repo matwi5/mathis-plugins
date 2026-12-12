@@ -84,6 +84,7 @@ import {
   isSecuritySettledFor,
   hasGroupReview,
   clip,
+  workingLink,
 } from './basics.ts'
 import { MAIN, reviewForkName, runningOf } from './registry.ts'
 import type { LinkedSession, LinkedState } from './linked.ts'
@@ -92,7 +93,7 @@ import { forgetCount, forgetText } from './erase.ts'
 import { seatState } from './seat.ts'
 import { FABLE_STUCK_WORDS, leadEffort, leadEffortPill, opusBack, quotaText, type LeadEffort, type QuotaWindow } from './effort.ts'
 import { cooAgentRows, type CooStatement, type CooStation } from './coo.ts'
-import { workerLabel } from './worker-label.ts'
+import { WORKING_LABEL, workerLabel } from './worker-label.ts'
 import { agentsListRows, cooBandParts, coordinationRows, foldLines, nightParts, type CooAction, type CooDo, type CooBar, type CooFrame, type CooPart, type CooPill, type CooRoad, type CooRow, type CooShow, type CooTile } from './coo-view.tsx'
 import { SECURITY_UNREAD_FR, securityToggleLabel, securityToggleTarget, type SecurityReview } from './security-setting.ts'
 import { suggestsCompaction } from './compaction.ts'
@@ -556,7 +557,11 @@ const livePill = (k: Kit, run: Run, view: View): unknown => {
   const { live, now } = view
   // Des éléments chez un worker lancé : c'est lui qui travaille, pas la personne.
   const phase = currentPhase(run)
-  const isGroupBusy = (run.groups ?? []).some(g => g.linked !== undefined && !isAwaitingSession(g.linked) && relayForGroup(view.relay, g, run.groups)?.endedAt === undefined)
+  // Un groupe reparti chez son worker (`workingLink`) : ce worker travaille aussi.
+  const isGroupBusy = (run.groups ?? []).some(g => {
+    const link = workingLink(g)
+    return link !== undefined && !isAwaitingSession(link) && relayForGroup(view.relay, g, run.groups, link)?.endedAt === undefined
+  })
   const isLinkedBusy = (phase.linked?.session !== undefined && linkedInFlight(phase).length > 0) || isGroupBusy
   const mode = live.mode === 'waiting' && running > 0 ? 'agents' : isLinkedBusy && live.mode !== 'working' ? 'linked' : live.mode
   const look =
@@ -938,7 +943,9 @@ const groupHead = (k: Kit, run: Run, g: GroupView, color: string, view: View, ac
       )),
       g.isCyclic ? T(k, `⚠${NB}ordre à revoir`, { color: C.red }) : null,
       g.isDelegated && link ? linkLabel(k, link, relayForGroup(view.relay, g.group, run.groups), g.open.length, view.now) : null,
-      g.isDelegated && (link === undefined || isAwaitingSession(link)) ? (
+      // Reparti chez le worker qui l'avait rendu (doute compris) : le libellé d'un groupe confié au travail, sans bouton.
+      g.isDelegated && !link ? T(k, WORKING_LABEL.page, { color: WORKING_LABEL.color, bold: true }) : null,
+      g.isDelegated && link !== undefined && isAwaitingSession(link) ? (
         <Button key={`group-linked-cancel-${g.group.id}`} plain={true} dimColor={true} label="Annuler" onPress={() => act.cancelGroupLinked(g.group.id)} />
       ) : null,
       isDelegable(g) ? <Button key={`launch-linked-${g.group.id}`} variant="primary" label={`↗${NB}Worker`} onPress={() => act.launchGroupLinked(g.group.id)} /> : null,

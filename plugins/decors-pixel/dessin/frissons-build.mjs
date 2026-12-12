@@ -308,10 +308,13 @@ css += PAL.css('d')
 const open = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMax slice" shape-rendering="crispEdges">`
 const scene = `${open}${scan}<style>${css}</style><g class="wd">${body}</g></svg>`
 if (/style=|var\(/.test(scene)) throw new Error('style en attribut ou variable CSS dans la scène')
+// Les acteurs de la rencontre : avancer leurs animations d'autant de secondes montre
+// la scène à cet instant. Les relectures s'en servent, et le mod aussi pour son décor
+// fixe, figé à un moment de la rencontre.
+const cast = ['KX', 'KF', 'KH', 'KR', 'KS', 'MX', 'MO', 'fs', 'b2', 'gi', 'lo'].map(c => `.${c}`).join(',')
 if (OUT) {
   fs.writeFileSync(`${OUT}/frissons.svg`, scene)
   // Relecture de la rencontre : la même scène, avancée à ses moments clés.
-  const cast = ['KX', 'KF', 'KH', 'KR', 'KS', 'MX', 'MO', 'fs', 'b2', 'gi', 'lo'].map(c => `.${c}`).join(',')
   for (const sec of [14, 29, 31, 35, 45, 58]) {
     fs.writeFileSync(`${OUT}/frissons-${sec}s.svg`, scene.replace('</style>', `${cast}{animation-delay:-${sec}s}</style>`))
   }
@@ -327,6 +330,6 @@ if (scene.length > LIMIT) {
 const hooks = path.join(PLUGIN, 'hooks')
 fs.writeFileSync(
   path.join(hooks, 'scene-frissons.js'),
-  `// Généré par dessin/frissons-build.mjs : ne pas modifier à la main.\nexport const SCENE = ${JSON.stringify(scene)}\n`,
+  `// Généré par dessin/frissons-build.mjs : ne pas modifier à la main.\nexport const SCENE = ${JSON.stringify(scene)}\nexport const CAST = ${JSON.stringify(cast)}\n`,
 )
-fs.writeFileSync(path.join(hooks, 'scene-frissons.d.ts'), 'export const SCENE: string\n')
+fs.writeFileSync(path.join(hooks, 'scene-frissons.d.ts'), 'export const SCENE: string\nexport const CAST: string\n')

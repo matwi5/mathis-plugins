@@ -4,7 +4,7 @@
 // l'enregistrement de la surveillance, s'il vaut encore pour un geste, qui l'arrête, la forme du journal
 // des gestes de la nuit, les blocages des missions en auto et quand ils réveillent la discussion du COO.
 //
-// Module pur, sans import du modèle : `register.tsx` lit et écrit l'enregistrement (un fichier à côté du
+// Module pur, sans import du modèle : `siege-coo.ts` lit et écrit l'enregistrement (`readNight`, `putNight` ; un fichier à côté du
 // fichier de coordination, à défaut `$.store`) et le journal.
 //
 // Invariant (validé par la personne) : « Hors d'une surveillance allumée par Mathis et encore valide,

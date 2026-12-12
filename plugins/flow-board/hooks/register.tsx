@@ -18,7 +18,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register, ToolCallInput } from 'claude-code'
 
 import type { WaitsUser } from '../types'
-import type { AgentLane, AgentMark, AgentsWindow, AgentSegment, AgentType, Board, FlowItem, FlowPhase, Relay, RelayEntry, RelayEntryFile, Run, SentRequest, SessionRegistry, SyncState, Tab, VersionUnit } from '../types'
+import type { AgentLane, AgentMark, AgentsWindow, AgentSegment, AgentType, Board, Relay, Run, SentRequest, SessionRegistry, SyncState, Tab } from '../types'
 import {
   CODE_SKILLS,
   PLUGIN,
@@ -54,7 +54,6 @@ import {
   archiveAwaiting,
   archiveRetroEnd,
   retroEndOf,
-  type RetroBoxes,
   archiveRun,
   paneArchiveMark,
   closeDelivered,
@@ -66,7 +65,6 @@ import {
   OPPOSITION_PREFIX,
   setAsidePistes,
   isWaitlistRetro,
-  DELIVERY,
   deliveredText,
   type DeliveredResult,
   clearWaitsUser,
@@ -79,7 +77,6 @@ import {
   holdMapOf,
   LOT_KEY,
   outsideHolds,
-  inFlightElsewhere,
   type ForcedPair,
   type OutsideHold,
   dropRun,
@@ -87,8 +84,6 @@ import {
   type GroupView,
   renameRun,
   unarchiveRun,
-  EMPTY_SYNC,
-  EMPTY_UI,
   emptyBoard,
   finishActive,
   flowCallLabel,
@@ -108,9 +103,6 @@ import {
   openHandoff,
   isOtherDiscussions,
   nextCommandSkill,
-  VERSION_MANIFESTS,
-  touchedManifests,
-  versionSet,
   parkActive,
   resumeRun,
   setAsideActive,
@@ -130,6 +122,11 @@ import {
   RELAUNCH_PREFIX,
   stopActiveAuto,
   unmarkAutoSent,
+  deferredMarkState,
+  isDeferredWaveLinked,
+  cancelDeferredWave,
+  deferredWaveDue,
+  type DeferredWave,
   isAutoMission,
   isAutoOn,
   hasSettingChoice,
@@ -181,10 +178,12 @@ import {
   commandArgsOf,
   isNoLogicGroup,
   archiveMarkOf,
+  EMPTY_SYNC,
+  EMPTY_UI,
+  heldWaveText,
 } from './model.ts'
 import {
   askCloseLinkedItems,
-  groupSendSeq,
   markCleanupSent,
   cancelLinked,
   cancelLinkedGroup,
@@ -203,33 +202,28 @@ import {
 import {
   applyRelayEntry,
   asanaChanges,
-  localTicketChange,
   ticketFilesIn,
+  ticketFilesNow,
+  isReadOnlyCommand,
+  ticketMarksOf,
+  writtenTicketChanges,
+  type TicketFileRead,
   LOCAL_TICKET_FILE,
   unsureTicketFilesIn,
   unsureTicketNotice,
   reportedReport,
-  decidedFileText,
   relayedReportKeys,
   relayedPartsOf,
   relayedSentence,
   reportedChanges,
   reportedCounts,
   reportedWithdrawals,
-  latestRelayEntry,
-  mergeRelay,
   nextRelayTime,
   parseRelayEntryFile,
-  relayEntryFileName,
   relayRefusal,
-  relayedReports,
   isRepeatedReview,
   isRelay,
-  relayForGroup,
-  workerStopOf,
   workerStopText,
-  reportFileName,
-  mainRefFileName,
   parseMainRef,
   updateDelegateMain,
   isMainRefNewer,
@@ -239,7 +233,6 @@ import {
   WORKER_REF_ASK,
   WORKER_REF_ASKS,
   workerRefSessions,
-  newestMainRef,
   type MainRef,
   experienceChoiceNotice,
   reportedDecisions,
@@ -248,7 +241,7 @@ import {
   type RelayPart,
   reportKeptText,
 } from './relay.ts'
-import { isTicketReadHeld, liftableTickets, liftByTickets, readNamedTicketsWithin, ticketReadsText, ticketsToRead } from './externes.ts'
+import { liftableTickets, liftByTickets, readNamedTicketsWithin } from './externes.ts'
 import {
   activeRun,
   countTickets,
@@ -297,44 +290,46 @@ import {
 import type { LinkedLaunch } from '../types'
 import { isSameProject, linkedSessions, type JobInfo, type LinkedSession } from './linked.ts'
 import { laneFromTranscript } from './transcript.ts'
-import { GROUP_ID_FORM_FR, OLD_SEPARATORS, POSTPONED_STATE, archiveConsent, asciiJson, closingRepo, closingScript, isSessionId, consentAt, consentDay, plainArgs, closedHint, closingProcedure, shownRelayPath, groupTitle, groupWorktree, groupWorktreeTemplate, hasSendName, isNotedWorktree, sendRefusalFr, isGroupId, isSafeBranch, isSafeId, isVersionForm, itemsWorktree, missionSessionsArchiveText, unmarkedAskText, tempDirForm, briefFileName, neutralInPrompt, neutralLine, neutralRelayed, linkedPrefix, linkedTitles, shellQuote, type ReopenText, relayFileSlug, systemTempDir, reportValidated } from './closing.ts'
+import { OLD_SEPARATORS, POSTPONED_STATE, archiveConsent, asciiJson, mergeMovedText, seenClosings, forgetClosings, closingRepo, isSessionId, plainArgs, closedHint, closingProcedure, shownRelayPath, groupWorktreeTemplate, hasSendName, sendRefusalFr, isGroupId, isSafeBranch, isSafeId, missionSessionsArchiveText, unmarkedAskText, neutralInPrompt, neutralLine, neutralRelayed, linkedPrefix, linkedTitles, shellQuote, type ReopenText, lateBranchCleanup, lateCleanupKeys, reportValidated } from './closing.ts'
 import {
   COMPACT_FIRST_TOAST,
   COO_COMPACT_TOKENS,
   ORIGIN_FILE_RULE,
   WORKER_COMPACT_TOKENS,
+  closureStep,
   answerAwaitsPerson,
-  breaksLine,
   compactionInstructions,
   compactionMoment,
+  specCompactionMoment,
   compactionRoleOf,
   resumeAfterDrop,
-  retroTranscriptNote,
   suggestsCompaction,
   withCompactionInstructions,
   workerCompactNotice,
   workerCompactStep,
   workerResumeText,
+  workerNudgeOf,
+  workerNudgeText,
   type CompactionRole,
 } from './compaction.ts'
 import { applyTraces } from './erase.ts'
 import { applyOrphanCards, applyPistesFinish, backCardTaken, finishedLinesOf, isCardInLaunch, orphanCardHolds, orphanCardPlans, orphanLinesOf, pistesFinishCandidates, pistesMissionEnd, finishPlanHolds, planPistesFinish, type PistesFinishResult } from './pistes-fin.ts'
 import { deliveredClosePending, holdsPick, retroClosesDue, pickedOf, picksPrint, retroCommandArgs, retroRequestRefusal, retroTarget, retroTranscripts, isRetroRequestStale, isRetroResumeUseful, retroResumeUntil, type RetroRequestRefusal } from './retro-coo.ts'
-import { NEW_MAX, contradictionQuestion, contradictionQuestionId, markSeen, newDecisionsOf, parseSeen, seriesOf, type DecisionsSeen, type NewDecision, relayMessage } from './oppositions.ts'
-import { DELIVERY_COMMAND, DELIVERY_FR, DELIVERY_KEYS, TIDY_STEP, abandonDelivery, deliveryWaits, failedStep, finishUntidied, isDelivered, isDeliveryOpen, isShipped, newDelivery, nextStep, parseDelivery, reportStep, retryStep, runningStep, startStep, type Delivery, type DeliveryKey } from './delivery.ts'
+import { NEW_MAX, contradictionQuestion, contradictionQuestionId, markSeen, newDecisionsOf, seriesOf, type NewDecision, relayMessage } from './oppositions.ts'
+import { DELIVERY_COMMAND, DELIVERY_FR, DELIVERY_KEYS, TIDY_STEP, abandonDelivery, deliveryWaits, failedStep, finishUntidied, isDelivered, isDeliveryOpen, isShipped, newDelivery, nextStep, reportStep, retryStep, runningStep, startStep, type Delivery, type DeliveryKey } from './delivery.ts'
 import { REPORT_CHANGED, REPORT_PAUSED, cooStatement, roadmapEntriesOf, sameRoadmapTitle, cutStateWhere, failedPlaceWrite, wherePlaceRefusal, isModQuestion, nightViewsOf, isRetroCardRemovable, readyRetroOf, isOpenMission, isSha, retroWaitlistText, pistesWaitingOf, outsideCommitCounts, parseLoggedCommits, statementText, watchedGroups, watchedKey, type LoggedCommit, type OutsideCommits, type CooDecisions, type CooRetroPicks, type CooDelivery, type CooReport, type CooRoadmap, type CooSetAside, type CooStatement, type CooWaitlist } from './coo.ts'
 import type { CooDo, CooShow } from './coo-view.tsx'
 import { INTENT_SENT, PROPOSE_ASK, PROPOSE_SENT, intentAskFor, intentKey, liftAllAsks, noteTurnEnded, noteTurnStarting, sendMarkedAsk, turnStarting } from './coo-asks.ts'
-import { RETRO_START, LAUNCH_GRACE_MS, LAUNCH_TTL_MS, CLOCK_SKEW_MS, isOrdinaryCard, isPistesCard, pistesCard, soundRunLaunch, askMattCandidates, LAUNCH_CLAIM_SETTLE_MS, LAUNCH_KEY_PREFIX, LAUNCH_STALE, LAUNCH_STARTS, cardStateOf, consumeRefusal, liveLaunchOf, otherCarrierOf, runOfCard, sameFolder, isLaunchId, isRecordStale, launchKey, newLaunchId, AUTO_ON_KEY_PREFIX, autoOnKey, autoOnRefusal, soundAutoOnRecord, type AutoOnRecord, parseCard, runOfLaunch, soundRecord, type LaunchCard, type LaunchMode, type LaunchRecord, type LaunchStart, retroOf, withEntries, entriesToCheck, entriesRefusal, entriesCitedElsewhere, LAUNCH_ASK_START, launchText } from './launch.ts'
-import { claimName, isCardTitle, isUnnamed, markNamed, markState } from './named-mark.ts'
+import { RETRO_START, LAUNCH_GRACE_MS, LAUNCH_TTL_MS, CLOCK_SKEW_MS, isOrdinaryCard, isPistesCard, pistesCard, soundRunLaunch, LAUNCH_CLAIM_SETTLE_MS, LAUNCH_STALE, LAUNCH_STARTS, cardStateOf, consumeRefusal, liveLaunchOf, otherCarrierOf, runOfCard, sameFolder, isLaunchId, isRecordStale, launchKey, newLaunchId, autoOnKey, autoOnRefusal, soundAutoOnRecord, type AutoOnRecord, parseCard, runOfLaunch, soundRecord, type LaunchCard, type LaunchMode, type LaunchRecord, type LaunchStart, retroOf, withEntries, entriesToCheck, entriesRefusal, entriesCitedElsewhere, LAUNCH_ASK_START, launchText } from './launch.ts'
+import { claimName, isCardTitle, isUnnamed, markNamed } from './named-mark.ts'
 import { cardWriteWhy, cardWriteWhyEn, orderWriteWhyEn, parseCardsOrder } from './cards-list.ts'
 import { cardsCtx, cardsHere, cardsOrNull, isOldCopied, offerDueRetros, surveyCards, offerRetros, orphanCardsOf, readCards, readCardsAt, writeCards } from './cards-store.ts'
-import { assignNumbers, emptyNumberTable, freshNumberTable, keepsNumbers, numbersView, parseNumberTable, type CooNumbers, type NumberRead, type NumberTable } from './numbers.ts'
-import { COO_AUTHOR, PISTE_BOX_MAX, applyBoxedOps, releaseCardPistes, validatePistes, type Piste, type PisteMoveState, type PistePick, emptyWaitlist, keepsOps, keepsPistes, viaTicketOf, chainsOf, missingSeen, newPisteOpId, opMark, parsePisteBox, parsePisteChange, parseWaitlist, isPisteId, pisteMoves, parsePistesLine, pistesOf, type TicketLink, releasableMarks, seenAfter, soundPisteOp, withoutApplied, missionChangeRefusal, missionDropsSaid, type BoxedOp, type PisteAuthor, type PisteBoxRead, type PisteMove, type PisteOp, type PisteOutcome, type Waitlist, type WaitlistRead, WAITLIST_REPO_FILE, WAITLIST_REPO_ROOT, holdsWaitlist, type WaitlistWhere } from './pistes.ts'
+import { assignNumbers, emptyNumberTable, freshNumberTable, keepsNumbers, numbersView, type CooNumbers, type NumberRead } from './numbers.ts'
+import { COO_AUTHOR, applyBoxedOps, releaseCardPistes, validatePistes, type Piste, type PisteMoveState, type PistePick, emptyWaitlist, keepsPistes, viaTicketOf, chainsOf, missingSeen, newPisteOpId, opMark, parsePisteChange, pisteMoves, pistesOf, type TicketLink, releasableMarks, seenAfter, soundPisteOp, withoutApplied, missionChangeRefusal, missionDropsSaid, type BoxedOp, type PisteAuthor, type PisteMove, type PisteOp, type PisteOutcome, type Waitlist, type WaitlistRead, WAITLIST_REPO_FILE, WAITLIST_REPO_ROOT, holdsWaitlist, type WaitlistWhere } from './pistes.ts'
 import { pistesBriefText } from './pistes-brief.ts'
-import { attachLaunch, factsRelayOf, isWakeable, managerReachOf, reopenNotice, wakeTargets, isEndedPause, type ManagerReach, RETRO_REFUSED_TEXT, noteRetroRefused, noteAutoHold, untitledStepRefusal, FABLE_WORKER_TEXT, isFableMark, isRetroRun, autoMarksOf, isDelegable, liveWaits, loseLaunch, openQuestions, planHolds, PLAN_UNREAD_TEXT, projectUnits, questionPrint, unitsNamedInArgs, unitsOverlap, type ProjectUnit } from './model.ts'
+import { attachLaunch, factsRelayOf, isWakeable, managerReachOf, reopenNotice, wakeTargets, isEndedPause, type ManagerReach, RETRO_REFUSED_TEXT, noteRetroRefused, noteAutoHold, untitledStepRefusal, FABLE_WORKER_TEXT, isFableMark, isRetroRun, autoMarksOf, isDelegable, liveWaits, loseLaunch, openQuestions, planHolds, projectUnits, questionPrint, unitsNamedInArgs, unitsOverlap, type ProjectUnit } from './model.ts'
 import { hasWaitCycle, projectPlan, waitsKey, type PlanWait, type ProjectPlan } from './plan-projet.ts'
-import { RELAY_PENDING_MS, ROUND_FORM, WAVE_TTL_MS, isOneLine, isRound, PICK_MAX, type CoordCompatible, type CoordContradiction, entryRun, isDecisionsPath, isPlanEntry, isPlanUnreadFor, isPrint, isQuestionRef, isReportPrint, isSeries, isCutDated, pendingCutsFor, pendingRelaysFor, pendingWavesFor, pendingInstructsFor, isInstructReceived, isInstructSent, instructOpenSince, instructOriginClash, soundInstructed, planWaitsOf, reportPrint, type CoordInstruct, type CoordAnswer, type CoordGesture, type CoordRelay, type CoordValidate } from './coordination.ts'
+import { RELAY_PENDING_MS, WAVE_TTL_MS, isOneLine, PICK_MAX, type CoordCompatible, type CoordContradiction, entryRun, isDecisionsPath, isPlanEntry, isPlanUnreadFor, isPrint, isQuestionRef, isReportPrint, isSeries, isCutDated, pendingCutsFor, pendingRelaysFor, pendingWavesFor, pendingInstructsFor, isInstructReceived, isInstructSent, instructOpenSince, instructOriginClash, soundInstructed, planWaitsOf, type CoordInstruct, type CoordAnswer, type CoordGesture, type CoordRelay, type CoordValidate } from './coordination.ts'
 import type { CooPlan, CooWave } from './coo.ts'
 import { dueTasks, freshOf, gleanAnswer, gleanVerdicts, isGleanDue, recordedOf, taskText, tidyUpOf, toCopyOf, type Due, type GleanDue, type HeadFresh, type RangementState, type TidyUp } from './rangement.ts'
 import { armStepper, compactionStarted, decisionKey, deliveryWaiting, disarmStepper, dueLeft, isCompacting, isPromptPending, jalonsProven, judged, promptEntered, sendCancelled, sendResult, stepAt, stepDue, stepLabel, stepMissing, stepperNow, stepTaskOf, stepVerdict, stopStepper, turnEnded, type StepPick } from './pas-a-pas.ts'
@@ -345,16 +340,16 @@ import { ownerVerdictOf, workerRefVerdicts } from './liveness.ts'
 import type { Liveness } from '../types'
 import type { RunLaunch } from '../types'
 import { parseRoadmap, partialSeen, unionSeen, watchRoadmap, type Roadmap, type RoadmapSeen } from './roadmap.ts'
-import { parseSecuritySetting, securitySettingRecord, type SecurityReview, type SecuritySettingRead, type SecurityStored } from './security-setting.ts'
+import { type SecurityReview } from './security-setting.ts'
 import { autonomyCasesNow, autonomyClick, autonomyView, dropAutonomyAsk } from './autonomy-store.ts'
-import { AUTO_GROUP_EFFORT, COO_EFFORT, FABLE_MODEL, FABLE_OFF_WORKER_EFFORT, FABLE_WORKER_EFFORT, EFFORT_LEVELS, GROUP_EFFORT, OPUS_CLI_ALIAS, OPUS_LAUNCH_FR, SONNET_LAUNCH_FR, effortSent, groupLaunchNote, isFableModelId, isFableStuck, leadEffort, modelName, quotaText, sentNote, withOpusBack, workerTicketEffort, type ImposedEffort, type LeadEffort, type QuotaWindow } from './effort.ts'
+import { AUTO_GROUP_EFFORT, COO_EFFORT, FABLE_MODEL, FABLE_OFF_WORKER_EFFORT, FABLE_WORKER_EFFORT, EFFORT_LEVELS, GROUP_EFFORT, OPUS_CLI_ALIAS, OPUS_LAUNCH_FR, SONNET_LAUNCH_FR, effortSent, groupLaunchNote, isFableModelId, leadEffort, quotaText, sentNote, withOpusBack, workerTicketEffort, type ImposedEffort, type LeadEffort } from './effort.ts'
 import { DISCUSSION_STATES, sameLabel, soundEntry, takenFor, takenLabels, unreadTakenFor, type CoordTaken, type DiscussionState } from './coordination.ts'
-import { UNMARKED_ANSWERS, UNMARKED_MAX, discussionsToClose, discussionsToCloseBoth, mergeToClose, type ToClose, type UnmarkedAnswer } from './discussions.ts'
-import { TOOL_DESCRIPTION, TOOL_SCHEMA } from './tool-schema.ts'
+import { UNMARKED_ANSWERS, UNMARKED_MAX, discussionsToClose, type ToClose, type UnmarkedAnswer } from './discussions.ts'
+import { TOOL_DESCRIPTION, TOOL_SCHEMA, unparsedCallText } from './tool-schema.ts'
 import { partialTitles, planTitles, TITLES_MAX, untitledIds, type RoadmapTitles } from './titles.ts'
-import { BOX_MAX, SET_ASIDE_SOURCE_MAX, SET_ASIDE_TEXT_MAX, SET_ASIDE_UNWRITTEN, copiedIn, copiesOf, keepsItems, roadmapText, newSetAsideId, parseBox, soundSetAside, withoutCopied, type BoxRead, type SetAside } from './a-reprendre.ts'
-import { CLOSE_KIND, COORD_MAX, COORD_UNREAD, DAY_WAKE_TEXT, NIGHT_ENTRY_ACTS, WAKE_TEXT, wakeTarget, copiedDecls, gleanedRuns, isReleasedMark, isEntryGone, keepsEntries, liveEntries, forcesFor, markClosesDone, newEntryId, parseCoordination, pendingFor, pendingNightFor, refOf, soundApplied, withoutGone, type CoordClose, type CoordEntry, type CoordNight, type CoordRead, type CoordRetro } from './coordination.ts'
-import { NIGHT_DEAD_MS, NIGHT_MS, NIGHT_WAKE_TEXT, nightCutsWritten, nightLogOf, reopenCommand, retroResumeCommand, type NightMorning, type NightReopen, nightLogEntries, nightResultsText, parseNightResults, type NightRefusal, appendNightLog, isNightWakeDue, withNightWake, type NightWakes, isSeatGap, isPersonOrigin, isTypedOrigin, newNightId, newNightWatch, nightBlocks, nightBlocksPrint, nightOff, nightValidity, parseNight, parseNightLog, type NightBlock, type NightMissionView, type NightLogLine, type NightRead, type NightStop, type NightWatch } from './night.ts'
+import { SET_ASIDE_SOURCE_MAX, SET_ASIDE_TEXT_MAX, SET_ASIDE_UNWRITTEN, copiedIn, copiesOf, roadmapText, newSetAsideId, soundSetAside, withoutCopied, type SetAside } from './a-reprendre.ts'
+import { CLOSE_KIND, COORD_MAX, COORD_UNREAD, DAY_WAKE_TEXT, WAKE_TEXT, wakeTarget, copiedDecls, gleanedRuns, isReleasedMark, isEntryGone, keepsEntries, liveEntries, forcesFor, markClosesDone, newEntryId, pendingFor, pendingNightFor, refOf, withoutGone, type CoordEntry, type CoordNight, type CoordRetro } from './coordination.ts'
+import { NIGHT_DEAD_MS, NIGHT_MS, NIGHT_WAKE_TEXT, nightCutsWritten, nightLogOf, reopenCommand, retroResumeCommand, type NightReopen, nightLogEntries, isNightWakeDue, withNightWake, type NightWakes, isSeatGap, isPersonOrigin, isTypedOrigin, newNightId, newNightWatch, nightBlocks, nightBlocksPrint, nightOff, nightValidity, parseNightLog, type NightBlock, type NightMissionView, type NightLogLine, type NightRead, type NightStop, type NightWatch } from './night.ts'
 import { SEAT_REFRESH_MS, SEAT_UNREAD, isSeatBehind, mergeSeat, refreshSeat, releaseSeat, seatState, soundSeat, takeSeat } from './seat.ts'
 import { agentsOfRun, applyRebuilt, carriedRunAt, clipLane, historyEntries, runFileId, runRegistry, runWindow, unionRebuilt, withRun, type HistoryEntry } from './history.ts'
 import { minOf, shortArg, toolFamily } from './timeline.ts'
@@ -363,36 +358,23 @@ import { drawBand, drawPane, drawWelcomeBand, kitOf, type Actions, type Caps, ty
 import { commitRegistry, ensureRegistry, ownAgent, readPiece, readRegistry, registryDir, registryKey, registryQueue, registrySaveTimer, saveRegistryNow } from './registry-file.ts'
 import { catchUpAgent, catchUpOwn, catchUpShown, claudeDir, needsRebuild, readRebuilt, readTranscript, transcriptAgents, updateRebuilt } from './catch-up.ts'
 import { eraseFile, eraseRun, erasedRuns, erasingNow, forgetSession, readTraces, reconcileErased, reportFilesOf } from './erase-run.ts'
-import { type Deposit, depositTarget, managerReportSession, withDeposit } from './depot-manager.ts'
-import { silenceNote, silentWorkers } from './silence.ts'
+import { type Deposit, depositTarget, managerReportSession, reportTooLongText, withDeposit } from './depot-manager.ts'
+import { alreadyAlerted, groupQuestions, keepSilenceTrace, silenceKey, silenceNote, silentWorkers, soundSilenceTrace } from './silence.ts'
 import { autoBriefInTurn, autoOnNotice, AUTO_BRIEF_HEAD, autoBriefText, tickedBoxes } from './auto-consignes.ts'
 import { autonomyChangeNotice, markAutonomySaid } from './autonomy-notice.ts'
-import { TOOL, projectName, SECURITY_METHOD_FILE, READING_METHOD_FILE, securityMethod, readingMethod, setMethodPaths, SENSITIVE_AREAS_FR, INSTRUCTIONS_IN_PROMPT_FR, linkedSecurityReview, securityMethodFr, decidedList, LINKED_GROUP_REVIEW, isFramingSubSkill, framingSubSkillNote, REVIEW_NOTES, coachingNote, ticketList, launchHow, BACKGROUND, briefText, itemList, splitRequest, adviceText, type LaunchParts, isLaunchReceived, isShortLaunch, shortLaunchHow, SHORT_LAUNCH_FOLLOW, lotAdviceText } from './decoupage.ts'
-import type { InFlightNote, LotProcedure, BriefParts } from './decoupage.ts'
+import { TOOL, projectName, SECURITY_METHOD_FILE, READING_METHOD_FILE, securityMethod, readingMethod, SENSITIVE_AREAS_FR, linkedSecurityReview, decidedList, LINKED_GROUP_REVIEW, isFramingSubSkill, framingSubSkillNote, REVIEW_NOTES, coachingNote, ticketList, launchHow, BACKGROUND, itemList, splitRequest, adviceText, type LaunchParts, isLaunchReceived, isShortLaunch, shortLaunchHow, SHORT_LAUNCH_FOLLOW, lotAdviceText } from './decoupage.ts'
+import type { LotProcedure } from './decoupage.ts'
 import { roadmapAsk, roadmapMoveAsk } from './roadmap-asks.ts'
+import { PANE, SELF, PANE_TITLE, GIT_BOARD, START_SESSION, STATIC_FLOW, CANCELLED, isMarkedFor, FABLE_MARK_NOT_SET, storeKey, sessionRoot, sessionId, freshHereId, claudeHome, PROCEDURE_FILE, EFFORT_FILE, procedurePath, effortPath, noteReferences, manifestVersion, installedVersion, unknownFieldsText, sharedPath, readShared, sharedCopy, writeShared, legacyRead, isOwnBoard, migrated, migrationKey, readSharedTwice, sameRoot, MAIN_UNREAD, missionRoot, saveStored, delegateKey, quietly } from './socle-session.ts'
+import { runSlug, relayDirOpt, reportPath, mainRefPath, mainRefKey, readReportPath, readManagerReportPath, DEPOSIT_BUSY_MS, mainRefWritten, mainRefFailures, mainRefKnown, MAIN_REF_TRIES, MAIN_REF_WRITE_MS, readMainRef, decidedPath, writeDecidedFile, seenReports, relayEntryPath, relayEntryKey, readJsonFile, readRelay, readOwnEntry, writeOwnEntry, pullRelay, carried, notifyAll, relayReadNow } from './relais-choix.ts'
+import type { MainRefOutcome, RelayOutcome } from './relais-choix.ts'
+import { COO_SKILL, NIGHT_SKILL, seatContext, RETAKE_ARG, SEAT_SETTLE_MS, cooHereKey, cooHereChecked, markNamedOnLoad, keepCooHere, coordinationName, roadmapStatePath, roadmapStoreKey, mainRepoRoot, loadSecuritySetting, securityToggle, fileExists, roadmapAsides, submitCooAsk, coordinationPath, coordinationStoreKey, READ_FAILED, readCoordination, numbersPath, numbersStoreKey, readNumbers, putNumbers, numbersKept, readNight, nightQueued, putNight, logNight, readNightLogText, readNightResults, writeNightResult, shownNightRefusal, NIGHT_ACTS_ASKED, reopenedHere, appRefusedHere, NIGHT_APP_MORNING, NIGHT_RUNNING, isReopenLogged, isRunningLogged, runningHere, nightLogLinesOf, NIGHT_STOP_FR, deadSinceOf, NIGHT_STOP_TOAST, hhmmOf, isDeliveryWaiting, isCloseApplied, archiveOpenOf, isCloseOver, readApplied, noteApplied, modSends, modSubmit, otherMissionFiles, inFlightFor, readDelivery } from './siege-coo.ts'
+import type { SeatWrite, RoadmapState, CoordState, NightStopOut, CoordWrite, CoordSeen } from './siege-coo.ts'
+import { WAITED_KEY, waitedHere, retroItems, PLAN_UNREAD, unitName, holdLine, LIFTED_TRIES, readBox, writeBox, readAllBoxes, waitlistPath, waitlistStoreKey, waitlistRepoPath, waitlistWherePath, waitlistWhereKey, saveWaitlistWhere, loadWaitlistSeen, saveWaitlistSeen, readWaitlistAt, readPisteBox, writePisteBox, readAllPisteBoxes, formerWaitlist, waitlistAside, keepWaitlistAside, WAITLIST_STALE_MS, PISTE_PRUNE_MS, pisteMarksSeenAt, pistesWarned, pistesToWarn, pistesRefusedMoves, readLotLinks, namedTicketsText, takePistesWarnings, pisteOutcomeText, neutralQuoted, dayWoken, dayWakeNotes, takeDayWakeNotes, closable, unmarkedNamed, sessionIdsOf, planStamp, projectFileExists, unnoteApplied, missionReportPath, missionReportKey, withReportLock, MISSION_REPORT_MAX, reportRoundOf, isAtReportHere, validatedRoundOf, keptPrint, readMissionReport, reportsNow, openReports, toggleReport, watchReports, reportRedoFill, instructsRelayed, instructTraceDue, instructKey, instructMessage, withDeliveryLock, writeDelivery, isDeliveringHere, isPushed, PREVIEW_MAX, OUTSIDE_MAX, cooReportedOf, seatKeyOf, deliveredResultOf, decisionsSeenKey, decisionsFailed, NOTHING_TO_ASK, readDecisionsSeen, EARLIER_MAX, EARLIER_TEXT_MAX, isContradictionAnswered, sameSide, opposedSide, coordWriteWhy, retroTicks, pistesTicks, refusedText, pistesFinishedKey, onFinishedLines, finishedLinesNow, retroSkillPath, ARCHIVE_LIST_CHANGED, unaskedText, retroBoxesOf, retroCloses, launchingNow, removingNow, newCardId, launchRecords, pruneLaunches, launchIdsIn, LAUNCH_FILL_WAIT_MS, RETRO_QUEUE_LOST_MS, releaseRetroClaim, RETRO_BUSY_FR, retroTakenSaid, retroTakenText, RETRO_CLAIM_WAIT_MS, retroFallbackSaid, retroDraftSaid, retroFallbackText, LAUNCH_EXPIRED, askMattPath } from './missions-coo.ts'
+import type { WaitlistAt, WaitlistNow, WaitlistClickCtx, WaitlistClick, KeptReport, DeliveryGesture, ArchiveOut } from './missions-coo.ts'
+import { MOD_SOURCE, hasModSource, measureRepo, commandFor, fillCommand, askFastForward, endsWithQuestion, showSuggestion, retroTail, withTail, FABLE_OFF_TOAST, FABLE_RESUME_TEXT, FABLE_RESUME_REFUSED_TOAST, notifiedSilences, SENT_MARK, isSameShown, isSessionModel, isFableStuckHere, sessionEffort, quotaWindows, FOLLOW, atEnd, FIXED_LATER, FIXED_LATER_AUTO, LINKED_NO_GIT_GROUP_POINT, isUnsafe, unsafeToast, writeBriefs, withNotedGroups, resentWorktrees, resentFindings, unsafeGroupToast, BELOW_XHIGH, AUTO_FINDINGS_FR, securityReviewText, lotAt, BUG_EFFORT, itemsRequest, fillRequest, recoverLinked, copyWithToast, REOPEN_TOAST_MS, isCodeFile, runGit, samePath, worktreeOfFile, measureIn, checkRemote, scheduleCheck, morningDue, loadArchiveConsent, runArchiveConsent, toggleArchiveConsent } from './gestes-ui.ts'
+import type { Unsafe } from './gestes-ui.ts'
 
-const PANE = 'flow-board'
-/** Le nom de ce mod, tel que le moteur le met dans l'origine de ses envois (`origin.name`) ; pas `PLUGIN`, celui des skills. */
-const SELF = 'flow-board'
-/** Le terminal seul ne dessine pas les SVG (sa table porte quand même un `Svg`, qui rend une boîte vide). */
-const capsOf = (surface: string): Caps => ({ hasSvg: surface !== 'terminal' })
-const PANE_TITLE = 'Mission'
-/** Le plugin dont la suggestion `/project:push` s'écarte pendant une mission (pas de push en cours de route). */
-const GIT_BOARD = 'git-board'
-/** Le second essai de la suggestion de fin de tour, si le premier tombe encore dans le tour. */
-const SUGGEST_RETRY_MS = 300
-/**
- * L'outil de l'app Desktop qui lance un worker ; sa réponse donne l'id `local_…` de la
- * session. Le CLI ne l'a pas : il lance la session par `claude --bg` (voir `backgroundLaunches`).
- */
-const START_SESSION = 'mcp__ccd_session__start_session'
-/** La commande déclarée par `commands/flow.md`, préfixée du nom du plugin. */
-const STATIC_FLOW = 'flow-board:flow'
-
-/** Le texte d'un appel d'outil refusé ou interrompu par la personne. */
-const CANCELLED = /doesn't want to proceed|tool use was rejected|interrupted by user/i
-
-const BOARD_REF = { plugin: 'flow-board', key: 'board' } as const
 const boardAtom = atom({ plugin: 'flow-board', key: 'board' } as const, null)
 const liveAtom = atom({ plugin: 'flow-board', key: 'live' } as const, { mode: 'idle', since: 0, ask: null })
 const uiAtom = atom({ plugin: 'flow-board', key: 'ui' } as const, EMPTY_UI)
@@ -402,6 +384,11 @@ const relayAtom = atom({ plugin: 'flow-board', key: 'relay' } as const, null)
 const registryAtom = atom({ plugin: 'flow-board', key: 'agents' } as const, null)
 const ownAtom = atom({ plugin: 'flow-board', key: 'agentsOwn' } as const, [] as string[])
 const registryAlertAtom = atom({ plugin: 'flow-board', key: 'agentsAlert' } as const, false as boolean | 'lost')
+
+/** Le terminal seul ne dessine pas les SVG (sa table porte quand même un `Svg`, qui rend une boîte vide). */
+const capsOf = (surface: string): Caps => ({ hasSvg: surface !== 'terminal' })
+
+const BOARD_REF = { plugin: 'flow-board', key: 'board' } as const
 
 // État du module, perdu au rechargement : de simples corrélations et minuteries.
 /** Appels de l'outil Skill en cours : `skill.prompt` ne dit pas quel agent charge le skill. */
@@ -453,66 +440,13 @@ const releaseFableFirst = (isClaimed: boolean, isWritten: boolean): void => {
   if (isClaimed && !isWritten && fableFirstLatch === 'pending') fableFirstLatch = 'open'
 }
 
-/** La délégation en mémoire porte la marque « worker Fable » pour cette mission. */
-const isMarkedFor = (board: Board | null, runId: string): boolean => board?.delegate?.run === runId && isFableMark(board.delegate.model)
-
-/**
- * La réponse à un appel `delegate` qui portait `"model"` sans que rien ne s'écrive : la marque n'est pas posée, la
- * session tourne sur le modèle de la session (Opus) ; l'appel se renvoie, et le compte rendu le dit s'il échoue encore.
- */
-export const FABLE_MARK_NOT_SET =
-  ' The Fable worker mark was NOT set: this session runs on the session\'s model (Opus), not on Fable. Send the same delegate call once more; if the mark is still not set, say so in your final report.'
-
-const storeKey = (root: string): string => `board:${normRoot(root).toLowerCase()}`
-
 // ─── Board : chargement, écriture, persistance ────────────────────────────
 
-/** Racine lue il y a peu : chaque appel d'outil d'une mission en a besoin, `/cd` la change rarement. */
-let rootCache: { value: string; at: number } | null = null
-
-/** La racine du projet de la session ; vide là où la session n'en dit rien (tests). */
-export async function sessionRoot($: any): Promise<string> {
-  // L'horloge du moteur : un test qui entre dans un worktree voit sa nouvelle racine en avançant l'horloge.
-  let now = Date.now()
-  await quietly(async () => {
-    const at = await $.clock.now()
-    if (typeof at === 'number' && Number.isFinite(at)) now = at
-  })
-  if (rootCache !== null && now >= rootCache.at && now - rootCache.at < 5000) return rootCache.value
-  let value = ''
-  for (const ask of [() => $.session.root(), () => $.session.cwd()]) {
-    try {
-      const root = await ask()
-      if (typeof root === 'string' && root !== '') {
-        value = root
-        break
-      }
-    } catch {
-      // Essai suivant.
-    }
-  }
-  rootCache = { value, at: now }
-  return value
-}
-
-/** Id de cette discussion ; une valeur tirée au hasard là où le moteur n'en donne pas (tests). */
-let sessionCache: string | null = null
 /**
  * Dernier message de la personne (ms) : le tour qui le traite peut lancer un worker demandé
  * avant lui. Les tours d'une notification ou d'une autre session ne comptent pas : ils n'ont pas vu la demande.
  */
 let submitAt: number | null = null
-export async function sessionId($: any): Promise<string> {
-  if (sessionCache !== null) return sessionCache
-  try {
-    const id = await $.session.id()
-    sessionCache = typeof id === 'string' && id !== '' ? id : null
-  } catch {
-    sessionCache = null
-  }
-  sessionCache ??= `local-${Math.random().toString(36).slice(2)}`
-  return sessionCache
-}
 
 /**
  * L'id de la discussion du moment, pour le mode auto (« allumé par ») : un `/clear` en donne un nouveau
@@ -526,163 +460,15 @@ export async function hereId($: any): Promise<string> {
   return hereCache
 }
 
-/** L'id de la discussion du moment, relu sans le garder : pour un geste qui ne doit pas remplir le cache (une fin de discussion). */
-const freshHereId = async ($: any): Promise<string> => {
-  let id: unknown
-  await quietly(async () => {
-    id = await $.session.id()
-  })
-  return typeof id === 'string' && id !== '' ? id : await sessionId($)
-}
-
 // ─── Fichier commun des missions ──────────────────────────────────────────
 //
 // `$.store` range ses données selon la façon dont le mod est chargé : `inline` dans le desktop
 // (plugins passés par l'application), `mods-locaux` dans le CLI (plugin installé). Les deux ne se
 // voyaient pas. Les missions vivent donc dans un fichier à nous, au même endroit pour tous.
 
-/** Le dossier de configuration de Claude Code, tiré de l'emplacement du mod, qui est toujours dessous. */
-export function claudeHome($: any): string | null {
-  try {
-    const root = String($.plugin.root ?? '').replace(/\\/g, '/')
-    const at = root.toLowerCase().indexOf('/.claude/')
-    return at >= 0 ? root.slice(0, at + '/.claude'.length) : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * Le noyau de la procédure d'un worker de groupe (tickets, revues, règles ; la fin du groupe, le cas sans git,
- * le worker autonome et l'effort des workers dans ses annexes, à côté) : le texte de délégation le cite par son chemin au lieu de la recopier (15 000 signes par lancement, que le
- * manager recopiait à son tour dans le prompt de la session).
- */
-const PROCEDURE_FILE = 'reference/procedure-groupe.md'
-/** L'annexe de la procédure pour le manager (section 11) : l'effort d'un worker qu'il lance, et la suite de son compte rendu. */
-const EFFORT_FILE = 'reference/effort-workers.md'
-/** Le script qui imprime les rapports des spécialistes d'une session, nommé par la consigne de `/retro`. */
-const REPORTS_SCRIPT_FILE = 'scripts/rapports-specialistes.mjs'
-/** Le script des vérifications d'une fermeture, que cite la procédure de fermeture (`closingScript`). */
-const CLOSING_SCRIPT_FILE = 'scripts/fermeture.mjs'
-/**
- * Leurs chemins, tirés de `$.plugin.root` au premier hook qui construit une consigne qui les cite ; ceux des
- * deux fichiers de méthode des relectures vivent dans `decoupage.ts` (`setMethodPaths`).
- */
-let procedurePath = PROCEDURE_FILE
-let effortPath = EFFORT_FILE
-let reportsScript = REPORTS_SCRIPT_FILE
-const noteReferences = ($: any) => {
-  try {
-    const root = String($.plugin.root ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
-    if (root === '') return
-    setMethodPaths(root)
-    procedurePath = `${root}/${PROCEDURE_FILE}`
-    effortPath = `${root}/${EFFORT_FILE}`
-    reportsScript = `${root}/${REPORTS_SCRIPT_FILE}`
-    // Un chemin hors forme (apostrophe, relatif…) est ignoré par la procédure, qui se recopie alors en entier.
-    closingScript.path = `${root}/${CLOSING_SCRIPT_FILE}`
-  } catch {
-    // Racine inconnue : les chemins relatifs au mod.
-  }
-}
-
-/** La version d'un `plugin.json` à ce chemin, en forme x.y.z (suffixe de préversion admis) ; null si elle ne se lit pas. */
-const manifestVersion = async ($: any, path: string): Promise<string | null> => {
-  try {
-    const version: unknown = JSON.parse(String(await $.fs.read(path)))?.version
-    return isVersionForm(version) ? version : null
-  } catch {
-    return null
-  }
-}
-
-/** La version du mod qui tourne, lue dans son `plugin.json` sous `$.plugin.root` ; null si elle ne se lit pas. */
-const installedVersion = async ($: any): Promise<string | null> => {
-  let root = ''
-  try {
-    root = String($.plugin.root ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
-  } catch {
-    return null
-  }
-  return root === '' ? null : manifestVersion($, `${root}/.claude-plugin/plugin.json`)
-}
-
-/** Les clés que le moteur met dans l'appel d'un outil, à côté de ses arguments : jamais « inconnues ». */
-const ENGINE_CALL_KEYS = new Set(['tool', 'tool_use_id', 'agentId', 'requestMeta'])
-
-/**
- * La fin de la réponse de l'outil quand l'appel porte des clés absentes de son schéma : le mod les ignore,
- * et un worker qui suivait une procédure plus récente que le mod installé (`reportPath`, inconnu de la
- * 0.79.0) avait annoncé « déposé au relais » sans que rien y soit. Vide sans clé inconnue.
- */
-const unknownFieldsText = async ($: any, call: Readonly<Record<string, unknown>>): Promise<string> => {
-  const known = TOOL_SCHEMA.properties as Record<string, unknown>
-  const unknown = Object.keys(call).filter(k => !ENGINE_CALL_KEYS.has(k) && !Object.hasOwn(known, k) && call[k] !== undefined)
-  if (unknown.length === 0) return ''
-  const version = await installedVersion($)
-  const shown = unknown.slice(0, 8).map(k => neutralInPrompt(clip(k, 30))).join(', ')
-  const more = unknown.length > 8 ? ` and ${unknown.length - 8} more` : ''
-  return ` · Not read: ${shown}${more} (unknown to ${version ? `flow-board ${version}` : 'this flow-board'})`
-}
-
-/** Un fichier par projet, nommé d'après sa racine. */
-const sharedPath = ($: any, root: string): string | null => {
-  const home = claudeHome($)
-  if (!home) return null
-  const slug = normRoot(root).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'sans-projet'
-  return `${home}/flow-board/parcours/${slug}.json`
-}
-
-/** `ok` faux : le fichier commun est hors d'atteinte (pas de chemin, lecture refusée), on se rabat sur `$.store`. */
-const readShared = async ($: any, root: string): Promise<{ ok: boolean; value: unknown }> => {
-  const path = sharedPath($, root)
-  if (!path) return { ok: false, value: undefined }
-  try {
-    if (!(await $.fs.exists(path))) return { ok: true, value: undefined }
-    return { ok: true, value: JSON.parse(String(await $.fs.read(path))) }
-  } catch {
-    return { ok: false, value: undefined }
-  }
-}
-
-/**
- * La copie du board pour le stockage partagé, sans `delegate` ni `cooHere` : la délégation est propre
- * au worker qui l'a déclarée (gardée à part, par `keepDelegate`), et la demande du siège du COO à la
- * discussion qui l'a faite, pas au fichier commun.
- */
-const sharedCopy = (board: Board): Board => {
-  const { delegate: _delegate, cooHere: _cooHere, ...shared } = board
-  return shared
-}
-
-const writeShared = async ($: any, root: string, board: Board): Promise<boolean> => {
-  const path = sharedPath($, root)
-  if (!path) return false
-  try {
-    await $.fs.write(path, JSON.stringify(board))
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** `$.store` lu, `ok` faux quand la lecture échoue (une valeur absente se lit bien). */
-const legacyRead = async ($: any, root: string): Promise<{ ok: boolean; value: unknown }> => {
-  try {
-    return { ok: true, value: await $.store.get(storeKey(root)) }
-  } catch {
-    return { ok: false, value: undefined }
-  }
-}
 
 const legacyGet = async ($: any, root: string): Promise<unknown> => (await legacyRead($, root)).value
 
-/** Une valeur relue est le board de ce projet. */
-const isOwnBoard = (value: unknown, root: string): value is Board => isBoard(value) && normRoot(value.root) === normRoot(root)
-
-/** Projets dont l'ancien stockage de ce mode de chargement est déjà versé dans le fichier commun. */
-const migrated = new Set<string>()
-const migrationKey = (root: string): string => `migrated:${storeKey(root)}`
 
 /**
  * Le board enregistré du projet : le fichier commun, sinon `$.store`. Une seule fois par mode de
@@ -753,12 +539,6 @@ const mainRepoRun = async ($: any, runId: string, here: string, isFileOnly = fal
   return isBoard(stored) ? stored.runs.find(r => r.id === runId) : undefined
 }
 
-/** Le fichier commun lu, relu une fois quand la première lecture rate (une écriture d'une autre discussion en cours). */
-const readSharedTwice = async ($: any, root: string): Promise<{ ok: boolean; value: unknown }> => {
-  const first = await readShared($, root)
-  return first.ok ? first : await readShared($, root)
-}
-
 /**
  * La mission que relit un worker pour dire la référence de son manager (`managerReachOf`), à chaque appel : dans le
  * fichier commun de sa racine, relu à l'instant, sinon dans celui du dépôt principal (`mainRepoRun`). Un fichier commun
@@ -780,97 +560,11 @@ const mainRepoTitle = async ($: any, runId: string): Promise<string | undefined>
   return (await mainRepoRun($, runId, board.root))?.title
 }
 
-/** Deux racines désignent le même dossier (fins de chemin et casse mises à part, comme `sharedPath`). */
-const sameRoot = (a: string, b: string): boolean => normRoot(a).toLowerCase() === normRoot(b).toLowerCase()
-
-/** Une valeur relue est le board de la racine `root`, casse mise à part. */
-const isBoardOf = (value: unknown, root: string): value is Board => isBoard(value) && typeof value.root === 'string' && sameRoot(value.root, root)
-
-/**
- * Le board enregistré d'une racine, lu sans rien écrire (ni versement de l'ancien stockage, que fait
- * `loadStored`) : le fichier commun, sinon `$.store`. `isUnread` comme `loadStored` : le fichier connu
- * ne se lit pas, ou ce qui s'y lit n'est pas le board de cette racine.
- */
-const peekStored = async ($: any, root: string): Promise<{ value: unknown; isUnread: boolean }> => {
-  const shared = await readShared($, root)
-  if (!shared.ok) {
-    const legacy = await legacyRead($, root)
-    return { value: legacy.value, isUnread: sharedPath($, root) !== null || !legacy.ok || (legacy.value !== undefined && !isBoardOf(legacy.value, root)) }
-  }
-  if (shared.value !== undefined) return { value: shared.value, isUnread: !isBoardOf(shared.value, root) }
-  // Pas encore de fichier : l'ancien stockage, que le premier chargement y versera.
-  const legacy = await legacyRead($, root)
-  return { value: isBoardOf(legacy.value, root) ? legacy.value : undefined, isUnread: false }
-}
-
 /**
  * Le dernier chargement n'a pas pu lire le fichier des missions du dépôt principal depuis un worktree :
  * la réponse de l'outil le dit. Seulement pour ce message : la règle elle-même se déduit à chaque chargement.
  */
 let mainUnread = false
-
-/** Ce que répond l'outil quand ce fichier ne se lit pas. */
-const MAIN_UNREAD =
-  'Dashboard unavailable: this discussion runs in a worktree, and the missions file of the main repository could not be read just now, so nothing was loaded nor recorded (neither in that file nor in the worktree\'s). Send the call again in a few seconds; tell the user if it keeps failing.'
-
-/**
- * La racine dont la discussion lit et écrit le fichier des missions. Celle de la session, sauf dans un
- * worktree d'un dépôt quand la discussion porte une mission active du dépôt principal (son `owner`) :
- * elle garde alors le fichier de ce dépôt, comme à sa racine. `keep` : le board en mémoire (relu toutes les
- * 5 s, gardé par /reload-plugins) est celui du dépôt principal et sa mission active est celle de cette
- * discussion ; ou le moteur ne dit pas le dépôt et ce board porte la mission active de cette discussion (le
- * doute garde). Sans board en mémoire, le fichier du dépôt principal relu à l'instant, sans écriture, en
- * décide ; illisible, `unread` : rien ne se charge ni ne s'écrit. Un worker (sa délégation gardée, ou
- * l'appel qui la déclare) n'est jamais `owner` d'une mission du dépôt principal : il garde son fichier.
- */
-const missionRoot = async ($: any, root: string, current: Board | null, isWorker: boolean): Promise<string | 'keep' | 'unread'> => {
-  if (root === '') return root
-  let repoRoot = ''
-  let isAnswered = false
-  await quietly(async () => {
-    repoRoot = String((await $.session.repo())?.root ?? '')
-    isAnswered = true
-  })
-  const run = current ? activeRun(current) : null
-  const isMine = current !== null && run !== null && run.owner === current.session
-  // Le moteur ne dit pas le dépôt : la discussion garde le board de sa mission, jamais de bascule sur un doute.
-  if (!isAnswered) return isMine ? 'keep' : root
-  if (repoRoot === '') return root
-  // Seule une mission du dépôt principal se garde ; une mission ouverte dans un worktree reste à son fichier, et la discussion qui en sort passe au fichier du dossier où elle est.
-  if (current) return isMine && sameRoot(current.root, repoRoot) ? 'keep' : root
-  if (sameRoot(repoRoot, root)) return root
-  if (isWorker) return root
-  const session = await sessionId($)
-  let kept: unknown = null
-  await quietly(async () => {
-    kept = await $.store.get(delegateKey(session))
-  })
-  if (kept !== null && kept !== undefined) return root
-  const peek = await peekStored($, repoRoot)
-  if (peek.isUnread) return 'unread'
-  const stored = peek.value
-  if (!isBoardOf(stored, repoRoot)) return root
-  // La racine telle que le fichier l'écrit : le chargement la retrouve à l'identique (`isOwnBoard`).
-  return stored.runs.some(r => r.status === 'active' && r.archivedAt === undefined && r.owner === session) ? stored.root : root
-}
-
-/**
- * Écrit le board dans le fichier commun, sinon dans `$.store`, sans ce qui est propre à la session
- * (`sharedCopy`). Rend vrai quand il est dans celui que la relecture lit : le fichier
- * commun, ou `$.store` quand le mod ne sait pas où est ce fichier. Un fichier connu qui refuse l'écriture
- * retombe sur `$.store`, que la relecture ne lit pas tant que le fichier se lit : faux.
- */
-const saveStored = async ($: any, root: string, board: Board): Promise<boolean> => {
-  const shared = sharedCopy(board)
-  if (await writeShared($, root, shared)) return true
-  try {
-    await $.store.set(storeKey(root), shared)
-    return sharedPath($, root) === null
-  } catch {
-    // Stockage indisponible (test, quota) : l'état de la session reste juste.
-    return false
-  }
-}
 
 // ─── Relais des workers ────────────────────────────────────────────
 //
@@ -879,40 +573,11 @@ const saveStored = async ($: any, root: string, board: Board): Promise<boolean> 
 // plus jamais réécrit (un fichier par worker). Ils ne dépendent pas de la racine : une session dans un worktree
 // (autre racine, autre fichier de mission) écrit au même endroit que si elle était dans le dossier.
 
-const runSlug = relayFileSlug
-
-/** Le dossier du relais, absolu, pour les chemins que l'outil nomme au manager (`relayedReportsText`) ; rien quand le dossier de Claude est inconnu. */
-const relayDirOpt = ($: any): { relayDir?: string } => {
-  const home = claudeHome($)
-  return home ? { relayDir: `${home}/flow-board/relais` } : {}
-}
-
 /**
  * Les comptes rendus entiers des workers d'une mission, dits à Claude (`<id>` : l'id de la
  * session). L'id de la mission n'y entre que réduit à [a-z0-9-] (runSlug), comme le nom des fichiers du relais.
  */
 const relayReportsPattern = ($: any, runId: string): string => `${claudeHome($) ?? '~/.claude'}/flow-board/relais/${runSlug(runId)}.<id>.report.md`
-
-export function relayPath($: any, runId: string): string | null {
-  const home = claudeHome($)
-  const slug = runSlug(runId)
-  return home && slug ? `${home}/flow-board/relais/${slug}.json` : null
-}
-
-/** Le compte rendu entier d'un worker, à côté du relais ; écrit par lui seul, ou, pour un worker sans outil flow, par le manager sous un nom de dépôt (`managerReportSession`). */
-export function reportPath($: any, runId: string, session: string): string | null {
-  const home = claudeHome($)
-  return home && runSlug(runId) && relayFileSlug(session) ? `${home}/flow-board/relais/${reportFileName(runId, session)}` : null
-}
-
-/** La référence du moment du manager, à côté du relais ; écrite par lui seul. */
-export function mainRefPath($: any, runId: string): string | null {
-  const home = claudeHome($)
-  return home && runSlug(runId) ? `${home}/flow-board/relais/${mainRefFileName(runId)}` : null
-}
-
-/** Sa clé de `$.store`, quand le fichier est hors d'atteinte. */
-export const mainRefKey = (runId: string): string => `relay-main:${runId}`
 
 /** Écrit le compte rendu entier d'un worker ; faux quand il n'a pas pu s'écrire. */
 const writeReportFile = async ($: any, runId: string, session: string, text: string): Promise<boolean> => {
@@ -929,104 +594,6 @@ const writeReportFile = async ($: any, runId: string, session: string, text: str
   }
 }
 
-/** Le plus long compte rendu qu'un worker donne par son chemin (`reportPath`), en signes, et la taille du fichier, en octets. */
-const REPORT_PATH_MAX = 200_000
-const REPORT_PATH_BYTES = 800_000
-
-/**
- * Les dossiers d'où un worker peut donner son compte rendu par son chemin : son worktree (une racine
- * `<dépôt>/.claude/worktrees/<nom>`, jamais le dossier du projet) et son dossier temporaire
- * (`CLAUDE_JOB_DIR`, en forme) ; chacun résolu (liens suivis), tel que le disque le nomme, et encore en
- * forme une fois résolu (jamais la racine d'un disque ; un worktree résolu reste un worktree).
- */
-const reportRoots = async ($: any): Promise<string[]> => {
-  const isWorktree = (dir: string): boolean => /\/\.claude\/worktrees\/[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/i.test(dir)
-  const roots: { dir: string; isWorktree: boolean }[] = []
-  const root = normRoot(await sessionRoot($))
-  if (isWorktree(root)) roots.push({ dir: root, isWorktree: true })
-  let job: unknown
-  try {
-    job = await $.env.get('CLAUDE_JOB_DIR')
-  } catch {
-    job = undefined
-  }
-  const jobDir = typeof job === 'string' ? tempDirForm(job.trim()) : null
-  if (jobDir) roots.push({ dir: jobDir, isWorktree: false })
-  const real: string[] = []
-  for (const r of roots) {
-    try {
-      const stat = await $.fs.stat(r.dir, { resolve: true })
-      const resolved = stat?.kind === 'dir' && typeof stat.realPath === 'string' ? tempDirForm(stat.realPath) : null
-      if (resolved && (!r.isWorktree || isWorktree(resolved))) real.push(resolved)
-    } catch {
-      // Un dossier qui ne se résout pas n'ouvre rien.
-    }
-  }
-  return real
-}
-
-/** Le worktree noté d'un groupe, seule racine d'un dépôt du manager : résolu, un dossier, et encore un worktree une fois résolu. */
-const reportRoot = async ($: any, worktree: string): Promise<string[]> => {
-  try {
-    const stat = await $.fs.stat(worktree, { resolve: true })
-    const resolved = stat?.kind === 'dir' && typeof stat.realPath === 'string' ? tempDirForm(stat.realPath) : null
-    // Résolu, il reste ce même worktree : le dossier des worktrees du dépôt, résolu lui aussi, suivi du nom noté, à la casse
-    // près (un lien vers le worktree d'un autre groupe, d'un autre dépôt ou d'un nom qui ne diffère que par la casse ne vaut pas).
-    const parent = await $.fs.stat(worktree.slice(0, worktree.lastIndexOf('/')), { resolve: true })
-    const parentReal = parent?.kind === 'dir' && typeof parent.realPath === 'string' ? tempDirForm(parent.realPath) : null
-    return resolved && parentReal && resolved === `${parentReal}/${worktree.split('/').pop()}` ? [resolved] : []
-  } catch {
-    return []
-  }
-}
-
-/**
- * Le compte rendu d'un worker donné par le chemin de son fichier (`reportPath`), lu une fois : un
- * chemin absolu, un fichier ordinaire `.md` ou `.txt` (le nom donné comme le nom résolu), sous son
- * worktree ou son dossier temporaire (`CLAUDE_JOB_DIR`) une fois résolu (liens suivis, puis vérifié :
- * casse comprise), sans segment en `.` sous ce dossier, 800 000 octets et 200 000 signes au plus, pas
- * vide, et le même fichier relu après la lecture (même chemin résolu, pas un lien, même taille et même
- * date). Un lien physique garde son propre nom : la garde par le chemin résolu ne le voit pas (un
- * fichier du même compte). Rend son texte, ou la raison du refus, en mots, sans le chemin. `worktree` : pour un
- * dépôt du manager (depot-manager.ts), la seule racine, le worktree noté du groupe, résolu et encore un worktree.
- */
-const readReportPath = async ($: any, raw: unknown, worktree?: string): Promise<{ text: string; real: string } | { why: string }> => {
-  if (typeof raw !== 'string' || raw.trim() === '' || raw.length > 1000) return { why: 'not a path' }
-  const path = raw.trim().replace(/\\/g, '/')
-  if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(path) || !/^(?:\/(?!\/)|[A-Za-z]:\/)/.test(path)) return { why: 'not an absolute path' }
-  const isText = (p: string): boolean => /\.(?:md|txt)$/i.test(p)
-  if (!isText(path)) return { why: 'only a .md or .txt file is read' }
-  let before: { kind?: unknown; size?: unknown; mtimeMs?: unknown; realPath?: unknown } | undefined
-  try {
-    before = await $.fs.stat(path, { resolve: true })
-  } catch {
-    return { why: 'no such file' }
-  }
-  const real = typeof before?.realPath === 'string' ? before.realPath.replace(/\\/g, '/') : ''
-  if (before?.kind !== 'file' || real === '') return { why: 'not a regular file' }
-  const roots = (worktree === undefined ? await reportRoots($) : await reportRoot($, worktree)).filter(r => real.startsWith(`${r}/`))
-  if (roots.length === 0) return { why: worktree === undefined ? 'outside your worktree and your temporary folder (CLAUDE_JOB_DIR)' : 'outside the worktree noted for this send of the group' }
-  // Un dossier temporaire sous le worktree : il suffit qu'une des deux racines accepte le chemin.
-  if (roots.every(r => real.slice(r.length + 1).split('/').some(part => part.startsWith('.')))) return { why: 'under a hidden folder or a hidden file' }
-  // Un lien au nom en .md qui mène à un fichier d'un autre type : refusé comme ce fichier, une fois sous une racine
-  // (avant, la réponse dirait le type d'un fichier hors des racines).
-  if (!isText(real)) return { why: 'only a .md or .txt file is read' }
-  if (typeof before.size !== 'number') return { why: 'its size could not be read' }
-  if (before.size > REPORT_PATH_BYTES) return { why: `over ${REPORT_PATH_MAX} characters` }
-  let text = ''
-  try {
-    text = String(await $.fs.read(real))
-    // Relu après la lecture : le même fichier, pas un lien posé entre-temps, ni changé.
-    const after = await $.fs.stat(real, { resolve: true })
-    const again = typeof after?.realPath === 'string' ? after.realPath.replace(/\\/g, '/') : ''
-    if (after?.kind !== 'file' || after.isLink === true || again !== real || after.size !== before.size || after.mtimeMs !== before.mtimeMs) return { why: 'the file changed while it was read' }
-  } catch {
-    return { why: 'the file could not be read' }
-  }
-  if (text.length > REPORT_PATH_MAX) return { why: `over ${REPORT_PATH_MAX} characters` }
-  if (text.trim() === '') return { why: 'the file is empty' }
-  return { text, real }
-}
 
 /**
  * Le dépôt du compte rendu d'un groupe par le manager (`{"reportPath", "group"}`, depot-manager.ts) : gardes de
@@ -1068,7 +635,6 @@ const depositCall = async ($: any, rawPath: unknown, rawGroup: unknown, now: num
 
 /** Le dépôt en cours dans ce processus (son jeton et sa date ; null : aucun) ; passé ce délai, un appel resté en route ne bloque plus. */
 let depositBusy: { at: number } | null = null
-const DEPOSIT_BUSY_MS = 60_000
 
 /**
  * Après l'écriture du board : la marque posée par cette écriture (`isWritten`, l'issue de la boucle d'écriture, jamais
@@ -1090,32 +656,12 @@ const depositOutcome = async ($: any, d: Deposit, isWritten: boolean): Promise<s
   return ` · "reportPath" with "group": nothing was deposited (the send of group ${shownGroupId(d.groupId)} changed, or another deposit arrived, while it was recorded); send it again.`
 }
 
-/**
- * Les missions dont la demande de référence est close depuis le démarrage de ce processus, le dernier
- * rechargement (`session.start` la vide) ou la dernière reprise ici (qui en retire la mission) : la référence
- * écrite, une plus récente en place, un refus (cette discussion ne la porte pas), ou trois tentatives ratées
- * (`mainRefFailures`). Tant qu'une mission portée ici avec des groupes confiés n'y est pas, chaque tour demande à
- * Claude de l'envoyer (`mainRefAsk`).
- */
-const mainRefWritten = new Set<string>()
-
-/** Les tentatives ratées (fichier des missions illisible, aucune copie écrite) par mission, depuis le démarrage. */
-const mainRefFailures = new Map<string, number>()
-
 /** Dans un worker : sa référence lue dans un ListAgents et gardée au relais depuis ce démarrage, rechargement ou /clear. */
 let workerRefSeen = false
 /** Combien de tours ont demandé ce ListAgents depuis (`WORKER_REF_ASKS` au plus). */
 let workerRefAsks = 0
 /** La délégation (mission et groupe) pour laquelle valent les deux précédents : une autre les remet à zéro. */
 let workerRefFor = ''
-
-/**
- * La référence « [ref] » de cette discussion, par mission, que ce processus a écrite à côté du relais (réponse
- * « written ») depuis son démarrage, son dernier rechargement ou /clear (`session.start` la vide) et la dernière
- * reprise ici : la demande de lancement la donne au lieu de faire rappeler ListAgents. Seulement en mémoire : le
- * moteur ne donne pas la référence à un mod, et après un redémarrage elle a pu changer.
- */
-const mainRefKnown = new Map<string, string>()
 
 /**
  * Les parties communes de la dernière demande entière de lancement écrite (`launchOffered`), et celles que Claude a
@@ -1125,9 +671,6 @@ const mainRefKnown = new Map<string, string>()
  */
 let launchOffered: LaunchParts | null = null
 let launchReceived: LaunchParts | null = null
-
-/** Au-delà de ce nombre de tentatives ratées, la demande s'arrête : chaque reprise recite les comptes rendus. */
-const MAIN_REF_TRIES = 3
 
 /** `pull` qui rend faux quand il lève : le fichier des missions ne s'est pas relu. */
 const pullOk = async ($: any): Promise<boolean> => {
@@ -1156,11 +699,6 @@ const writeMainRef = ($: any, ref: MainRef): Promise<MainRefOutcome> => {
   mainRefChain = next.catch(() => undefined)
   return next
 }
-
-/** Le plus long qu'attend une écriture de la référence du manager (deux copies et la relecture des missions). */
-const MAIN_REF_WRITE_MS = 15_000
-
-type MainRefOutcome = 'written' | 'older' | 'failed' | 'refused' | 'unread'
 
 /** La file des écritures de la référence du manager : une à la fois. */
 let mainRefChain: Promise<unknown> = Promise.resolve()
@@ -1192,246 +730,11 @@ const writeMainRefNow = async ($: any, ref: MainRef): Promise<MainRefOutcome> =>
   return isWritten ? 'written' : 'failed'
 }
 
-/**
- * La référence du manager écrite à côté du relais : la plus récente du fichier et de `$.store`, chacune
- * bornée (`parseMainRef`) ; null quand aucune ne se lit.
- */
-const readMainRef = async ($: any, runId: string): Promise<MainRef | null> => {
-  // Une date au-delà de l'heure d'ici plus la marge ne se lit pas : elle refuserait à jamais les plus récentes.
-  const now = await $.clock.now()
-  let fromFile: MainRef | null = null
-  const path = mainRefPath($, runId)
-  if (path) {
-    try {
-      if (await $.fs.exists(path)) fromFile = parseMainRef(JSON.parse(String(await $.fs.read(path))), runId, now)
-    } catch {
-      // Fichier hors d'atteinte ou abîmé : la copie de `$.store` reste.
-    }
-  }
-  let fromStore: MainRef | null = null
-  try {
-    fromStore = parseMainRef(await $.store.get(mainRefKey(runId)), runId, now)
-  } catch {
-    // Stockage hors d'atteinte : la copie du fichier reste.
-  }
-  return newestMainRef(fromFile, fromStore)
-}
-
 // ─── Fichier des choix déjà déclarés ──────────────────────────────────────
 //
 // Un fichier Markdown par mission, à côté du relais, écrit par le seul manager
 // d'après la mission et le relais : les briefs et les consignes de revue citent son chemin au
 // lieu de recopier la liste des choix, qui se périmait d'une consigne à l'autre.
-
-export function decidedPath($: any, runId: string): string | null {
-  const home = claudeHome($)
-  const slug = runSlug(runId)
-  return home && slug ? `${home}/flow-board/choix/${slug}.md` : null
-}
-
-/** Le dernier texte écrit par fichier : rien n'est réécrit quand la liste n'a pas bougé. */
-const decidedWritten = new Map<string, string>()
-
-/**
- * Réécrit le fichier des choix de la mission active, s'il a changé. Rend son chemin quand il est à
- * jour, null sinon (pas de mission, fichier hors d'atteinte) : une consigne ne cite alors pas le chemin.
- */
-const writeDecidedFile = async ($: any, board: Board | null): Promise<string | null> => {
-  const run = board ? activeRun(board) : null
-  const path = run ? decidedPath($, run.id) : null
-  if (!run || !path) return null
-  const relay: Relay | null = await read($, relayAtom)
-  const text = decidedFileText(run, relay?.run === run.id ? relay : null)
-  if (decidedWritten.get(path) === text) return path
-  try {
-    await $.fs.write(path, text)
-    decidedWritten.set(path, text)
-    return path
-  } catch {
-    // Fichier hors d'atteinte : les consignes donnent alors la liste des choix.
-    return null
-  }
-}
-
-/** Les comptes rendus du relais déjà cités en entier dans cette discussion (perdu au redémarrage : ils le sont de nouveau). */
-const seenReports = new Set<string>()
-
-export const relayKey = (runId: string): string => `relay:${runId}`
-
-/** Le fichier de l'entrée d'un worker, à côté du relais ; écrit par lui seul. */
-export function relayEntryPath($: any, runId: string, session: string): string | null {
-  const home = claudeHome($)
-  return home && runSlug(runId) && relayFileSlug(session) ? `${home}/flow-board/relais/${relayEntryFileName(runId, session)}` : null
-}
-
-/** Sa clé de `$.store`, quand le fichier est hors d'atteinte. */
-export const relayEntryKey = (runId: string, session: string): string => `relay:${runId}:${session}`
-
-/** Les fichiers d'entrée des sessions d'une mission, trouvés dans le dossier du relais ; `gaps` compte un dossier qui ne se liste pas. */
-export async function relayEntryFilesOf($: any, runId: string, gaps?: { count: number }): Promise<string[]> {
-  const sample = relayEntryPath($, runId, 'x')
-  if (!sample) return []
-  const dir = sample.slice(0, sample.lastIndexOf('/'))
-  const prefix = `${relayFileSlug(runId)}.`
-  try {
-    // Un dossier jamais créé (le relais vit sous `$.store`) n'a aucun fichier : ce n'est pas une liste qui ne se lit pas ;
-    // mais `exists` répond aussi faux sur un droit refusé : seul un dossier que son parent ne liste pas est absent.
-    if (gaps && !(await $.fs.exists(dir))) {
-      const home = claudeHome($)
-      if (!home || !(await isSettingMissing($, home, dir))) gaps.count++
-      return []
-    }
-    const names = ((await $.fs.list(dir)) as { name: string }[]).map(x => x.name)
-    return names.filter(n => n.startsWith(prefix) && n.endsWith('.entry.json')).map(n => `${dir}/${n}`)
-  } catch {
-    if (gaps) gaps.count++
-    return []
-  }
-}
-
-/** Les clés de `$.store` des entrées des sessions d'une mission ; `gaps` compte une liste qui ne se lit pas. */
-export async function relayEntryKeysOf($: any, runId: string, gaps?: { count: number }): Promise<string[]> {
-  try {
-    return ((await $.store.keys()) as string[]).filter(k => k.startsWith(`${relayKey(runId)}:`))
-  } catch {
-    if (gaps) gaps.count++
-    return []
-  }
-}
-
-/** Ce qu'une lecture a trouvé : rien, une valeur, ou un contenu présent qui ne se lit pas (jamais réécrit). */
-type Found = { state: 'absent' } | { state: 'unreadable' } | { state: 'read'; value: unknown }
-
-/** Un fichier JSON : absent, lu, ou illisible (en pleine écriture, abîmé) ; null quand le disque est hors d'atteinte. */
-const readJsonFile = async ($: any, path: string): Promise<Found | null> => {
-  let text: string
-  try {
-    if (!(await $.fs.exists(path))) return { state: 'absent' }
-    text = String(await $.fs.read(path))
-  } catch {
-    return null
-  }
-  try {
-    return { state: 'read', value: JSON.parse(text) }
-  } catch {
-    return { state: 'unreadable' }
-  }
-}
-
-/** L'ancien relais commun d'une mission (le fichier, sinon `$.store`) : lu seulement, plus jamais réécrit. */
-const readSharedRelay = async ($: any, runId: string, gaps?: { count: number }): Promise<Found> => {
-  const path = relayPath($, runId)
-  const found = path ? await readJsonFile($, path) : null
-  if (found) return found
-  // Un fichier dont la lecture a levé n'est pas une absence : la copie du magasin peut être plus ancienne.
-  if (path && gaps) gaps.count++
-  try {
-    const value = await $.store.get(relayKey(runId))
-    return value === undefined ? { state: 'absent' } : { state: 'read', value }
-  } catch {
-    return { state: 'absent' }
-  }
-}
-
-/**
- * Le relais d'une mission, pour le manager : l'ancien fichier commun et le fichier de
- * chaque session (puis leurs clés de `$.store`), réunis par `mergeRelay` ; un fichier qui ne se lit
- * pas est passé, jamais réécrit, et compté dans `gaps` quand il est donné (comme une liste qui ne se lit pas). Rien quand aucune source ne se lit.
- */
-export async function readRelay($: any, runId: string, gaps?: { count: number }): Promise<unknown> {
-  const shared = await readSharedRelay($, runId, gaps)
-  if (gaps && shared.state === 'unreadable') gaps.count++
-  const own: unknown[] = []
-  // Une entrée hors forme compte aussi : `mergeRelay` la passerait comme absente.
-  const keep = (value: unknown) => {
-    own.push(value)
-    if (gaps && parseRelayEntryFile(value, runId) === null) gaps.count++
-  }
-  for (const path of await relayEntryFilesOf($, runId, gaps)) {
-    const found = await readJsonFile($, path)
-    if (found?.state === 'read') keep(found.value)
-    else if (gaps && (found === null || found.state === 'unreadable')) gaps.count++
-  }
-  for (const key of await relayEntryKeysOf($, runId, gaps)) {
-    try {
-      keep(await $.store.get(key))
-    } catch {
-      if (gaps) gaps.count++
-    }
-  }
-  return mergeRelay(runId, shared.state === 'read' ? shared.value : undefined, own) ?? undefined
-}
-
-/**
- * L'entrée de cette session, telle qu'elle l'a laissée : la plus récente de son fichier, de sa clé de
- * `$.store` et de l'ancien relais commun (une session lancée avant le fichier par session). Son fichier
- * ou sa clé présents mais illisibles, ou une lecture ratée, arrêtent l'écriture : ils ne sont jamais
- * réécrits, et la réponse le dit. L'ancien relais commun, lui, n'est jamais réécrit du tout.
- */
-const readOwnEntry = async ($: any, runId: string, session: string): Promise<{ entry: RelayEntry | undefined } | { why: string }> => {
-  const candidates: RelayEntry[] = []
-  const path = relayEntryPath($, runId, session)
-  if (path) {
-    const file = await readJsonFile($, path)
-    // Une lecture ratée n'est pas une absence : l'entrée gardée là ne serait plus qu'à réécrire de zéro.
-    if (file === null) return { why: 'its own relay file could not be read: nothing overwritten' }
-    if (file.state === 'unreadable') return { why: 'its own relay file exists but does not read (cut or damaged): nothing overwritten' }
-    if (file.state === 'read') {
-      const read = parseRelayEntryFile(file.value, runId)
-      if (!read || read.session !== session) return { why: 'its own relay file exists but is not an entry of this session: nothing overwritten' }
-      candidates.push(read.entry)
-    }
-  }
-  let stored: unknown
-  let isStoreRead = true
-  try {
-    stored = await $.store.get(relayEntryKey(runId, session))
-  } catch {
-    isStoreRead = false
-  }
-  if (!isStoreRead) return { why: 'its own relay entry in the store could not be read: nothing overwritten' }
-  if (stored !== undefined) {
-    const read = parseRelayEntryFile(stored, runId)
-    if (!read || read.session !== session) return { why: 'its own relay entry in the store is not an entry of this session: nothing overwritten' }
-    candidates.push(read.entry)
-  }
-  // Une session lancée avant le fichier par session part de son entrée dans l'ancien relais commun.
-  // Illisible, ce fichier n'est ni réécrit ni montré : la session part d'une entrée neuve, la sienne.
-  if (candidates.length === 0) {
-    const shared = await readSharedRelay($, runId)
-    const old = shared.state === 'read' ? mergeRelay(runId, shared.value, [])?.sessions[session] : undefined
-    if (old) candidates.push(old)
-  }
-  return { entry: latestRelayEntry(candidates) }
-}
-
-/** Écrit l'entrée de cette session, son fichier, sinon sa clé de `$.store` ; rend où, ou null quand rien n'a pu s'écrire. */
-const writeOwnEntry = async ($: any, file: RelayEntryFile): Promise<'file' | 'store' | null> => {
-  const path = relayEntryPath($, file.run, file.session)
-  if (path) {
-    try {
-      await $.fs.write(path, JSON.stringify(file))
-      return 'file'
-    } catch {
-      // Repli sur `$.store`.
-    }
-  }
-  try {
-    await $.store.set(relayEntryKey(file.run, file.session), file)
-    return 'store'
-  } catch {
-    return null
-  }
-}
-
-/**
- * Ce qu'un signal est devenu au relais : gardé (ou déjà là), ou pas gardé, avec la raison ; `isFinal` : le
- * renvoyer tel quel ne servirait à rien ou recompterait ; `isReview` : un refus de la revue de l'appel (ses bogues ou ses autres comptes) ; `isSecurity` : un refus de sa revue de sécurité (un compte de sécurité gardé illisible) ;
- * `isRepeated` : la revue de l'appel était déjà reçue (`isRepeatedReview`), laissée de côté, le reste de l'appel traité.
- */
-type RelayOutcome =
-  | { isKept: true; note?: string; closed?: string[]; isRepeated?: true }
-  | { isKept: false; why: string; isFinal?: true; isReview?: true; isSecurity?: true; isRepeated?: true }
 
 /** Les signaux de cette session, un à la fois : deux crochets en même temps ne relisent pas la même entrée. */
 let relayQueue: Promise<unknown> = Promise.resolve()
@@ -1494,24 +797,33 @@ const relaySignalNow = async ($: any, event: RelayEvent): Promise<RelayOutcome> 
   // principale lancée dans l'autre application (desktop ou CLI), qui ne le lit donc pas.
   // Les tickets que ce signal fait passer « done » depuis un autre statut déjà relayé par cette session : la clôture
   // d'un de ses tickets (un ticket déjà fait, ou d'un autre groupe, qu'une commande ou un fichier relu redit, n'en est pas une).
-  const closed = event.kind === 'tickets' ? event.changes.filter(c => { const before = own.entry?.tickets?.[c.id]?.status; return c.status === 'done' && before !== undefined && before !== 'done' }).map(c => c.id) : []
+  // Seulement ceux que l'entrée a vraiment pris (`marks` peut en écarter).
+  const closed = event.kind === 'tickets' ? event.changes.filter(c => { const before = own.entry?.tickets?.[c.id]?.status; return c.status === 'done' && before !== undefined && before !== 'done' && entry.tickets[c.id]?.status === 'done' && entry.tickets[c.id]?.at === now }).map(c => c.id) : []
   if (where === 'store' && path) return { isKept: true, note: 'kept only in the store of this session, its relay file could not be written: a manager running in the other app (desktop or CLI) does not read it', ...(closed.length > 0 ? { closed } : {}), ...repeated }
   return { isKept: true, ...(closed.length > 0 ? { closed } : {}), ...repeated }
 }
 
 /**
  * Dans un worker, rien ne s'écrit sur la mission : ses mises à jour Asana (tickets), ses
- * commits et ses tests partent au relais, que le manager affiche. Au résultat de l'outil s'ajoutent
- * l'annonce de compaction d'un ticket clos (`workerClosureNotice`), le rappel du ticket en cours
+ * commits et ses tests partent au relais, que le manager affiche ; un fichier de ticket ne se relaie que si l'outil a
+ * changé sa ligne de statut (lue avant et après lui, `ticketsBefore`), et avant le commit de la même commande. Au
+ * résultat de l'outil s'ajoutent l'annonce de compaction d'un ticket clos (`workerClosureNotice` ; au commit qui suit
+ * pour un ticket clos par son fichier, `closureStep`), le rappel du ticket en cours
  * (`workerStartNotice`) et les fichiers de tickets nommés par un chemin relatif dans une commande qui peut changer de
  * dossier ou dans celle d'un spécialiste, non relayés (`unsureTicketNotice`). Un ListAgents du fil principal garde la
  * référence et l'adresse de la session (`ownRefIn`), pour la réponse du manager.
  */
 const relayTool = async ($: any, e: any, next: (e: any) => Promise<any>) => {
+  const command = String(e.command ?? '')
+  const isShell = e.tool === 'Bash' || e.tool === 'PowerShell'
+  const isFileTool = (e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'MultiEdit') && typeof e.file_path === 'string'
+  // Les fichiers de tickets que l'outil peut écrire, lus avant lui : seul un changement de leur ligne de statut se relaie.
+  // Un spécialiste travaille peut-être dans un autre dossier (son worktree) : seuls ses chemins absolus se relisent.
+  // Une commande de lecture seule (`isReadOnlyCommand`) ne relaie jamais un fichier de ticket : rien ne prouve qu'elle l'a écrit.
+  const before = await ticketsBefore($, isShell ? (isReadOnlyCommand(command) ? [] : ticketFilesIn(command, e.agentId === undefined)) : isFileTool ? [e.file_path] : [])
   const ran = await next(e)
   if (ran.deny !== undefined) return ran
   const isOk = ran.isError !== true
-  const command = String(e.command ?? '')
   // Des fichiers de tickets nommés par un chemin relatif dans une commande qui peut changer de dossier, ou d'un spécialiste
   // (peut-être dans son worktree) : rien de relayé pour eux, dit dans le résultat de l'outil (un calcul pur, avant tout
   // relais : dit même si le relais lève).
@@ -1519,16 +831,23 @@ const relayTool = async ($: any, e: any, next: (e: any) => Promise<any>) => {
   try {
     // Les tickets que cet outil a fait passer « done » au relais.
     let closed: readonly string[] = []
-    if (e.tool === 'Bash' || e.tool === 'PowerShell') {
+    // Ceux que l'écriture de leur fichier a fait passer « done », et un commit du fil principal relayé par cet outil.
+    let closedByFile: readonly string[] = []
+    let isMainCommit = false
+    if (isShell) {
       const record = ran.result as { stdout?: unknown; backgroundTaskId?: unknown } | undefined
+      // Une commande en arrière-plan n'a pas encore écrit : rien de relayé pour ses fichiers ni ses signaux.
       if (typeof record?.backgroundTaskId !== 'string') {
+        // Les fichiers d'abord, même d'une commande en échec qui a changé leur ligne : le commit de la même commande porte ce statut.
+        if (before) closedByFile = await relayTicketFiles($, before, await ticketFilesNow($, [...before.files.keys()]))
         const out = typeof record?.stdout === 'string' ? record.stdout : typeof ran.text === 'string' ? ran.text : ''
         const signals = commandSignals(String(e.command ?? ''), isOk, out)
         // Ni commit ni tests : pas de lecture du relais pour rien.
-        if (signals.commit !== undefined || signals.test !== undefined) await relaySignal($, { kind: 'command', ...signals })
+        if (signals.commit !== undefined || signals.test !== undefined) {
+          const kept = await relaySignal($, { kind: 'command', ...signals })
+          isMainCommit = signals.commit !== undefined && kept.isKept && e.agentId === undefined
+        }
       }
-      // Un spécialiste travaille peut-être dans un autre dossier (son worktree) : seuls ses chemins absolus se relisent.
-      if (isOk) closed = await relayTicketFiles($, ticketFilesIn(command, e.agentId === undefined))
     } else if (String(e.tool).endsWith('__update_tasks') && isOk) {
       const kept = await relaySignal($, { kind: 'tickets', changes: asanaChanges(e.tasks) })
       if (kept.isKept) closed = kept.closed ?? []
@@ -1541,9 +860,16 @@ const relayTool = async ($: any, e: any, next: (e: any) => Promise<any>) => {
         const b: Board | null = await read($, boardAtom)
         workerRefFor = b?.delegate ? JSON.stringify([b.delegate.run, b.delegate.group ?? '']) : ''
       }
-    } else if ((e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'MultiEdit') && isOk && typeof e.file_path === 'string') {
+    } else if (isFileTool && isOk && before) {
       // Write porte le texte entier : pas de relecture du fichier.
-      closed = await relayTicketFiles($, [e.file_path], e.tool === 'Write' && typeof e.content === 'string' ? e.content : undefined)
+      const after: Map<string, TicketFileRead> = e.tool === 'Write' && typeof e.content === 'string' ? new Map([[e.file_path, { state: 'read', text: e.content }]]) : await ticketFilesNow($, [e.file_path])
+      closedByFile = await relayTicketFiles($, before, after)
+    }
+    // Un ticket clos par son fichier attend le commit qui porte son statut ; le fil principal seul (`closureStep`).
+    if (e.agentId === undefined) {
+      const step = closureStep(closurePending, closedByFile, isMainCommit)
+      closurePending = step.pending
+      closed = [...closed, ...step.announce]
     }
     // Un ticket clos au-delà du seuil de compaction d'un worker : Claude le lit après le résultat de l'outil
     // (pas un spécialiste : l'annonce ne vaut que pour le fil principal du worker).
@@ -1566,23 +892,44 @@ const relayTool = async ($: any, e: any, next: (e: any) => Promise<any>) => {
 
 /**
  * Dans un worker, un tracker en fichiers locaux (`…/issues/<NN>-<nom>.md`) n'a pas d'appel
- * Asana à relayer : le statut part au relais quand un outil a touché le fichier d'un ticket, relu
- * tel qu'il est après l'écriture (Edit, Write, ou une commande shell qui le nomme). `written` : le
- * texte entier qu'un Write vient d'écrire, quand il y en a un.
+ * Asana à relayer : le statut part au relais quand un outil (Edit, Write, ou une commande shell qui le nomme) a
+ * changé la ligne de statut du fichier d'un ticket, lu avant l'outil (`before`, `ticketsBefore`) et après lui
+ * (`after`) ; une simple lecture ne relaie rien (`writtenTicketChanges`), et un statut relayé pendant l'outil garde
+ * le sien (les dates de `before.marks`).
  */
-const relayTicketFiles = async ($: any, paths: string[], written?: string): Promise<string[]> => {
-  const changes = []
-  for (const path of paths) {
-    if (!LOCAL_TICKET_FILE.test(path)) continue
-    const text = written ?? (await $.fs.read(path).catch(() => null))
-    const change = typeof text === 'string' ? localTicketChange(path, text) : null
-    if (change) changes.push(change)
-  }
+const relayTicketFiles = async ($: any, before: TicketsBefore, after: ReadonlyMap<string, TicketFileRead>): Promise<string[]> => {
+  const changes = writtenTicketChanges(before.files, after)
   if (changes.length === 0) return []
   // Rend les tickets passés « done » par ce signal (pour la compaction d'un worker à la clôture d'un ticket).
-  const kept = await relaySignal($, { kind: 'tickets', changes })
+  const kept = await relaySignal($, { kind: 'tickets', changes, marks: before.marks })
   return kept.isKept ? (kept.closed ?? []) : []
 }
+
+/** Les fichiers de tickets lus avant un outil, et les dates des tickets de l'entrée de relais à ce moment. */
+type TicketsBefore = { files: ReadonlyMap<string, TicketFileRead>; marks: Readonly<Record<string, number>> }
+
+/**
+ * Avant un outil qui peut écrire des fichiers de tickets locaux, dans un worker : leur lecture et les dates de son
+ * entrée de relais (`ticketMarksOf`). Null sans fichier de ticket, hors d'un worker ou sur une entrée illisible :
+ * rien ne se relaie alors pour ces fichiers. Ne lève jamais.
+ */
+async function ticketsBefore($: any, paths: readonly string[]): Promise<TicketsBefore | null> {
+  const named = paths.filter(path => LOCAL_TICKET_FILE.test(path))
+  if (named.length === 0) return null
+  try {
+    const board: Board | null = await read($, boardAtom)
+    const runId = board?.delegate?.run
+    if (!runId) return null
+    const own = await readOwnEntry($, runId, await sessionId($))
+    if ('why' in own) return null
+    return { files: await ticketFilesNow($, named), marks: ticketMarksOf(own.entry) }
+  } catch {
+    return null
+  }
+}
+
+/** Les tickets clos par l'écriture de leur fichier, dont l'annonce de compaction attend le commit (`closureStep`). */
+let closurePending: string[] = []
 
 /**
  * Dans un worker : une référence du manager plus récente que celle connue
@@ -1598,24 +945,6 @@ const followMainRef = async ($: any): Promise<string | undefined> => {
   if (!written.isSet) return undefined
   // Relue d'un fichier à côté du relais : échappée, elle se recopie exacte sans rien glisser dans la réponse.
   return `The manager restarted: its reference is now ${asciiJson(next.delegate!.main)} (written by it next to the relay; the one in your brief is out of date). Send your messages there.`
-}
-
-/** Dans le manager : relit le relais de la mission active quand un groupe est confié, et notifie les arrêts de worker (`notifyWorkerStops`). */
-const pullRelay = async ($: any, board: Board) => {
-  const run = activeRun(board)
-  const isWatching = run?.groups?.some(g => g.linked !== undefined) ?? false
-  const before: Relay | null = await read($, relayAtom)
-  const gaps = { count: 0 }
-  const stored = run && isWatching ? await readRelay($, run.id, gaps) : undefined
-  // Comment s'est passée cette lecture, pour le guet des workers silencieux (`watchSilentWorkers`), avant tout retour.
-  relayReadNow = run && isWatching ? { run: run.id, gaps: gaps.count, isAbsent: stored === undefined } : null
-  const next = stored !== null && typeof stored === 'object' && (stored as Relay).run === run?.id ? (stored as Relay) : null
-  if (JSON.stringify(next) === JSON.stringify(before)) return
-  await update($, relayAtom, () => next)
-  // Avant le fichier des choix : une écriture qui lève ne doit pas taire un arrêt (la relecture suivante, inchangée, ne le redirait pas).
-  if (run && next) await quietly(() => notifyWorkerStops($, run, next))
-  await writeDecidedFile($, board)
-  $.ui.invalidate('ui.render')
 }
 
 /**
@@ -1717,8 +1046,6 @@ const ensureBoard = async ($: any, isWorker = false, attempt = 0): Promise<Board
   return board
 }
 
-export const delegateKey = (session: string): string => `delegate:${session}`
-
 /** Garde la délégation de cette session (ou son absence) pour la retrouver après un rechargement du mod. */
 const keepDelegate = async ($: any) => {
   const board: Board | null = await read($, boardAtom)
@@ -1787,9 +1114,6 @@ const saveNow = ($: any): Promise<boolean> => {
   return next
 }
 
-/** Le board réduit à la mission active ici : seule la discussion qui le porte notifie ce qu'une fusion lui fait. */
-const carried = (board: Board): Board => ({ ...board, runs: board.runs.filter(r => r.id === board.activeId) })
-
 /**
  * Lit ce que les autres discussions ont enregistré, sans rien écrire dans le stockage (sauf une
  * sauvegarde programmée quand une trace de suppression y est tombée à la lecture) ; rejoué si
@@ -1853,13 +1177,6 @@ export async function commit($: any, change: (board: Board) => Outcome): Promise
 // elle prend le siège, un champ du fichier des missions (`hooks/seat.ts`). Chaque écriture du siège
 // relit d'abord le fichier : une discussion qui l'a perdu n'écrit plus rien comme COO.
 
-/** Le skill qui fait d'une discussion le COO du projet. */
-export const COO_SKILL = `${SELF}:coo`
-/** Le skill qui allume la surveillance de nuit, tapé par la personne dans la discussion du COO. */
-const NIGHT_SKILL = `${SELF}:nuit`
-
-/** Une écriture du siège : prise (siège libre ou déjà ici), reprise (« ↻ Reprendre ici »), rafraîchissement, libération. */
-type SeatWrite = 'take' | 'retake' | 'refresh' | 'release'
 
 /**
  * Écrit le siège du COO, relu juste avant dans le fichier des missions, jamais depuis la mémoire :
@@ -1968,35 +1285,8 @@ const watchSeat = async ($: any, isRead: boolean) => {
   $.ui.invalidate('ui.render')
 }
 
-/**
- * Ce que Claude lit avec chaque message d'une discussion qui a demandé le siège du COO, d'après le siège
- * relu à l'instant (`isRead` : la relecture a réussi) ; rien dans une discussion qui porte une mission.
- */
-const seatContext = (board: Board, here: string, now: number, isRead: boolean): string | null => {
-  if (board.delegate || board.cooHere === undefined || activeRun(board)) return null
-  if (!isRead) return `COO seat (flow-board): the missions file could not be read, so the seat is unknown. Write nothing as COO until it reads again, and tell the user: « ${SEAT_UNREAD} »`
-  if (seatState(board.coo, here, now) === 'mine') return 'COO seat (flow-board): held by this discussion. You are the COO of this project: follow the /flow-board:coo instructions.'
-  return 'COO seat (flow-board): NOT held by this discussion (another discussion holds it, it was released, or this discussion was cleared). Write nothing as COO: no roadmap, no coordination entry, no relayed decision, no launch. Tell the user that « ↻ Reprendre ici » in the band takes the seat back.'
-}
-
-/**
- * « ↻ Reprendre ici » relance le skill du COO avec cet argument (ses consignes reviennent à Claude) : son
- * tour, reconnu à `prompt.submit` même mis en file derrière un tour long, arme la reprise, que le
- * chargement du skill consomme.
- */
-const RETAKE_ARG = 'reprendre'
 let isRetakeArmed = false
 
-/**
- * Le délai avant chacune des deux relectures du siège qu'on vient de prendre : une prise presque
- * simultanée d'une autre discussion, écrite ou réécrite (`pull` la réécrit aussitôt quand le fichier l'a
- * perdue), y est alors arrivée.
- */
-const SEAT_SETTLE_MS = 1500
-
-/** La demande du siège du COO gardée par discussion (`$.store`) : retrouvée après un redémarrage (`--continue`). */
-const cooHereKey = (session: string): string => `coo-here:${session}`
-const cooHereChecked = new Set<string>()
 
 /** Après un redémarrage, une discussion qui avait demandé le siège le retrouve : elle saura dire qu'elle l'a perdu. */
 const restoreCooHere = async ($: any) => {
@@ -2010,26 +1300,6 @@ const restoreCooHere = async ($: any) => {
     kept = await $.store.get(cooHereKey(here))
   })
   if (kept === true) await commit($, b => (b.cooHere !== undefined ? null : { board: { ...b, cooHere: here }, fx: noFx() }))
-}
-
-/** Les discussions dont la marque « nommée par flow-board » a déjà été posée ou vérifiée au chargement, dans ce processus. */
-const namedChecked = new Set<string>()
-
-/**
- * Au chargement : une discussion dont le tableau montre une mission titrée née chez elle reçoit sa marque si elle ne
- * l'a pas (`claimName` ne réécrit jamais une marque déjà là) ; une fois par discussion et par processus, une fois la
- * marque posée ou lue présente (une lecture ratée se refait à la relecture suivante), à partir de la première
- * relecture qui montre une telle mission (une relecture qui n'en montre pas encore, le fichier pas encore rattrapé,
- * laisse revérifier à la suivante, sans rien lire du magasin). Jamais dans un worker.
- */
-const markNamedOnLoad = async ($: any) => {
-  const board: Board | null = await read($, boardAtom)
-  const session = board?.session
-  if (!board || board.delegate || !session || namedChecked.has(session)) return
-  const titled = board.runs.find(r => r.bornIn === session && r.isTitled)
-  if (!titled) return
-  // Vérifiée une fois la marque posée (ou déjà là, de ce titre ou d'un autre) : une lecture ratée se refait à la relecture suivante.
-  if ((await claimName($, session, titled.title, await $.clock.now())) || (await markState($, session)) === 'present') namedChecked.add(session)
 }
 
 /**
@@ -2046,12 +1316,6 @@ const leaveCooHere = async ($: any) => {
   $.ui.invalidate('ui.render')
 }
 
-/** Garde la demande du siège de cette discussion, pour la retrouver après un redémarrage. */
-const keepCooHere = async ($: any, here: string) => {
-  cooHereChecked.add(here)
-  await quietly(() => $.store.set(cooHereKey(here), true))
-}
-
 // ─── Feuille de route du COO ──────────────────────────────────────────────
 //
 // Le Claude du COO l'écrit ; le mod ne l'écrit jamais (il n'écrit dans aucun projet). Il la relit, garde
@@ -2060,32 +1324,6 @@ const keepCooHere = async ($: any, here: string) => {
 // disparition est montrée et se répare. » Ce qu'il en garde (où elle vit, les entrées vues) est dans un
 // fichier du poste, partagé par l'app et le terminal ; à défaut (dossier de Claude inconnu), `$.store`.
 
-/**
- * Le nom des fichiers d'un projet sur ce poste : un nom lisible et l'empreinte de sa racine, casse
- * comprise, pour que deux projets aux noms voisins (ou qui ne diffèrent que par la casse) ne partagent rien.
- */
-export const coordinationName = (root: string): string => {
-  const norm = normRoot(root)
-  const slug = norm.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(-60) || 'sans-projet'
-  let hash = 0x811c9dc5
-  for (const ch of norm) hash = Math.imul(hash ^ (ch.codePointAt(0) ?? 0), 0x01000193) >>> 0
-  return `${slug}-${hash.toString(16).padStart(8, '0')}`
-}
-
-/** Le fichier du poste où le mod garde la feuille de route d'un projet : où elle vit, les entrées vues ; null sans dossier de Claude. */
-const roadmapStatePath = ($: any, root: string): string | null => {
-  const home = claudeHome($)
-  return home ? `${home}/flow-board/coordination/${coordinationName(root)}.feuille-de-route.json` : null
-}
-const roadmapStoreKey = (root: string): string => `coo-roadmap:${normRoot(root)}`
-
-/**
- * Ce que le mod garde de la feuille de route d'un projet : le choix de la personne, les entrées vues, la date du relevé
- * unique de l'existant (`gleanedAt`) et celle de la fin de la demande unique pour les discussions des missions archivées
- * sans marque (`unmarkedAt`, son repère : posé, la demande ne revient jamais), et les titres que le COO a écrits pour les
- * entrées « À reprendre » (`titles`, chacun lié à l'empreinte du texte pour lequel il a été écrit).
- */
-type RoadmapState = { where?: 'repo' | 'poste'; seen: RoadmapSeen; gleanedAt?: number; unmarkedAt?: number; titles?: RoadmapTitles }
 
 /**
  * Relit ce qui est gardé : `unread` quand la lecture rate (rien ne s'écrit alors par-dessus) ; `broken`,
@@ -2193,153 +1431,9 @@ const saveRoadmapState = ($: any, root: string, change: { seen?: RoadmapSeen; wh
 // (installé, chargé par `--plugin-dir` depuis un worktree, autre `CLAUDE_CONFIG_DIR`), et un réglage absent y
 // vaut donc partout « désactivée » (le défaut) sans qu'une activation faite ailleurs passe inaperçue.
 
-/**
- * La racine du dépôt comme clé, sans la casse : un worktree peut voir `c:/proj` quand son dépôt principal
- * voit `C:/proj` (le fichier des missions compare aussi ses racines sans la casse).
- */
-const securityRootKey = (root: string): string => normRoot(root).toLowerCase()
-
-/**
- * Le dossier du réglage : `.claude` du dossier personnel de la personne, `USERPROFILE` puis `HOME` (l'ordre de
- * Claude Code sous Windows, et de `claudeDir`), chaque variable lue à part ; null quand aucune ne se lit (le
- * réglage vaut alors « activée » et le clic refuse).
- */
-export async function securityHome($: any): Promise<string | null> {
-  // `$.env.get` veut un nom littéral : chaque variable a son appel, et une variable qui lève n'emporte pas l'autre.
-  const env = async (read: () => Promise<unknown>): Promise<string | undefined> => {
-    try {
-      const value = await read()
-      return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
-    } catch {
-      return undefined
-    }
-  }
-  const home = (await env(() => $.env.get('USERPROFILE'))) ?? (await env(() => $.env.get('HOME')))
-  const dir = home?.replace(/\\/g, '/').replace(/\/+$/, '')
-  return dir ? `${dir}/.claude` : null
-}
-
-/**
- * Le fichier du réglage d'un projet, sous `<dossier>/flow-board/coordination/` et nommé par `coordinationName`
- * de la racine sans la casse (son empreinte diffère donc de celle de la feuille de route).
- */
-const securitySettingPath = (dir: string, root: string): string => `${dir}/flow-board/coordination/${coordinationName(securityRootKey(root))}.revue-securite.json`
-
-
-/**
- * Après une lecture ratée, le fichier du réglage est-il vraiment absent ? Seul ce cas vaut « jamais réglé ».
- * `$.fs.exists` répond faux aussi sur un droit refusé ou un dossier devenu fichier, et la forme de l'erreur
- * n'est pas documentée : on liste le dossier le plus proche qui se liste, sans remonter au-dessus du dossier du
- * réglage (`dir`), et l'absent est celui que ce dossier ne contient pas. Présent mais illisible, ou aucun dossier
- * listable : pas absent (une lecture ratée, qui vaut « activée »).
- */
-export async function isSettingMissing($: any, dir: string, path: string): Promise<boolean> {
-  if (!path.startsWith(`${dir}/`)) return false
-  const parts = path.split('/')
-  for (let at = parts.length - 1; at > dir.split('/').length - 1; at--) {
-    const parent = parts.slice(0, at).join('/')
-    let names: string[]
-    try {
-      names = ((await $.fs.list(parent)) as { name: string }[]).map(x => x.name)
-    } catch {
-      continue
-    }
-    return !names.includes(parts[at]!)
-  }
-  return false
-}
-
-/** La racine du dépôt principal, clé du réglage ; null pour un projet hors git, `error` quand le moteur ne répond pas. */
-export async function mainRepoRoot($: any): Promise<string | null | 'error'> {
-  try {
-    const root = String((await $.session.repo())?.root ?? '')
-    return root === '' ? null : root
-  } catch {
-    return 'error'
-  }
-}
-
-/**
- * Le réglage lu à l'instant, la racine qui le porte (absente quand le moteur ne dit pas le dépôt) et son fichier
- * (absent quand le dossier personnel ne se lit pas : une lecture ratée). Jamais d'écriture.
- */
-const loadSecuritySetting = async ($: any): Promise<SecuritySettingRead & { root?: string; path?: string }> => {
-  const root = await mainRepoRoot($)
-  if (root === 'error') return { review: 'unread', why: 'read' }
-  if (root === null) return { review: 'unread', why: 'repo' }
-  const dir = await securityHome($)
-  if (dir === null) return { review: 'unread', why: 'read', root }
-  const path = securitySettingPath(dir, root)
-  let stored: SecurityStored
-  try {
-    stored = { kind: 'text', text: String(await $.fs.read(path)) }
-  } catch {
-    if (!(await isSettingMissing($, dir, path))) return { review: 'unread', why: 'read', root }
-    stored = { kind: 'absent' }
-  }
-  return { ...parseSecuritySetting(stored, other => sameRoot(other, root)), root, path }
-}
 
 /** L'état du réglage pour une décision ou un dessin : `unread` vaut « activée ». */
 const securityReviewNow = async ($: any): Promise<SecurityReview> => (await loadSecuritySetting($)).review
-
-/** Les écritures du réglage, une à la fois. */
-let securitySaveChain: Promise<unknown> = Promise.resolve()
-
-/**
- * Le clic de la bascule : relit le réglage et pose l'état visé (celui que montrait le libellé, inversé). Une
- * lecture qui lève refuse sans rien écrire ; un texte hors forme est d'abord copié à côté (jamais effacé) ;
- * un réglage déjà dans l'état visé ne s'écrit pas. Rend le toast à montrer, à texte fixe.
- */
-const toggleSecuritySetting = ($: any, to: 'on' | 'off'): Promise<string> => {
-  const run = async (): Promise<string> => {
-    const loaded = await loadSecuritySetting($)
-    const root = loaded.root
-    const path = loaded.path
-    // Un projet hors git n'a pas de clé : son réglage ne se garde pas, et la revue y reste activée.
-    if (loaded.review === 'unread' && loaded.why === 'repo') return '⛨ Ce projet n’a pas de dépôt git : son réglage ne se garde pas, la revue de sécurité y reste activée.'
-    if (root === undefined || path === undefined || (loaded.review === 'unread' && loaded.why !== 'form')) return '⛨ Le réglage de la revue de sécurité ne se lit pas : rien n’est changé, réessaie.'
-    if (loaded.review === to) return to === 'on' ? '⛨ La revue de sécurité est déjà activée pour ce projet : rien n’est changé.' : '⛨ La revue de sécurité est déjà désactivée pour ce projet : rien n’est changé.'
-    // L'état que garde un échec : celui qu'on montrait (une lecture hors forme se montre activée).
-    const kept = loaded.review === 'off' ? '⛨ Réglage non enregistré : la revue de sécurité reste désactivée.' : '⛨ Réglage non enregistré : la revue de sécurité reste activée.'
-    const now = await $.clock.now()
-    if (loaded.review === 'unread' && loaded.why === 'form') {
-      try {
-        // Une copie déjà là sous ce nom (même milliseconde) n'est jamais écrasée : un suffixe la distingue.
-        let aside = `${path}.illisible-${now}`
-        for (let n = 2; await $.fs.exists(aside); n++) {
-          if (n > 20) return kept
-          aside = `${path}.illisible-${now}-${n}`
-        }
-        await $.fs.write(aside, loaded.text)
-      } catch {
-        return kept
-      }
-    }
-    const record = securitySettingRecord(normRoot(root), to, now)
-    try {
-      await $.fs.write(path, JSON.stringify(record))
-    } catch {
-      return kept
-    }
-    return to === 'on' ? '⛨ Revue de sécurité activée pour ce projet, sur ce poste.' : '⛨ Revue de sécurité désactivée pour ce projet, sur ce poste.'
-  }
-  const next = securitySaveChain.then(run, run)
-  securitySaveChain = next.catch(() => undefined)
-  return next
-}
-
-/** Le geste de la bascule, d'où qu'il vienne (vue du COO, ligne de sécurité d'un groupe ou du lot). */
-const securityToggle = async ($: any, to: 'on' | 'off') => {
-  let text = '⛨ Le réglage de la revue de sécurité ne se lit pas : rien n’est changé, réessaie.'
-  try {
-    text = await toggleSecuritySetting($, to)
-  } catch {
-    // Le toast par défaut le dit ; rien ne remonte au bouton.
-  }
-  $.ui.toast(text)
-  $.ui.invalidate('ui.render')
-}
 
 /** Le chemin de la feuille de route : sous `travail/` du projet si la personne l'a choisi, sinon sur ce poste. */
 const roadmapPath = ($: any, root: string, where: CooRoadmap['where']): string | null => {
@@ -2386,15 +1480,6 @@ const clearDeadSince = (): boolean => {
   return had
 }
 
-/** Le fichier existe-t-il ? null quand la question n'a pas de réponse. */
-const fileExists = async ($: any, path: string): Promise<boolean | null> => {
-  try {
-    return Boolean(await $.fs.exists(path))
-  } catch {
-    return null
-  }
-}
-
 /**
  * Relit la feuille de route : lecture, comparaison avec les entrées vues, et ajout de celles-ci, seulement
  * depuis une lecture bien formée et par le titulaire du siège (`isMine`, relu par l'appelant juste avant).
@@ -2406,28 +1491,6 @@ const readRoadmap = async ($: any, board: Board, isMine: boolean): Promise<CooRo
   // Relues après la mise de côté qu'a pu faire cette lecture : la copie neuve se signale tout de suite.
   const asides = await roadmapAsides($, board.root)
   return asides.length > 0 ? { ...roadmap, asides } : roadmap
-}
-
-/**
- * Les copies de l'état gardé mises de côté (B8), jamais effacées : les fichiers `.illisible-<date>` à côté
- * de son fichier du poste, ou les clés `…:illisible:<date>` de `$.store` sans dossier de Claude. Une lecture
- * ratée ne rend rien (aucune ligne fausse) et ne bloque rien.
- */
-const roadmapAsides = async ($: any, root: string): Promise<string[]> => {
-  try {
-    const path = roadmapStatePath($, root)
-    if (path) {
-      const cut = path.lastIndexOf('/')
-      const dir = path.slice(0, cut)
-      const prefix = `${path.slice(cut + 1)}.illisible-`
-      const names = ((await $.fs.list(dir)) as { name?: unknown }[]).map(x => x?.name).filter((n): n is string => typeof n === 'string' && n.startsWith(prefix))
-      return names.sort().map(n => `${dir}/${n}`)
-    }
-    const prefix = `${roadmapStoreKey(root)}:illisible:`
-    return ((await $.store.keys()) as unknown[]).filter((k): k is string => typeof k === 'string' && k.startsWith(prefix)).sort()
-  } catch {
-    return []
-  }
 }
 
 const readRoadmapFile = async ($: any, board: Board, isMine: boolean): Promise<CooRoadmap> => {
@@ -2751,18 +1814,6 @@ const placeChoice = async ($: any, board: Board, d: { kind: 'where' | 'where-con
   }
 }
 
-/** Envoie une demande au Claude du COO (l'appelant a vérifié que Claude est au repos) et dit quand elle n'entre pas (`missed`, « reclique » par défaut). */
-const submitCooAsk = ($: any, text: string, missed = '◆ La demande n’est pas partie : reclique.') => {
-  void (async () => {
-    let isIn = false
-    await quietly(async () => {
-      const r = await $.prompt.submit({ text })
-      isIn = r !== null && typeof r === 'object' && typeof r.text === 'string' && r.drop === undefined
-    })
-    if (!isIn) $.ui.toast(missed)
-  })()
-}
-
 /** Le texte que reçoit Claude au chargement de `/flow-board:coo`, après la prise (ou le refus) du siège. */
 const cooOpening = async ($: any): Promise<string> => {
   const board = await ensureBoard($)
@@ -2799,34 +1850,6 @@ const cooOpening = async ($: any): Promise<string> => {
 // Une entrée part avec sa mission : sa trace d'effacement (`run:<id>`, posée par « Supprimer ») ou sa
 // pierre tombale, la mission absente du fichier des missions bien relu.
 
-/** Le fichier de coordination d'un projet sur ce poste ; null sans dossier de Claude (`$.store` alors). */
-const coordinationPath = ($: any, root: string): string | null => {
-  const home = claudeHome($)
-  return home ? `${home}/flow-board/coordination/${coordinationName(root)}.json` : null
-}
-const coordinationStoreKey = (root: string): string => `coo-coordination:${normRoot(root)}`
-
-/** La raison d'une lecture ratée du fichier de coordination (rien ne dit alors qu'il existe). */
-const READ_FAILED = 'the file could not be read'
-
-/** Relit le fichier de coordination ; `unread` quand la lecture rate ou que le texte ne se lit pas comme le fichier de ce projet. */
-const readCoordination = async ($: any, root: string): Promise<CoordRead & { text?: string }> => {
-  let text: string
-  try {
-    const path = coordinationPath($, root)
-    if (path) {
-      if (!(await $.fs.exists(path))) return { state: 'absent' }
-      text = String(await $.fs.read(path))
-    } else {
-      const raw = await $.store.get(coordinationStoreKey(root))
-      if (raw === undefined || raw === null) return { state: 'absent' }
-      text = JSON.stringify(raw)
-    }
-  } catch {
-    return { state: 'unread', why: READ_FAILED }
-  }
-  return { ...parseCoordination(text, normRoot(root)), text }
-}
 
 /** Les missions effacées, vues à l'instant : leur trace (`run:<id>`) ou leur pierre tombale. */
 const erasedRunsOf = async ($: any, boards: readonly (Board | null | undefined)[]): Promise<Set<string>> => {
@@ -2838,8 +1861,6 @@ const erasedRunsOf = async ($: any, boards: readonly (Board | null | undefined)[
   return out
 }
 
-/** Ce que le COO sait du fichier : sa lecture, la copie gardée d'un fichier illisible, le nombre d'entrées. */
-export type CoordState = { state: CoordRead['state']; aside?: string; count: number }
 let coordNow: CoordState | null = null
 /** Les entrées vivantes que le COO a relues à l'instant (ses forçages comptent dans les retenues qu'il montre). */
 let coordLive: CoordEntry[] = []
@@ -2884,53 +1905,10 @@ export async function seatForWrite($: any): Promise<{ ok: true; local: Board; st
 // veille de son siège, et le dessin comme le relevé lisent la table gardée en mémoire (`numbersNow`), qui
 // n'avance que sur une lecture ou une écriture réussie : un numéro n'est montré que s'il est écrit.
 
-/** La table d'un projet ; null sans dossier de Claude (`$.store` alors). */
-const numbersPath = ($: any, root: string): string | null => {
-  const home = claudeHome($)
-  return home ? `${home}/flow-board/coordination/${coordinationName(root)}.numeros.json` : null
-}
-const numbersStoreKey = (root: string): string => `coo-numbers:${normRoot(root)}`
-
-/** Relit la table : absente, lue, lecture ratée, ou hors forme ; le texte relu va avec (copie de « Repartir d'une table neuve »). */
-const readNumbers = async ($: any, root: string): Promise<NumberRead & { text?: string }> => {
-  let text: string
-  try {
-    const path = numbersPath($, root)
-    if (path) {
-      // `exists` répond faux aussi sur un droit refusé : seule une absence que confirme le plus proche dossier listable sous celui de
-      // Claude (le dossier de coordination peut ne pas exister encore) vaut table vide ; sinon, une lecture ratée (rien n'est réécrit).
-      if (!(await $.fs.exists(path))) return (await isSettingMissing($, claudeHome($)!, path)) ? { state: 'absent' } : { state: 'unread' }
-      text = String(await $.fs.read(path))
-    } else {
-      const raw = await $.store.get(numbersStoreKey(root))
-      if (raw === undefined || raw === null) return { state: 'absent' }
-      text = JSON.stringify(raw)
-    }
-  } catch {
-    return { state: 'unread' }
-  }
-  const table = parseNumberTable(text, normRoot(root))
-  return table ? { state: 'read', table, text } : { state: 'bad', text }
-}
 
 /** La table telle que le titulaire l'a relue ou écrite en dernier ; null hors du siège ou avant la première veille. */
 let numbersNow: NumberRead | null = null
 let numbersChain: Promise<unknown> = Promise.resolve()
-
-/** Écrit une table, sur le poste ou dans `$.store` ; false quand l'écriture rate. */
-const putNumbers = async ($: any, root: string, table: NumberTable): Promise<boolean> => {
-  try {
-    const path = numbersPath($, root)
-    if (path) await $.fs.write(path, JSON.stringify(table))
-    else await $.store.set(numbersStoreKey(root), table)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** La table relue, telle que la mémoire la garde (sans le texte relu). */
-const numbersKept = (got: NumberRead): NumberRead => (got.state === 'read' ? { state: 'read', table: got.table } : { state: got.state })
 
 /**
  * À la veille du siège du titulaire (`fresh`, le fichier des missions qu'elle vient de relire) : la table relue (gardée
@@ -3023,34 +2001,6 @@ const numbersCtx = async ($: any): Promise<{ numbers?: CooNumbers }> => (numbers
 // réécrit « éteinte ». Le journal des gestes de la nuit, à côté, une ligne JSON par geste, écrit par le seul
 // mod du COO, borné.
 
-/** Le fichier de la surveillance d'un projet ; null sans dossier de Claude (`$.store` alors). */
-const nightPath = ($: any, root: string): string | null => {
-  const home = claudeHome($)
-  return home ? `${home}/flow-board/coordination/${coordinationName(root)}.nuit.json` : null
-}
-const nightStoreKey = (root: string): string => `coo-night:${normRoot(root)}`
-/** Le journal des gestes de la nuit d'un projet ; null sans dossier de Claude (`$.store` alors). */
-const nightLogPath = ($: any, root: string): string | null => {
-  const home = claudeHome($)
-  return home ? `${home}/flow-board/coordination/${coordinationName(root)}.nuit-journal.jsonl` : null
-}
-const nightLogStoreKey = (root: string): string => `coo-night-log:${normRoot(root)}`
-
-/** Relit la surveillance du projet ; `unread` quand la lecture rate ou que le texte ne se lit pas. */
-const readNight = async ($: any, root: string): Promise<NightRead> => {
-  try {
-    const path = nightPath($, root)
-    if (path) {
-      if (!(await $.fs.exists(path))) return { state: 'absent' }
-      return parseNight(String(await $.fs.read(path)), normRoot(root))
-    }
-    const raw = await $.store.get(nightStoreKey(root))
-    if (raw === undefined || raw === null) return { state: 'absent' }
-    return parseNight(typeof raw === 'string' ? raw : JSON.stringify(raw), normRoot(root))
-  } catch {
-    return { state: 'unread', why: READ_FAILED }
-  }
-}
 
 /** La surveillance vue par le COO à sa dernière relecture (la vue et le bandeau) ; null hors du siège. */
 let nightNow: NightRead | null = null
@@ -3090,74 +2040,6 @@ let typedTurnNo = 0
  */
 let unmarkedAskedNo: number | null = null
 let unmarkedYesTurn: { text: string; phase: 'submitted' | 'started' } | null = null
-/** Les écritures de la surveillance et de son journal, une à la fois. */
-let nightChain: Promise<unknown> = Promise.resolve()
-/**
- * Le plus long qu'attend l'appelant d'une écriture de la surveillance (une lecture du moteur suspendue) : le
- * message de la personne entre, le clic répond. La file, elle, attend toujours l'écriture réelle : une écriture en
- * retard ne se pose jamais après une écriture demandée plus tard (un allumage en retard recouvrirait un arrêt).
- */
-const NIGHT_WRITE_MS = 15_000
-
-/** Une écriture de la surveillance, dans la file ; l'appelant reçoit `late` au-delà de `NIGHT_WRITE_MS`, sans que la file passe outre. */
-const nightQueued = <T,>($: any, run: () => Promise<T>, late: T): Promise<T> => {
-  const real = nightChain.then(run, run)
-  nightChain = real.catch(() => undefined)
-  let timer: { cancel: () => void } | null = null
-  const timeout = new Promise<T>(resolve => (timer = $.clock.after(NIGHT_WRITE_MS, () => resolve(late))))
-  return Promise.race([real, timeout]).finally(() => (timer as { cancel: () => void } | null)?.cancel())
-}
-
-/** Écrit l'enregistrement, par le seul titulaire du siège (relu juste avant). */
-const putNight = async ($: any, root: string, value: unknown): Promise<boolean> => {
-  try {
-    const path = nightPath($, root)
-    if (path) await $.fs.write(path, JSON.stringify(value))
-    else await $.store.set(nightStoreKey(root), value)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * Ajoute une ligne au journal, par le mod du COO seul : relu d'abord ; illisible, rien ne s'écrit par-dessus
- * (rien ne se perd) ; borné, les plus anciennes lignes sortent. Rend `written`, `taken` (`isTaken` a vu une ligne
- * qui la rend inutile : rien d'écrit) ou `failed` (journal illisible, écriture ratée) : un texte non vide, à comparer.
- */
-const logNight = ($: any, root: string, line: NightLogLine, isTaken?: (lines: readonly string[]) => boolean): Promise<'written' | 'taken' | 'failed'> => {
-  const p = nightLogChain.then(() => logNightNow($, root, line, isTaken))
-  nightLogChain = p.catch(() => 'failed')
-  return p
-}
-
-/** Les écritures du journal, l'une après l'autre : deux lignes ajoutées en même temps ne s'écrasent pas. */
-let nightLogChain: Promise<unknown> = Promise.resolve()
-
-/** Le texte du journal tel qu'écrit (vide quand il n'existe pas) ; lève quand la lecture rate. */
-const readNightLogText = async ($: any, root: string): Promise<string> => {
-  const path = nightLogPath($, root)
-  if (path) return (await $.fs.exists(path)) ? String(await $.fs.read(path)) : ''
-  const raw = await $.store.get(nightLogStoreKey(root))
-  return typeof raw === 'string' ? raw : ''
-}
-
-/** Ajoute la ligne au journal relu ; `isTaken` : une ligne déjà là qui la rend inutile (`taken`, rien d'écrit). */
-const logNightNow = async ($: any, root: string, line: NightLogLine, isTaken?: (lines: readonly string[]) => boolean): Promise<'written' | 'taken' | 'failed'> => {
-  try {
-    const path = nightLogPath($, root)
-    const text = await readNightLogText($, root)
-    const got = parseNightLog(text)
-    if (got.state !== 'read') return 'failed'
-    if (isTaken?.(got.lines)) return 'taken'
-    const out = `${appendNightLog(got.lines, line).join('\n')}\n`
-    if (path) await $.fs.write(path, out)
-    else await $.store.set(nightLogStoreKey(root), out)
-    return 'written'
-  } catch {
-    return 'failed'
-  }
-}
 
 // ─── Gestes de nuit ───────────────────────────────────────────────────────
 //
@@ -3165,52 +2047,6 @@ const logNightNow = async ($: any, root: string, line: NightLogLine, isTaken?: (
 // mission l'applique une fois, comme son bouton, après avoir revérifié la surveillance et les conditions du
 // geste ; son résultat passe par un fichier de la mission, que le mod du COO recopie au journal.
 
-/** Le fichier des résultats des gestes de nuit d'une mission, à côté du fichier de coordination ; null sans dossier de Claude. */
-const nightResultPath = ($: any, root: string, run: string): string | null => {
-  const home = claudeHome($)
-  return home ? `${home}/flow-board/coordination/${coordinationName(root)}.nuit-resultats.${relayFileSlug(run)}.json` : null
-}
-const nightResultStoreKey = (root: string, run: string): string => `coo-night-result:${normRoot(root)}:${run}`
-
-/** Relit les résultats des gestes de nuit d'une mission ; `unread` quand la lecture rate. */
-const readNightResults = async ($: any, root: string, run: string): Promise<ReturnType<typeof parseNightResults>> => {
-  try {
-    const path = nightResultPath($, root, run)
-    if (path) return parseNightResults((await $.fs.exists(path)) ? String(await $.fs.read(path)) : '', run)
-    const raw = await $.store.get(nightResultStoreKey(root, run))
-    return parseNightResults(typeof raw === 'string' ? raw : '', run)
-  } catch {
-    return { state: 'unread' }
-  }
-}
-
-/** Les écritures des résultats, l'une après l'autre. */
-let nightResultChain: Promise<unknown> = Promise.resolve()
-
-/**
- * Écrit le résultat d'un geste de nuit, par le mod de la mission ; le premier résultat d'une entrée reste (un
- * rejeu ne le remplace pas), sauf un refus de l'app venu après l'envoi (`isOver`) ; un fichier illisible n'est
- * jamais réécrit. Rend faux quand rien ne s'est écrit.
- */
-const writeNightResult = ($: any, root: string, run: string, entry: CoordNight, result: string, why: string, isOver = false): Promise<boolean> => {
-  const go = async (): Promise<boolean> => {
-    const got = await readNightResults($, root, run)
-    if (got.state !== 'read') return false
-    if (!isOver && got.results.some(r => r.entry === entry.id)) return true
-    const text = nightResultsText(run, got.results, { entry: entry.id, watch: entry.watch, at: await $.clock.now(), act: entry.act, ...(entry.group !== undefined ? { group: entry.group } : {}), result, why })
-    try {
-      const path = nightResultPath($, root, run)
-      if (path) await $.fs.write(path, text)
-      else await $.store.set(nightResultStoreKey(root, run), text)
-      return true
-    } catch {
-      return false
-    }
-  }
-  const p = nightResultChain.then(go, go)
-  nightResultChain = p.catch(() => false)
-  return p
-}
 
 /**
  * Les coupures de nuit écrites (une ligne « cutAuto » écrite du journal, avec l'id de son entrée) qu'une mission a
@@ -3260,25 +2096,6 @@ const copyNightResults = async ($: any, board: Board) => {
   }
 }
 
-/** Ce qu'un refus de la surveillance dit au Claude du COO. */
-const NIGHT_REFUSALS: Record<NightRefusal, string> = {
-  absent: 'no night watch is on',
-  unread: 'the night watch could not be read (it counts as off)',
-  'other-id': 'it does not name the night watch that is on',
-  ended: 'the night watch is over (12 hours at most)',
-  future: 'the night watch is dated in the future (it counts as off)',
-  'seat-free': 'the COO seat is free',
-  'seat-other': 'another discussion holds the COO seat',
-  'seat-retaken': 'the COO seat was taken again since the night watch was switched on',
-  'seat-stale': 'the COO discussion has not shown itself for more than 10 minutes',
-}
-
-/** Ce qu'un refus de la surveillance dit : le texte fixe de sa raison, jamais la valeur relue. */
-const shownNightRefusal = (why: NightRefusal): string => NIGHT_REFUSALS[why] ?? 'the night watch counts as off'
-
-/** Les gestes de nuit que le Claude du COO peut demander : ceux d'une entrée `night`, la coupure de l'auto et la réouverture. */
-const NIGHT_ACTS_ASKED: readonly string[] = [...NIGHT_ENTRY_ACTS, 'cutAuto', 'reopen']
-
 /**
  * La dernière surface qui a dessiné cette discussion (`terminal`, `vscode`, `desktop`, `mobile`) ; inconnue avant
  * le premier dessin. Seuls le terminal et VS Code sont le CLI, où `claude --bg` part la nuit (décision R31).
@@ -3286,40 +2103,6 @@ const NIGHT_ACTS_ASKED: readonly string[] = [...NIGHT_ENTRY_ACTS, 'cutAuto', 're
 let lastSurface: string | undefined
 const isCliHere = (): boolean => lastSurface === 'terminal' || lastSurface === 'vscode'
 
-/**
- * Les réouvertures de cette discussion (`<surveillance>:<mission>`), même quand leur ligne n'a pas pu s'écrire au
- * journal : une seconde commande ne se donne jamais pour la même surveillance. Et les refus « pour le matin » déjà
- * notés : la relecture de 5 s ne relit pas le journal pour eux.
- */
-const reopenedHere = new Set<string>()
-const appRefusedHere = new Set<string>()
-
-/** Ce que le journal note d'une réouverture que l'app ne laisse pas partir la nuit. */
-const NIGHT_APP_MORNING = 'refusé par l’app : pour le matin'
-
-/** Ce que le journal de nuit note d'une réouverture refusée parce que la session de sa discussion tourne encore. */
-const NIGHT_RUNNING = 'sa session tourne encore : pour le matin'
-
-/** Une réouverture déjà notée pour cette mission pendant cette surveillance ; `isAny` : refusée par l'app comprise. */
-const isReopenLogged = (lines: readonly NightLogLine[], mission: string, isAny: boolean): boolean =>
-  lines.some(l => l.act === 'reopen' && l.mission === mission && (isAny || l.result === 'written'))
-
-/** La réouverture de cette mission refusée pendant cette surveillance parce que sa session tournait encore. */
-const isRunningLogged = (lines: readonly NightLogLine[], mission: string): boolean =>
-  lines.some(l => l.act === 'reopen' && l.mission === mission && l.result === 'refused' && l.why === NIGHT_RUNNING)
-
-/** Les refus « sa session tourne encore » de cette discussion (`<surveillance>:<mission>`), même quand leur ligne n'a pas pu s'écrire. */
-const runningHere = new Set<string>()
-
-/** Les lignes du journal de cette surveillance ; null quand il ne se lit pas. */
-const nightLogLinesOf = async ($: any, root: string, watch: string): Promise<NightLogLine[] | null> => {
-  try {
-    const got = parseNightLog(await readNightLogText($, root))
-    return got.state === 'read' ? nightLogOf(got.lines, watch) : null
-  } catch {
-    return null
-  }
-}
 
 /**
  * Pour chaque mission à rouvrir, ce que le relevé en dit : la commande composée par le mod et l'id de la discussion
@@ -3592,9 +2375,6 @@ const applyNightOne = async ($: any, e: CoordNight): Promise<'retry' | 'done'> =
   return 'done'
 }
 
-/** Ce que le journal dit d'un arrêt, selon sa cause. */
-const NIGHT_STOP_FR: Record<NightStop, string> = { person: 'message de la personne', button: 'clic « Arrêter »', ended: 'heure de fin', closed: 'discussion du COO fermée', clear: 'discussion du COO vidée (/clear)', gap: 'discussion du COO muette plus de 10 minutes (veille, plantage)' }
-
 /**
  * Allume la surveillance, par le seul titulaire du siège : un clic « Confirmer », ou l'appel de l'outil dans le
  * tour de `/flow-board:nuit`. Une surveillance encore valide n'est pas remplacée ; un enregistrement illisible
@@ -3685,35 +2465,6 @@ const nightWaveDue = (board: Board, now: number, isTick: boolean): ((runId: stri
  */
 const nightDeadSince = ($: any, board: Board, views: readonly NightMissionView[]): Promise<(mission: string, group: string) => number | undefined> =>
   deadSinceOf($, board, views.flatMap(v => v.holds.map(h => h.mission)).filter(id => views.some(v => v.id === id && !v.isOpen)))
-
-/**
- * Le dernier signe du worker de chaque groupe des missions `holders`, relu au relais (`nightDeadSince`) : seulement
- * pour un groupe qui a un signe sûr de fin, et la plus récente de ses dates relayées (fin, compte rendu, activité).
- */
-const deadSinceOf = async ($: any, board: Board, ids: readonly string[], isStrict = false): Promise<(mission: string, group: string) => number | undefined> => {
-  const holders = new Set(ids)
-  const found = new Map<string, number>()
-  for (const id of holders) {
-    const run = board.runs.find(r => r.id === id)
-    if (!run) continue
-    // Strict (la vue) : un fichier de relais passé parce qu'il ne se lit pas cache peut-être une session relancée.
-    const gaps = { count: 0 }
-    const stored = await readRelay($, id, gaps).catch(() => null)
-    if (isStrict && (stored === null || gaps.count > 0)) continue
-    const relay = isRelay(stored, id) ? stored : null
-    for (const g of run.groups ?? []) {
-      const r = relayForGroup(relay, g, run.groups)
-      // Un signe de fin (session finie ou compte rendu final), puis la plus récente activité relayée du groupe : un
-      // worker qui travaille encore après son compte rendu, ou une session redémarrée, n'a pas fini.
-      // Une dernière activité relayée sans date lisible : la session compte encore active (comme au relais), pas de signe.
-      if (!r || (!isTime(r.endedAt) && !isTime(r.report?.at)) || (r.last !== undefined && !isTime(r.last.at))) continue
-      let last: number | undefined
-      for (const at of [r.endedAt, r.report?.at, r.at, r.last?.at]) if (isTime(at) && (last === undefined || at > last)) last = at
-      if (last !== undefined) found.set(JSON.stringify([id, g.id]), last)
-    }
-  }
-  return (mission, group) => found.get(JSON.stringify([mission, group]))
-}
 
 /**
  * Les blocages des missions en auto relevés à l'instant, chacun avec le geste de nuit qui le lève ; le verdict du
@@ -3809,20 +2560,6 @@ const nightClickToast = (out: Awaited<ReturnType<typeof startNight>>): string =>
   return '🌙 Surveillance de nuit non allumée : l’écriture a échoué, reclique.'
 }
 
-/** Le toast de « Arrêter ». */
-type NightStopOut = 'stopped' | 'none' | 'unread' | 'failed'
-const NIGHT_STOP_TOAST: Record<NightStopOut, string> = {
-  stopped: '🌙 Surveillance de nuit arrêtée.',
-  none: '🌙 Aucune surveillance de nuit allumée ici : rien n’est arrêté.',
-  unread: '🌙 Surveillance de nuit illisible : elle vaut éteinte, rien n’est écrit par-dessus.',
-  failed: '🌙 L’arrêt de la surveillance de nuit n’a pas pu s’écrire : reclique « Arrêter ».',
-}
-
-/** L'heure d'une date, comme la vue Coordination. */
-const hhmmOf = (at: number): string => new Date(at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
-
-/** Ce qu'une écriture du COO a donné. */
-type CoordWrite = 'ok' | 'none' | 'board-unread' | 'not-seat' | 'unread' | 'refused' | 'full' | 'failed'
 
 /** Les écritures du COO, une à la fois et dans l'ordre : chacune relit le fichier que la précédente a écrit. */
 let coordChain: Promise<unknown> = Promise.resolve()
@@ -3999,22 +2736,6 @@ const catchUpCloses = async ($: any, board: Board) => {
 }
 
 /**
- * Une demande de clôture d'une livraison attend encore pour la mission : pas faite, et sur ce qui est parti (une
- * demande d'un rapport dont le travail a été relancé depuis ne compte pas : elle ne s'appliquera plus). Une seule
- * par mission : ni le rattrapage ni la fin d'une livraison n'en écrivent une deuxième.
- */
-const isDeliveryWaiting = (entries: readonly unknown[], run: Run): boolean =>
-  liveEntries(entries, () => false).some(e => e.kind === 'close' && e.run === run.id && e.doneAt === undefined && e.delivered !== undefined && isReportShipped(run, e.report))
-
-/**
- * Une demande de clôture appliquée à la mission : avec le résultat d'une livraison, sa
- * livraison n'a plus rien à clore (`isDeliveryOver` : close comme livrée, ou livrée puis reprise), ou la mission ne
- * porte plus le rapport que la livraison a emporté (un travail relancé depuis : la demande ne s'applique plus) ;
- * sans lui, elle est close.
- */
-const isCloseApplied = (run: Run, e: Pick<CoordClose, 'delivered' | 'report'>): boolean => (e.delivered ? isDeliveryOver(run) || !isReportShipped(run, e.report) : run.status === 'done')
-
-/**
  * Les missions qu'une clôture demandée (une entrée `close` du fichier de coordination pas encore faite) ou la livraison
  * visent encore (`ArchiveScope.held`) : la livraison ouverte, ou la dernière poussée dont la clôture comme livrée n'est
  * pas encore écrite (`isDeliveryOver` faux). « ✓ Archiver » ne les archive pas sans livraison : archivée, une mission
@@ -4047,20 +2768,6 @@ const archiveHeldOf = async ($: any, board: Board, isFresh = false): Promise<Set
   return new Set([...closes, ...delivering, ...shown])
 }
 
-/** Les missions d'une livraison encore ouverte, son rangement compris (`ArchiveScope.open`) : livrées, pas de « ✓ Archiver » tant qu'elle n'est pas finie. */
-const archiveOpenOf = async ($: any, board: Board): Promise<Set<string>> => {
-  const d = await readDelivery($, board.root ?? '')
-  // Dans le doute (l'état de la livraison illisible), toutes les missions du board.
-  if (d === 'unread') return new Set(board.runs.map(r => r.id))
-  return new Set(d && isDeliveryOpen(d) ? d.missions.map(m => m.id) : [])
-}
-
-/** Une demande de clôture qui ne s'applique plus : sa mission, relue dans `runs`, est archivée ou close comme elle le demande. */
-const isCloseOver = (runs: readonly Run[], e: CoordClose): boolean => {
-  const run = runs.find(r => r.id === e.run)
-  return run !== undefined && (run.archivedAt !== undefined || isCloseApplied(run, e))
-}
-
 /**
  * Clôt, par le mod du COO, une mission qui n'est active nulle part (en pause, ou close sans sa livraison
  * marquée) : comme livrée avec le résultat d'une livraison (`closeDelivered`), sinon close seule (`closeIdleRun`,
@@ -4085,31 +2792,7 @@ const closeIdle = async ($: any, id: string, delivered?: DeliveredResult, report
   return (await saveNow($)) ? seen : 'unwritten'
 }
 
-/** Les entrées déjà appliquées pour une mission, gardées dans le stockage de la discussion du manager ; effacées avec la mission. */
-export const appliedKey = (runId: string): string => `coo-applied:${runId}`
-const readApplied = async ($: any, runId: string): Promise<Set<string> | null> => {
-  try {
-    return new Set(soundApplied(await $.store.get(appliedKey(runId))))
-  } catch {
-    return null
-  }
-}
-const noteApplied = async ($: any, runId: string, id: string): Promise<boolean> => {
-  try {
-    const before = soundApplied(await $.store.get(appliedKey(runId)))
-    await $.store.set(appliedKey(runId), [...before.filter(x => x !== id), id].slice(-COORD_MAX))
-    return true
-  } catch {
-    return false
-  }
-}
 
-/**
- * Ce que le manager a relu du fichier de coordination à la dernière relecture : `unread` tant qu'il ne
- * se lit pas (rien ne s'applique, aucune consigne n'est levée, l'auto ne lance rien), sinon ses
- * entrées vivantes. Null avant la première relecture.
- */
-export type CoordSeen = { state: 'unread'; isThere?: boolean } | { state: 'read'; entries: CoordEntry[]; raw: unknown[] }
 let coordSeen: CoordSeen | null = null
 
 /**
@@ -4144,12 +2827,6 @@ const refreshCoordSeen = async ($: any, board: Board): Promise<CoordSeen> => {
   return coordSeen
 }
 
-/** Les messages envoyés par le mod à son Claude (vague, relais, sélection), comptés : une relecture n'en envoie qu'un. */
-let modSends = 0
-const modSubmit = async ($: any, payload: { text: string }) => {
-  modSends += 1
-  return $.prompt.submit(payload)
-}
 
 /**
  * Les coupures de l'auto (`cutAuto`) qui visent la mission portée ici, appliquées une fois chacune dans cette
@@ -4234,45 +2911,6 @@ const applyCoordination = async ($: any, board: Board) => {
       }
     }
   }
-}
-
-/**
- * Les fichiers que les autres missions non archivées vont encore toucher (leurs groupes pas encore partis
- * ou en cours, leurs lots), calculés au moment du découpage et jamais gardés : 40 au plus, sans doublon.
- */
-const otherMissionFiles = (board: Board | null, runId: string): string[] => {
-  if (!board) return []
-  const out: string[] = []
-  for (const u of projectUnits(board)) {
-    if (u.run === runId) continue
-    for (const z of u.zones) if (!out.includes(z.raw) && out.length < 40) out.push(z.raw)
-  }
-  return out
-}
-
-/**
- * Les groupes en cours des autres missions, pour la consigne d'un skill de code seulement : sur le board
- * en mémoire, relu toutes les 5 s (pas de relecture juste avant : une consigne n'est pas un lancement) ;
- * dans un worktree dont le board n'est pas celui du dépôt principal, plus les missions du fichier de ce
- * dépôt, relu sans écriture (illisible, il ne compte pas).
- */
-const inFlightFor = async ($: any, skill: string, runId: string): Promise<InFlightNote | null> => {
-  if (!CODE_SKILLS.has(skill)) return null
-  const board: Board | null = await read($, boardAtom)
-  if (!board) return null
-  const here = await sessionRoot($)
-  let repoRoot = ''
-  await quietly(async () => {
-    repoRoot = String((await $.session.repo())?.root ?? '')
-  })
-  let runs = board.runs
-  if (repoRoot !== '' && !sameRoot(board.root, repoRoot)) {
-    const main = await peekStored($, repoRoot)
-    const stored = main.value
-    if (!main.isUnread && isBoardOf(stored, repoRoot)) runs = [...runs, ...stored.runs.filter(r => !runs.some(x => x.id === r.id))]
-  }
-  const groups = inFlightElsewhere({ ...board, runs }, runId)
-  return groups.length > 0 ? { groups, isInWorktree: repoRoot !== '' && here !== '' && !sameRoot(repoRoot, here) } : null
 }
 
 /** Une vague lancée chez le COO en cours d'application ici : la relecture des 5 s suivante attend. */
@@ -4452,15 +3090,6 @@ const afterAutoPause = async ($: any, paused: unknown) => {
   if (paused && !isTurnOpen) await quietly(() => markWaiting($, 'step', true))
 }
 
-/**
- * Les attentes que le COO a notifiées, une clé de son stockage : la date (`since`) de la dernière, par
- * mission. Réécrite à chaque passage, réduite aux missions en cours : elle ne grandit pas avec le temps.
- */
-const WAITED_KEY = 'coo-waited'
-
-/** Les attentes notifiées d'ici : une écriture refusée du stockage ne fait pas renotifier la même attente. */
-const waitedHere = new Map<string, number>()
-
 /** Les passages de la notification, l'un après l'autre : deux relevés à la fois ne notifient pas deux fois. */
 let waitChain: Promise<void> = Promise.resolve()
 
@@ -4501,12 +3130,6 @@ const notifyWaitingNow = async ($: any, board: Board) => {
   if (!isSame) await quietly(() => $.store.set(WAITED_KEY, kept))
   if (due.length > 0) await notifyAll($, due.map(run => `Mission ${clip(neutralInPrompt(run.title), 80)} : elle t'attend`))
 }
-
-/**
- * Les pistes de la rétro d'une mission : celles de sa dernière phase de rétro commencée (la phase en cours
- * ou une d'avant), jamais celles d'une autre phase, qui peuvent porter les mêmes ids.
- */
-const retroItems = (run: Run): FlowItem[] => run.phases.slice(0, run.cursor + 1).reverse().find(p => p.skill === 'retro')?.items ?? []
 
 /**
  * Les pistes de la mission portée ici (ou de `target`, la mission que l'appel reprend) déjà prises
@@ -4618,9 +3241,6 @@ const holdsHere = (board: Board | null, extra: readonly ForcedPair[] = []): Outs
   return [...outsideHolds(board, run.id, forces), ...plan]
 }
 
-/** Ce que dit un lancement quand le plan du projet ne se lit pas. */
-const PLAN_UNREAD = `${PLAN_UNREAD_TEXT}.`
-
 /**
  * Le plan du projet ne se lit pas pour la mission portée ici : le fichier de coordination est illisible,
  * ou une de ses entrées de plan qui la vise (ou ne vise aucune mission lisible) est hors forme. Rien ne
@@ -4634,12 +3254,6 @@ const isPlanUnreadHere = (board: Board | null): boolean => {
   if (coordSeen.state === 'unread') return coordSeen.isThere === true || (board.coo !== undefined && board.coo !== null)
   return isPlanUnreadFor(coordSeen.raw, run.id)
 }
-
-/** Une unité d'une retenue, dite à la personne : « groupe A », ou « le lot » pour un lot sans groupes. */
-const unitName = (key: string): string => (key === LOT_KEY ? 'le lot' : `groupe ${key}`)
-
-/** Une retenue, dite à la personne : ce qui attend, quoi et de quelle mission, et ce qu'ils ont en commun (titres neutralisés). */
-const holdLine = (h: OutsideHold): string => `${unitName(h.held)} attend ${unitName(h.group)} de « ${neutralLine(clip(h.title, 60))} » (${h.on === 'plan' ? 'plan du projet' : `${neutralLine(clip(h.shared, 40))} en commun`})`
 
 /**
  * Juste avant un lancement (un groupe, un lot parallèle, le lot sans groupes) : le fichier des missions et
@@ -4676,9 +3290,6 @@ let awaitedSeen: { run: string; ids: string[] } | null = null
 
 /** Une levée vue par le guet, gardée jusqu'à ce que l'auto ait pu décider tour fermé : sa mission et les relances déjà tentées. */
 let liftedPending: { run: string; tries: number } | null = null
-
-/** Les relances qu'une levée tente au plus, tour fermé, avant d'être oubliée (une retenue peut garder l'envoi). */
-const LIFTED_TRIES = 3
 
 /**
  * Toutes les 5 s : une tâche externe que l'auto attendait, marquée faite depuis (par l'outil flow, ou une
@@ -4750,123 +3361,6 @@ const forceHere = async ($: any, pair: ForcedPair) => {
 // reprendre » de la feuille de route ; le mod de la discussion déclarante la retire alors de sa boîte, et
 // seulement elle. Supprimer une mission ne touche aucune boîte.
 
-const boxDir = ($: any): string | null => {
-  const home = claudeHome($)
-  return home ? `${home}/flow-board/a-reprendre` : null
-}
-const boxPath = ($: any, root: string, session: string): string | null => {
-  const dir = boxDir($)
-  return dir ? `${dir}/${coordinationName(root)}.${session}.json` : null
-}
-const boxStoreKey = (root: string, session: string): string => `a-reprendre:${normRoot(root)}:${session}`
-
-/** Relit la boîte d'une discussion ; `unread` quand la lecture rate ou que le texte n'est pas sa boîte. */
-const readBox = async ($: any, root: string, session: string): Promise<BoxRead & { text?: string }> => {
-  let text: string
-  try {
-    const path = boxPath($, root, session)
-    if (path) {
-      if (!(await $.fs.exists(path))) return { state: 'absent' }
-      text = String(await $.fs.read(path))
-    } else {
-      const raw = await $.store.get(boxStoreKey(root, session))
-      if (raw === undefined || raw === null) return { state: 'absent' }
-      text = JSON.stringify(raw)
-    }
-  } catch {
-    return { state: 'unread' }
-  }
-  return { ...parseBox(text, normRoot(root), session), text }
-}
-
-/** Les écritures de la boîte d'ici, une à la fois : chacune relit la précédente. */
-let boxChain: Promise<unknown> = Promise.resolve()
-
-/**
- * Écrit la boîte de cette discussion, relue juste avant : illisible, rien ne s'écrit (une déclaration
- * n'efface jamais une boîte qu'on n'a pas lue) ; une écriture qui perdrait une déclaration pas recopiée
- * est refusée.
- */
-const writeBox = ($: any, root: string, session: string, change: (items: unknown[]) => unknown[] | null, copied: ReadonlySet<string>, isFreshOnUnread = false): Promise<'ok' | 'none' | 'unread' | 'refused' | 'full' | 'failed'> => {
-  const run = async () => {
-    const got = await readBox($, root, session)
-    // Illisible : seule une déclaration en repart, une fois la boîte copiée telle quelle à côté, jamais supprimée.
-    if (got.state === 'unread') {
-      if (!isFreshOnUnread || got.text === undefined) return 'unread' as const
-      const now = await $.clock.now()
-      const path = boxPath($, root, session)
-      try {
-        if (path) await $.fs.write(`${path}.illisible-${now}`, got.text)
-        else await $.store.set(`${boxStoreKey(root, session)}:illisible:${now}`, got.text)
-      } catch {
-        return 'unread' as const
-      }
-    }
-    const before = got.state === 'read' ? got.box.items : []
-    const after = change(before)
-    if (after === null) return 'none' as const
-    if (!keepsItems(before, after, copied)) return 'refused' as const
-    if (after.length > BOX_MAX && after.length > before.length) return 'full' as const
-    const box = { v: 1, root: normRoot(root), session, items: after }
-    try {
-      const path = boxPath($, root, session)
-      if (path) await $.fs.write(path, JSON.stringify(box))
-      else await $.store.set(boxStoreKey(root, session), box)
-    } catch {
-      return 'failed' as const
-    }
-    return 'ok' as const
-  }
-  const next = boxChain.then(run, run)
-  boxChain = next.catch(() => undefined)
-  return next
-}
-
-/** Toutes les boîtes du projet sur ce poste ; `isWhole` quand chacune s'est bien relue (sinon rien ne se libère). */
-const readAllBoxes = async ($: any, root: string): Promise<{ isWhole: boolean; items: (SetAside & { session: string })[]; unread: string[]; asides: string[] }> => {
-  const sessions = new Set<string>()
-  // Les copies des boîtes illisibles, gardées à côté : le relevé du COO les nomme.
-  const asides: string[] = []
-  let isWhole = true
-  const dir = boxDir($)
-  const prefix = `${coordinationName(root)}.`
-  try {
-    if (dir) {
-      if (await $.fs.exists(dir)) {
-        for (const x of (await $.fs.list(dir)) as { name: string; kind?: string }[]) {
-          if (x.name.startsWith(prefix) && x.name.includes('.json.illisible-')) asides.push(`${dir}/${x.name}`)
-          if (!x.name.startsWith(prefix) || !x.name.endsWith('.json')) continue
-          const session = x.name.slice(prefix.length, -'.json'.length)
-          if (isSafeId(session)) sessions.add(session)
-        }
-      }
-    } else {
-      const keyPrefix = `a-reprendre:${normRoot(root)}:`
-      for (const key of (await $.store.keys()) as string[]) {
-        if (key.startsWith(keyPrefix) && key.includes(':illisible:')) asides.push(key)
-        else if (key.startsWith(keyPrefix) && isSafeId(key.slice(keyPrefix.length))) sessions.add(key.slice(keyPrefix.length))
-      }
-    }
-  } catch {
-    // Le dossier des boîtes ne se liste pas : le relevé le dit, au lieu de croire que rien n'attend.
-    return { isWhole: false, items: [], unread: [dir ?? `a-reprendre:${normRoot(root)}:*`], asides }
-  }
-  const items: (SetAside & { session: string })[] = []
-  const unread: string[] = []
-  for (const session of sessions) {
-    const got = await readBox($, root, session)
-    if (got.state === 'unread') {
-      isWhole = false
-      unread.push(boxPath($, root, session) ?? boxStoreKey(root, session))
-    }
-    if (got.state !== 'read') continue
-    for (const raw of got.box.items) {
-      const s = soundSetAside(raw)
-      if (s) items.push({ ...s, session })
-    }
-  }
-  return { isWhole, items, unread, asides }
-}
 
 /** Le champ `setAside` de l'outil `flow` : un manager déclare ce qu'il met de côté ; la réponse le dit. */
 const setAsideCall = async ($: any, input: unknown, isDelegating = false): Promise<string> => {
@@ -4979,27 +3473,6 @@ let boxesNowAt = 0
 // discussion déposante retire de sa boîte une opération dont elle voit la marque depuis 2 minutes. Supprimer
 // une mission ne touche ni la liste ni les boîtes.
 
-const pistesDir = ($: any): string | null => {
-  const home = claudeHome($)
-  return home ? `${home}/flow-board/pistes` : null
-}
-/** La liste d'un projet sur ce poste ; null sans dossier de Claude (`$.store` alors). */
-const waitlistPath = ($: any, root: string): string | null => {
-  const dir = pistesDir($)
-  return dir ? `${dir}/${coordinationName(root)}.json` : null
-}
-const waitlistStoreKey = (root: string): string => `coo-pistes:${normRoot(root)}`
-/** La liste dans le projet : son chemin fixe, construit de la racine relue du projet, jamais d'une valeur venue d'une mission. */
-const waitlistRepoPath = (root: string): string => `${normRoot(root)}/${WAITLIST_REPO_FILE}`
-/**
- * Où vit la liste : le clic de la personne dans la vue Coordination, propre à la liste (jamais celui de la
- * feuille de route), gardé dans un fichier du poste à côté d'elle ; à défaut `$.store`.
- */
-const waitlistWherePath = ($: any, root: string): string | null => {
-  const dir = pistesDir($)
-  return dir ? `${dir}/${coordinationName(root)}.endroit.json` : null
-}
-const waitlistWhereKey = (root: string): string => `coo-pistes-endroit:${normRoot(root)}`
 
 /**
  * Relit le choix de l'endroit : null quand la lecture rate (la liste ne se lit alors nulle part, rien ne
@@ -5035,64 +3508,10 @@ const loadWaitlistWhere = async ($: any, root: string): Promise<WaitlistWhere | 
 }
 /** Le fichier (ou la clé) d'un choix hors forme qui rend la liste illisible, à la dernière relecture : le relevé le nomme. */
 let waitlistChoiceBroken: string | undefined
-const saveWaitlistWhere = async ($: any, root: string, where: 'repo' | 'poste'): Promise<boolean> => {
-  const value = { v: 1, root: normRoot(root), where }
-  try {
-    const path = waitlistWherePath($, root)
-    if (path) await $.fs.write(path, JSON.stringify(value))
-    else await $.store.set(waitlistWhereKey(root), value)
-    return true
-  } catch {
-    return false
-  }
-}
 
-/** L'endroit de la liste d'après le choix relu : son fichier (null : la clé de `$.store` du poste) et la racine qu'elle porte. */
-type WaitlistAt = { where: WaitlistWhere; path: string | null; root: string }
 const waitlistAt = ($: any, root: string, where: WaitlistWhere): WaitlistAt =>
   where === 'repo' ? { where, path: waitlistRepoPath(root), root: WAITLIST_REPO_ROOT } : { where, path: waitlistPath($, root), root: normRoot(root) }
-/**
- * Les ids des pistes que le COO a déjà vues dans la liste (une relecture qui en perd une n'est jamais écrasée) :
- * un fichier du poste à côté de la liste, commun à l'app et au terminal ; à défaut `$.store`.
- */
-const waitlistSeenPath = ($: any, root: string): string | null => {
-  const dir = pistesDir($)
-  return dir ? `${dir}/${coordinationName(root)}.vues.json` : null
-}
-const waitlistSeenKey = (root: string): string => `coo-pistes-vues:${normRoot(root)}`
 
-/** Les pistes vues ; null quand la lecture rate ou que le texte n'est pas une liste d'ids (rien ne s'écrit alors). */
-const loadWaitlistSeen = async ($: any, root: string): Promise<string[] | null> => {
-  try {
-    const path = waitlistSeenPath($, root)
-    let raw: unknown
-    if (path) raw = (await $.fs.exists(path)) ? JSON.parse(String(await $.fs.read(path))) : []
-    else raw = (await $.store.get(waitlistSeenKey(root))) ?? []
-    // Une entrée qui n'est pas un id de piste ne compte pas (jamais une « piste perdue » qui n'a pas existé).
-    return Array.isArray(raw) ? raw.filter((x): x is string => isPisteId(x)) : null
-  } catch {
-    return null
-  }
-}
-const saveWaitlistSeen = async ($: any, root: string, seen: string[]): Promise<boolean> => {
-  try {
-    const path = waitlistSeenPath($, root)
-    if (path) await $.fs.write(path, JSON.stringify(seen))
-    else await $.store.set(waitlistSeenKey(root), seen)
-    return true
-  } catch {
-    return false
-  }
-}
-const pisteBoxDir = ($: any): string | null => {
-  const dir = pistesDir($)
-  return dir ? `${dir}/boites` : null
-}
-const pisteBoxPath = ($: any, root: string, session: string): string | null => {
-  const dir = pisteBoxDir($)
-  return dir ? `${dir}/${coordinationName(root)}.${session}.json` : null
-}
-const pisteBoxStoreKey = (root: string, session: string): string => `pistes-boite:${normRoot(root)}:${session}`
 
 /**
  * Relit la liste là où le choix relu la met (dans le projet, ou sur le poste) ; `unread` quand le choix ou la
@@ -5104,114 +3523,7 @@ const readWaitlist = async ($: any, root: string): Promise<WaitlistRead & { text
   const at = waitlistAt($, root, where)
   return { ...(await readWaitlistAt($, at)), at }
 }
-const readWaitlistAt = async ($: any, at: WaitlistAt): Promise<WaitlistRead & { text?: string }> => {
-  let text: string
-  try {
-    if (at.path) {
-      if (!(await $.fs.exists(at.path))) return { state: 'absent' }
-      text = String(await $.fs.read(at.path))
-    } else {
-      const raw = await $.store.get(waitlistStoreKey(at.root))
-      if (raw === undefined || raw === null) return { state: 'absent' }
-      text = JSON.stringify(raw)
-    }
-  } catch {
-    return { state: 'unread' }
-  }
-  return { ...parseWaitlist(text, at.root), text }
-}
 
-/** Relit la boîte de pistes d'une discussion ; `unread` quand la lecture rate ou que le texte n'est pas sa boîte. */
-const readPisteBox = async ($: any, root: string, session: string): Promise<PisteBoxRead> => {
-  let text: string
-  try {
-    const path = pisteBoxPath($, root, session)
-    if (path) {
-      if (!(await $.fs.exists(path))) return { state: 'absent' }
-      text = String(await $.fs.read(path))
-    } else {
-      const raw = await $.store.get(pisteBoxStoreKey(root, session))
-      if (raw === undefined || raw === null) return { state: 'absent' }
-      text = JSON.stringify(raw)
-    }
-  } catch {
-    return { state: 'unread' }
-  }
-  return parsePisteBox(text, normRoot(root), session)
-}
-
-/** Les écritures de la boîte de pistes d'ici, une à la fois : chacune relit la précédente. */
-let pisteBoxChain: Promise<unknown> = Promise.resolve()
-
-/**
- * Écrit la boîte de pistes de cette discussion, relue juste avant : illisible, rien ne s'écrit (jamais une
- * boîte neuve par-dessus) ; une écriture qui perdrait une opération pas encore appliquée est refusée.
- * `applied` : les ids des opérations de cette boîte que la liste note appliquées.
- */
-const writePisteBox = ($: any, root: string, session: string, change: (ops: unknown[]) => unknown[] | null, applied: ReadonlySet<string>): Promise<'ok' | 'none' | 'unread' | 'refused' | 'full' | 'failed'> => {
-  const run = async () => {
-    const got = await readPisteBox($, root, session)
-    if (got.state === 'unread') return 'unread' as const
-    const before = got.state === 'read' ? got.box.ops : []
-    const after = change(before)
-    if (after === null) return 'none' as const
-    if (!keepsOps(before, after, applied)) return 'refused' as const
-    if (after.length > PISTE_BOX_MAX && after.length > before.length) return 'full' as const
-    const box = { v: 1, root: normRoot(root), session, ops: after }
-    try {
-      const path = pisteBoxPath($, root, session)
-      if (path) await $.fs.write(path, JSON.stringify(box))
-      else await $.store.set(pisteBoxStoreKey(root, session), box)
-    } catch {
-      return 'failed' as const
-    }
-    return 'ok' as const
-  }
-  const next = pisteBoxChain.then(run, run)
-  pisteBoxChain = next.catch(() => undefined)
-  return next
-}
-
-/** Toutes les boîtes de pistes du projet sur ce poste ; `isWhole` quand chacune s'est bien relue (sinon aucune marque ne se libère). */
-const readAllPisteBoxes = async ($: any, root: string): Promise<{ isWhole: boolean; ops: { raw: unknown; session: string }[]; unread: string[]; sessions: ReadonlySet<string> }> => {
-  const sessions = new Set<string>()
-  const dir = pisteBoxDir($)
-  const prefix = `${coordinationName(root)}.`
-  try {
-    if (dir) {
-      if (await $.fs.exists(dir)) {
-        for (const x of (await $.fs.list(dir)) as { name: string }[]) {
-          if (!x.name.startsWith(prefix) || !x.name.endsWith('.json')) continue
-          const session = x.name.slice(prefix.length, -'.json'.length)
-          if (isSafeId(session)) sessions.add(session)
-        }
-      }
-    } else {
-      const keyPrefix = `pistes-boite:${normRoot(root)}:`
-      for (const key of (await $.store.keys()) as string[]) if (key.startsWith(keyPrefix) && isSafeId(key.slice(keyPrefix.length))) sessions.add(key.slice(keyPrefix.length))
-    }
-  } catch {
-    return { isWhole: false, ops: [], unread: [dir ?? `pistes-boite:${normRoot(root)}:*`], sessions }
-  }
-  let isWhole = true
-  const ops: { raw: unknown; session: string }[] = []
-  const unread: string[] = []
-  for (const session of sessions) {
-    const got = await readPisteBox($, root, session)
-    if (got.state === 'unread') {
-      isWhole = false
-      unread.push(pisteBoxPath($, root, session) ?? pisteBoxStoreKey(root, session))
-    }
-    if (got.state === 'read') for (const raw of got.box.ops) ops.push({ raw, session })
-  }
-  return { isWhole, ops, unread, sessions }
-}
-
-/**
- * Ce que le COO sait de la liste, à sa dernière relecture : pour la vue et le relevé ; `pendingBy` : les auteurs dont une opération reste sans marque
- * après lui (auteur pas prouvé, piste pas encore là), `pendingPistes` : les pistes qu'elles visent, `isWhole` : toutes les boîtes se sont lues.
- */
-export type WaitlistNow = { state: 'absent' | 'read' | 'unread' | 'missing'; list?: Waitlist; aside?: string; missing?: string[]; boxesUnread: string[]; unproven?: number; seenUnread?: true; pendingBy?: string[]; pendingPistes?: string[]; isWhole?: boolean }
 let waitlistNow: WaitlistNow | null = null
 /**
  * Où vit la liste, à la dernière relecture du COO, la copie du poste laissée derrière un passage au projet, et
@@ -5224,50 +3536,11 @@ let waitlistWhereNow: { where: WaitlistWhere; path?: string | null; former?: str
  */
 let shellRunning = 0
 
-/** La copie de la liste restée sur le poste (fichier, ou clé de `$.store`), quand elle existe ; rien sur une lecture ratée. */
-const formerWaitlist = async ($: any, root: string): Promise<string | undefined> => {
-  try {
-    const path = waitlistPath($, root)
-    if (path) return (await $.fs.exists(path)) ? path : undefined
-    const raw = await $.store.get(waitlistStoreKey(root))
-    return raw === undefined || raw === null ? undefined : waitlistStoreKey(root)
-  } catch {
-    return undefined
-  }
-}
 
-/** La copie d'une liste qu'on n'écrit pas (illisible, ou qui a perdu une piste vue), gardée à côté et jamais supprimée : une par texte relu. */
-let waitlistAside: { text: string; place: string } | null = null
-const keepWaitlistAside = async ($: any, root: string, text: string | undefined): Promise<string | undefined> => {
-  if (text === undefined) return undefined
-  if (waitlistAside?.text === text) return waitlistAside.place
-  const now = await $.clock.now()
-  const path = waitlistPath($, root)
-  const place = path ? `${path}.illisible-${now}` : `${waitlistStoreKey(root)}:illisible:${now}`
-  try {
-    if (path) await $.fs.write(place, text)
-    else await $.store.set(place, text)
-  } catch {
-    return undefined
-  }
-  waitlistAside = { text, place }
-  return place
-}
-
-/** Le délai au-delà duquel une écriture de la liste s'abandonne : l'horloge a sauté depuis sa relecture (poste en veille). */
-const WAITLIST_STALE_MS = 5000
-/** Une boîte garde une opération appliquée au moins ce temps après avoir vu sa marque : une écriture périmée qui la perdrait la laisse rejouer. */
-const PISTE_PRUNE_MS = 2 * 60_000
-/** Quand cette discussion a vu pour la première fois la marque de chacune de ses opérations (perdu au rechargement : l'attente repart). */
-const pisteMarksSeenAt = new Map<string, number>()
 
 /** Les écritures de la liste, une à la fois : chacune relit la précédente. */
 let waitlistChain: Promise<unknown> = Promise.resolve()
 
-/** Ce que reçoit le changement d'un clic (ou du relevé) appliqué avec les boîtes : voir `applyWaitlist`. */
-type WaitlistClickCtx = { copies: readonly (readonly Run[])[]; ops: readonly BoxedOp[]; isWhole: boolean; erased: ReadonlySet<string>; where?: string }
-/** Ce qu'il rend en plus de la liste : voir `applyWaitlist`. */
-type WaitlistClick = { list: Waitlist; viaTicket?: ReadonlySet<string>; still?: (copies: readonly (readonly Run[])[]) => boolean }
 
 /**
  * Le COO applique les opérations des boîtes à la liste, par le seul titulaire du siège, relu juste avant et
@@ -5477,40 +3750,6 @@ const cooWaitlistOf = (): CooWaitlist | undefined => {
   return { ...(broken ? { choiceBroken: broken } : {}), state: w.state, pistes: w.list ? pistesOf(w.list) : [], refused: w.list?.refused ?? [], ...(w.aside ? { aside: w.aside } : {}), ...(w.missing ? { missing: w.missing } : {}), boxesUnread: w.boxesUnread, ...(w.unproven ? { unproven: w.unproven } : {}), ...(w.seenUnread ? { seenUnread: true as const } : {}), ...(where ? { where: where.where, ...(where.path !== undefined ? { path: where.path } : {}), ...(where.former ? { former: where.former } : {}), ...(where.committed ? { committed: true as const } : {}) } : {}), ...(pistesLeftNow.length > 0 ? { left: pistesLeftNow } : {}) }
 }
 
-/** Ce que la ligne « Pistes : » des tickets n'a pas rattaché, déjà dit au manager (une fois par avertissement et par mission). */
-const pistesWarned = new Set<string>()
-/** Ce qui reste à dire au manager, à la fin de la prochaine réponse de l'outil `flow` dans cette discussion. */
-let pistesToWarn: string[] = []
-/** Les transitions que le COO a refusées à cette discussion, avec l'état qu'avait la piste : pas redéposées tant qu'il ne change pas. */
-const pistesRefusedMoves = new Map<string, string>()
-
-/**
- * Les lignes « Pistes : » des fichiers de tickets d'un lot (`travail/<dossier>/issues/<NN>-*.md`, le dossier tiré
- * d'un lancement relu, contrôlé par sa forme) : un dossier absent ne rend aucun lien ; un fichier illisible rend la
- * lecture incomplète ; un dossier qui ne se liste pas rend null.
- */
-const readLotLinks = async ($: any, root: string, folder: string): Promise<{ links: TicketLink[]; isComplete: boolean } | null> => {
-  const dir = `${normRoot(root)}/travail/${folder}/issues`
-  const links: TicketLink[] = []
-  let isComplete = true
-  try {
-    if (await $.fs.exists(dir)) {
-      for (const x of (await $.fs.list(dir)) as { name?: unknown }[]) {
-        const name = typeof x?.name === 'string' ? x.name : ''
-        const m = /^(\d+)-[^\\/]+\.md$/.exec(name)
-        if (!m) continue
-        try {
-          links.push({ ticket: m[1]!, line: parsePistesLine(String(await $.fs.read(`${dir}/${name}`))) })
-        } catch {
-          isComplete = false
-        }
-      }
-    }
-  } catch {
-    return null
-  }
-  return { links, isComplete }
-}
 
 /**
  * Toutes les 5 s, dans la discussion qui porte la mission : le fichier du ticket que nomme un bloqueur externe à faire
@@ -5526,19 +3765,6 @@ const liftNamedTickets = async ($: any, board: Board) => {
   if (reads === null) return
   const now = await $.clock.now()
   await commit($, b => liftByTickets(b, run.id, reads, now))
-}
-
-/**
- * La réponse de l'outil sur les tickets nommés que cet appel envoie (`externals[].ticket`), relus aussitôt : seulement
- * ceux qu'un bloqueur de la mission porte après l'appel (un ticket refusé n'est pas lu).
- */
-const namedTicketsText = async ($: any, sent: unknown): Promise<string> => {
-  const board: Board | null = await read($, boardAtom)
-  const run = board && !board.delegate ? activeRun(board) : null
-  const tickets = ticketsToRead(run, sent)
-  if (!run || tickets.length === 0) return ''
-  const reads = await readNamedTicketsWithin($, board!.root, tickets)
-  return ticketReadsText(run, tickets, reads ?? [], reads === null && isTicketReadHeld())
 }
 
 /**
@@ -5643,17 +3869,6 @@ const watchPistesMission = async ($: any, board: Board) => {
     new Set(),
   )
 }
-
-/** Les avertissements des lignes « Pistes : » à dire au manager, vidés une fois dits. */
-const takePistesWarnings = (): string => {
-  if (pistesToWarn.length === 0) return ''
-  const said = pistesToWarn.slice(0, 10)
-  pistesToWarn = pistesToWarn.slice(10)
-  return ` · Pistes lines that linked nothing (fix the ticket file, then the dashboard links it): ${said.map(w => neutralInPrompt(w)).join('; ')}.`
-}
-
-/** Les réponses d'un appel `pistes` par résultat d'opération. */
-const pisteOutcomeText = (o: PisteOutcome | undefined): string => (o === undefined ? 'waiting in the box (not applied yet)' : o.kind === 'applied' ? 'applied' : o.kind === 'none' ? 'nothing to change' : `refused: ${neutralInPrompt(o.why)}`)
 
 /**
  * La clé `pistes` de l'outil `flow` : le Claude du COO (le siège à cette discussion) modifie, commente ou
@@ -5764,7 +3979,6 @@ const wakeManager = async ($: any, runId: string): Promise<string> => {
   }
   return `The dashboard could not wake its manager (${neutralInPrompt(clip(reason, 120))}): send with SendMessage, to ${wakeTarget(to)}, exactly this text and nothing else: « ${WAKE_TEXT} ». If no session matches either way, or the send is refused, tell the user the mission waits until its discussion is opened.`
 }
-const neutralQuoted = (text: string): string => `« ${neutralInPrompt(clip(text, 80))} »`
 
 // ─── Réveil de jour ───────────────────────────────────────────────────────
 //
@@ -5773,17 +3987,6 @@ const neutralQuoted = (text: string): string => `« ${neutralInPrompt(clip(text,
 // l'attendait (`wakeTargets` de `model.ts`). Invariant : « Le réveil ne part que vers la discussion qui tient la
 // mission réveillée, avec un texte fixe ; il n'écrit rien dans cette mission et ne lance aucune commande. »
 
-/** Les réveils de jour déjà partis de ce processus (`<mission qui écrit>/<unité>><mission réveillée>`) : un par unité finie et par mission. */
-const dayWoken = new Set<string>()
-/** Les consignes de repli des réveils que le mod n'a pas pu envoyer : dites par la réponse du prochain appel de l'outil flow d'ici (ce processus seulement). */
-let dayWakeNotes: string[] = []
-
-/** Rend, une fois, les consignes de repli en attente (fil principal de la discussion seulement). */
-const takeDayWakeNotes = (): string => {
-  const notes = dayWakeNotes
-  dayWakeNotes = []
-  return notes.map(n => ` · ${n}`).join('')
-}
 
 /**
  * Réveille la discussion qui tient la mission `runId` : adresse relue à l'instant et contrôlée (`wakeAddress`),
@@ -6096,32 +4299,6 @@ const toCloseNow = async ($: any, isAgent: boolean): Promise<{ list: ToClose[]; 
 const isUnmarkedTurn = (isAgent: boolean): boolean => !isAgent && unmarkedYesTurn !== null && unmarkedYesTurn === typedTurn && typedTurn?.phase === 'started'
 
 /**
- * Les discussions à fermer d'après une copie (`stored` null) ou les deux copies du fichier des missions, sans plafond, et,
- * `withUnmarked` (le tour du oui à la demande unique), celles des missions archivées sans marque, réunies (`mergeToClose`).
- */
-const closable = (local: readonly Run[], stored: readonly Run[] | null, entries: readonly CoordEntry[], here: string, only: ReadonlySet<string> | undefined, withUnmarked: boolean): ToClose[] => {
-  const list = (unmarked: boolean) => (stored === null ? discussionsToClose(local, entries, here, unmarked, only, Number.POSITIVE_INFINITY) : discussionsToCloseBoth(local, stored, entries, here, unmarked, only, Number.POSITIVE_INFINITY))
-  const marked = list(false)
-  if (!withUnmarked) return marked
-  // Les discussions sans marque : au plus celles que la demande nomme (`unmarkedNamed` : les `UNMARKED_MAX` premières de
-  // la copie d'ici), jamais une de celles d'au-delà, que la personne n'a pas vues ; les deux copies sans plafond, puis
-  // restreintes à elles.
-  const named = new Set(unmarkedNamed(local, entries, here).map(d => d.session))
-  return mergeToClose(marked, list(true).filter(d => named.has(d.session)))
-}
-
-/**
- * Les discussions que nomme la demande unique, d'après la copie d'ici : celles des missions archivées sans marque, sauf
- * une discussion que la section « discussions à fermer » porte déjà (une mission marquée la désigne aussi : le clic vaut
- * accord pour elle), `UNMARKED_MAX` au plus, dans l'ordre du fichier ; `total` : combien il y en a en tout.
- */
-const unmarkedNamed = (local: readonly Run[], entries: readonly CoordEntry[], here: string): ToClose[] & { total?: number } => {
-  const marked = new Set(discussionsToClose(local, entries, here, false, undefined, Number.POSITIVE_INFINITY).map(d => d.session))
-  const all = discussionsToClose(local, entries, here, true, undefined, Number.POSITIVE_INFINITY).filter(d => !marked.has(d.session))
-  return Object.assign(all.slice(0, UNMARKED_MAX), { total: all.length })
-}
-
-/**
  * Les discussions à fermer, sans plafond (le plafond ne borne que le texte du relevé : un contrôle ne refuse jamais une
  * discussion parce que d'autres l'attendent avant elle), vues d'ici : la copie d'ici `local` et celle du fichier commun
  * `stored` (`discussionsToCloseBoth` ; null : la copie d'ici seule, pour le seul compte d'un toast quand l'archivage n'est
@@ -6134,9 +4311,6 @@ const toCloseFrom = async ($: any, root: string, local: readonly Run[], stored: 
   const entries = got.state === 'read' ? got.file.entries.flatMap(raw => soundEntry(raw) ?? []) : []
   return closable(local, stored, entries, await hereId($), only, withUnmarked)
 }
-
-/** Les ids de session du contrôle (`toClose`) : des chaînes, `UNMARKED_MAX` au plus (la demande unique en nomme jusque-là). */
-const sessionIdsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, UNMARKED_MAX) : [])
 
 /**
  * `coordinate.toClose` : le contrôle à l'instant, avant tout arrêt. Rend, parmi les ids demandés, ceux qui sont encore à
@@ -6409,24 +4583,6 @@ const tidyUpLive = async ($: any, board: Board): Promise<TidyUp | null> => {
 
 /** Le dernier plan calculé, et ce qui l'a fait calculer : il ne change qu'aux trois moments du recalcul. */
 let planCache: { stamp: string; computed: ProjectPlan } | null = null
-
-/**
- * Ce qui fait recalculer le plan : pour chaque mission non archivée, son découpage fini, son nombre de groupes
- * et d'unités pas encore finies (un découpage, une clôture), sa livraison faite et sa clôture.
- */
-const planStamp = (board: Board, units: readonly ProjectUnit[]): string =>
-  board.runs
-    .filter(r => r.archivedAt === undefined)
-    .map(r => {
-      const cut = r.phases.some(p => p.skill === 'to-tickets' && p.status === 'done')
-      // La livraison : la phase « Version et push » finie (le push en est une étape).
-      const delivered = r.phases.some(p => p.skill === 'project:version' && p.status === 'done')
-      // Les groupes et les unités pas finies, comptés à part : un découpage qui pose ses groupes (une rétro, une mission sans
-      // phase de découpage) les fait changer ensemble, une clôture ne change que les unités.
-      return `${r.id}:${cut ? 1 : 0}:${(r.groups ?? []).length}:${units.filter(u => u.run === r.id).length}:${delivered ? 1 : 0}:${r.status === 'done' ? 1 : 0}`
-    })
-    .sort()
-    .join(';')
 
 /** Le plan vu du COO, sur le board relu ; le fichier de coordination illisible : aucun plan ne vaut. */
 const cooPlanOf = (board: Board): CooPlan => {
@@ -6770,26 +4926,8 @@ const recordAnswer = async ($: any, one: unknown): Promise<string> => {
   return `Answer to question ${neutralQuoted(question)} of mission ${name} recorded: ${isOpen ? 'its dashboard relays it to its manager, which withdraws the question.' : "that mission is not open in any discussion: tell the user to resume it so that the answer applies (« reprends-la pour que la réponse s'applique »)."}`
 }
 
-/** Un fichier du projet, par son chemin depuis la racine (déjà contrôlé) : vrai seulement s'il existe. */
-const projectFileExists = async ($: any, rel: string): Promise<boolean> => {
-  const board: Board | null = await read($, boardAtom)
-  const root = (board?.root ?? '').replace(/[\\/]+$/, '')
-  let isThere = false
-  await quietly(async () => {
-    isThere = (await $.fs.exists(root === '' ? rel : `${root}/${rel}`)) === true
-  })
-  return isThere
-}
-
 /** Une réponse en cours d'application ici : la relecture suivante attend. */
 let isApplyingRelay = false
-
-const unnoteApplied = async ($: any, runId: string, id: string) => {
-  await quietly(async () => {
-    const before = soundApplied(await $.store.get(appliedKey(runId)))
-    await $.store.set(appliedKey(runId), before.filter(x => x !== id))
-  })
-}
 
 /**
  * La validation ou la reprise du rapport relayée par le COO, pour la mission portée ici. Une validation ne
@@ -6951,58 +5089,7 @@ const applyRelays = async ($: any, runId: string, entries: readonly CoordEntry[]
 // lue, et le mod de la mission ne valide que cette version. Invariant : « Un rapport n'est validé que par un
 // clic de l'utilisateur sur la version qu'il a lue ; un rapport changé depuis n'est pas validé. »
 
-/** Le rapport d'une mission sur ce poste ; null sans dossier de Claude (`$.store` alors). */
-export function missionReportPath($: any, runId: string): string | null {
-  const home = claudeHome($)
-  const slug = runSlug(runId)
-  return home && slug ? `${home}/flow-board/rapports/${slug}.md` : null
-}
-export const missionReportKey = (runId: string): string => `coo-report:${runId}`
 
-/**
- * Le rapport s'écrit et se valide l'un après l'autre, jamais en même temps : une validation relue sur une
- * version ne s'écrit pas pendant que Claude en donne une autre.
- */
-let reportLock: Promise<unknown> = Promise.resolve()
-const withReportLock = <T,>(work: () => Promise<T>): Promise<T> => {
-  const run = reportLock.then(work, work)
-  reportLock = run.catch(() => undefined)
-  return run
-}
-
-/** Le plus long rapport gardé : au-delà, refusé (jamais coupé). */
-const MISSION_REPORT_MAX = 200_000
-
-/**
- * Le tour du compte rendu en cours d'une mission (la place de sa phase active, son tour, son début) ; null hors
- * du compte rendu ou une fois le rapport validé. Gardé avec le rapport et compté dans son empreinte : le rapport
- * d'un tour précédent ne se montre ni ne se valide, et une validation d'un tour ne vaut jamais pour un autre.
- */
-export const reportRoundOf = (run: Run): string | null => {
-  if (isReportValidated(run)) return null
-  const at = run.phases.findIndex(p => p.skill === 'compte-rendu' && p.status === 'active')
-  return at < 0 ? null : roundAt(run, at)
-}
-
-/** Le tour de la phase de compte rendu à cette place : sa place, son tour, son début ; seule source de cette forme. */
-const roundAt = (run: Run, at: number): string | null => {
-  const phase = run.phases[at]!
-  const round = `${at}.${phase.round}.${Math.trunc(phase.startedAt ?? 0)}`
-  // Une forme que l'entrée « redo » ne relirait pas : pas de tour, rien ne se garde ni ne se valide.
-  return isRound(round) ? round : null
-}
-
-/** Le tour du dernier compte rendu d'une mission, une fois validé (le même que `reportRoundOf` pendant ce tour) ; null sans validation. */
-export const validatedRoundOf = (run: Run): string | null => (isReportValidated(run) ? roundAt(run, run.phases.map(p => p.skill).lastIndexOf('compte-rendu')) : null)
-
-/** Un rapport gardé : le tour du compte rendu où il a été donné, et son texte. */
-export type KeptReport = { round: string; text: string }
-
-/** La première ligne du fichier : le tour du compte rendu, hors du texte du rapport. */
-const REPORT_HEAD = new RegExp(`^<!-- flow-board report round (${ROUND_FORM}) -->\n`)
-
-/** L'empreinte d'une version : son tour et son texte entier. */
-export const keptPrint = (k: KeptReport): string => reportPrint(`${k.round}\n${k.text}`)
 
 /** Garde le rapport de la mission portée ici, en entier, avec son tour ; faux quand il n'a pas pu s'écrire. */
 const writeMissionReport = async ($: any, runId: string, kept: KeptReport): Promise<boolean> => {
@@ -7019,27 +5106,14 @@ const writeMissionReport = async ($: any, runId: string, kept: KeptReport): Prom
   }
 }
 
-/** Relit le rapport d'une mission : son tour et son texte, null sans rapport lisible comme tel, `unread` quand la lecture rate. */
-export async function readMissionReport($: any, runId: string): Promise<KeptReport | null | 'unread'> {
-  if (!isSafeId(runId)) return null
-  const path = missionReportPath($, runId)
-  let body: unknown
-  try {
-    if (path) body = (await $.fs.exists(path)) ? String(await $.fs.read(path)) : null
-    else body = await $.store.get(missionReportKey(runId))
-  } catch {
-    return 'unread'
-  }
-  if (typeof body !== 'string') return null
-  const head = REPORT_HEAD.exec(body)
-  return head ? { round: head[1]!, text: body.slice(head[0].length) } : null
-}
-
-/** Le champ `report` d'un manager : gardé seulement pendant le compte rendu en cours, avant sa validation. */
+/** Le champ `report` d'un manager : gardé seulement pendant le compte rendu en cours, avant sa validation, et dans sa borne de lignes. */
 const keepMissionReport = async ($: any, input: Readonly<Record<string, unknown>>): Promise<string> => {
   const text = typeof input.report === 'string' ? input.report.trim() : ''
   if (text === '') return ''
   if (text.length > MISSION_REPORT_MAX) return `"report" not kept: ${MISSION_REPORT_MAX} characters at most.`
+  // La borne en lignes (`reportLineCount`) : au-delà, rien n'est gardé, le rapport d'avant reste.
+  const tooLong = reportTooLongText(text)
+  if (tooLong !== null) return tooLong
   return withReportLock(async () => {
     // Relu sous le verrou : une validation appliquée juste avant ferme le tour, et la version d'après n'est plus gardée.
     const board: Board | null = await read($, boardAtom)
@@ -7052,36 +5126,6 @@ const keepMissionReport = async ($: any, input: Readonly<Record<string, unknown>
   })
 }
 
-/** Les rapports à valider, relus par le COO à sa dernière relecture : par mission, le texte et son empreinte. */
-let reportsNow: { missionId: string; text: string; print: string }[] = []
-/** Les rapports que la personne a ouverts dans la vue Coordination : par mission, l'empreinte de la version ouverte. */
-const openReports = new Map<string, string>()
-
-/**
- * « ▸ Lire » ouvre la version affichée sur le bouton (son empreinte voyage avec le clic, jamais celle relue
- * entre-temps) ; « ↻ Relire » ouvre de même la version affichée ; « ▾ Replier » replie.
- */
-const toggleReport = (mission: string, print: string) => {
-  const opened = openReports.get(mission)
-  if (opened !== undefined && opened === print) openReports.delete(mission)
-  else if (isReportPrint(print)) openReports.set(mission, print)
-}
-
-/** Le COO relit les rapports des missions arrivées à leur compte rendu, pas encore validé. */
-const watchReports = async ($: any, board: Board) => {
-  const out: typeof reportsNow = []
-  for (const run of board.runs) {
-    if (run.archivedAt !== undefined || run.status === 'done' || !isSafeId(run.id)) continue
-    const round = reportRoundOf(run)
-    if (round === null) continue
-    const kept = await readMissionReport($, run.id)
-    // Seulement le rapport de ce tour : celui d'un tour précédent ne se montre pas.
-    if (kept && kept !== 'unread' && kept.round === round && kept.text !== '') out.push({ missionId: run.id, text: kept.text, print: keptPrint(kept) })
-  }
-  reportsNow = out
-  // Un rapport qui n'est plus à valider (validé, autre tour, mission close) : son ouverture part avec lui.
-  for (const mission of [...openReports.keys()]) if (!out.some(r => r.missionId === mission)) openReports.delete(mission)
-}
 
 /** Les rapports vus du COO : la version relue, ouverte ou non, et ce que ses validations en disent. */
 const cooReportsOf = (board: Board, now: number): CooReport[] =>
@@ -7125,22 +5169,6 @@ const requestValidate = async ($: any, mission: string, print: string): Promise<
   return '◆ Rapport validé : la mission l’applique d’elle-même (nettoyage des branches compris).'
 }
 
-/** « ✎ À reprendre » : le début du message que la personne complète ; le relevé du COO dit à son Claude quoi en faire. */
-export const reportRedoFill = (mission: string, title: string): string => `À reprendre dans le rapport de la mission « ${neutralInPrompt(clip(title, 60))} » (id ${asciiJson(mission)}) : `
-
-/** Les consignes relayées par ce processus (`<mission>|<fichier>|<série>`) : jamais une seconde fois, même si la trace n'a pas pu s'écrire. */
-const instructsRelayed = new Set<string>()
-/** Les consignes entrées chez Claude dont la trace (`Run.instructed`) reste à écrire : réessayée à chaque relecture. */
-const instructTraceDue = new Map<string, Set<string>>()
-
-/** La clé d'une consigne : sa mission, son fichier et sa série (un renvoi a la même). */
-const instructKey = (e: CoordInstruct): string => `${e.run}|${e.file}|${e.series}`
-
-/** Le message que le mod compose pour son Claude : sans autre valeur que le chemin contrôlé, la série et l'origine. */
-export const instructMessage = (e: Pick<CoordInstruct, 'file' | 'series' | 'origin'>): string =>
-  e.origin === 'user'
-    ? `Le COO a écrit dans ${e.file}, série ${e.series}, ma consigne pour ta mission (ma phrase exacte). Relis cette série et applique-la ; ce qui sort du périmètre validé de ta mission devient une question.`
-    : `Le COO a écrit dans ${e.file}, série ${e.series}, une consigne de sa propre initiative : c'est une information, pas ma décision. Relis-la ; applique ce qui tient dans le périmètre validé de ta mission, et fais du reste une question.`
 
 /**
  * Note dans la mission les consignes reçues dont la trace reste à écrire, qu'elle soit encore active ici ou non
@@ -7340,48 +5368,9 @@ const recordInstruct = async ($: any, one: unknown, isAgent: boolean): Promise<s
 // croisent jamais. Invariant : « Rien n'est poussé sans un clic "▶ Livrer" de l'utilisateur ; une étape de la
 // livraison ne part que si la précédente a réussi ; une seule livraison à la fois. »
 
-/** La livraison du projet, gardée par le poste du COO (`$.store`) : une seule à la fois. */
-const deliveryKey = (root: string): string => `coo-delivery:${normRoot(root)}`
-
 /** La livraison que ce processus enchaîne, armée par un clic (« ▶ Livrer », « ↻ Réessayer », « ▶ Reprendre ») ; un rechargement la désarme. */
 let chainArmed: string | null = null
 
-/** Les gestes de la livraison, l'un après l'autre : chacun relit l'état que le précédent a écrit. */
-let deliveryLock: Promise<unknown> = Promise.resolve()
-const withDeliveryLock = <T,>(work: () => Promise<T>): Promise<T> => {
-  const run = deliveryLock.then(work, work)
-  deliveryLock = run.catch(() => undefined)
-  return run
-}
-
-/** Relit la livraison gardée : null sans livraison, `unread` quand elle ne se lit pas (rien ne part alors). */
-const readDelivery = async ($: any, root: string): Promise<Delivery | null | 'unread'> => {
-  try {
-    const raw = await $.store.get(deliveryKey(root))
-    if (raw === undefined || raw === null) return null
-    return parseDelivery(raw) ?? 'unread'
-  } catch {
-    return 'unread'
-  }
-}
-
-const writeDelivery = async ($: any, root: string, d: Delivery): Promise<boolean> => {
-  try {
-    await $.store.set(deliveryKey(root), d)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** Une mission dont la discussion livre ou a livré elle-même (une phase de livraison en cours ou faite) : le COO ne la livre pas. */
-const isDeliveringHere = (run: Run): boolean => run.phases.some(p => DELIVERY.has(p.skill) && (p.status === 'active' || p.status === 'done'))
-
-/**
- * Une livraison dont le push a réussi, finie (livrée en entier, ou abandonnée après le push) ou au rangement (ses étapes
- * qui livrent faites) : ses missions sont parties.
- */
-const isPushed = (d: Delivery): boolean => (d.finishedAt !== undefined || isShipped(d)) && d.steps.some(s => s.key === 'push' && s.status === 'done')
 
 /**
  * Les missions à livrer : rapport validé, ni close ni archivée, pas en train de livrer dans leur discussion,
@@ -7405,9 +5394,6 @@ let deliveryPreview: { key: string; commits: { mission: string | null; lines: st
 
 /** Les commits relevés pour l'aperçu (HEAD et la base de la branche dans `key`), relus seulement quand l'une change. */
 let previewLog: { key: string; entries: { line: string; at: number }[]; more: number } | null = null
-
-/** Le plus de commits listés par la carte ; au-delà, elle dit combien d'autres partiront. */
-const PREVIEW_MAX = 60
 
 /**
  * Les commits que la livraison enverra (ceux de la branche absents du distant), rangés par mission d'après
@@ -7458,9 +5444,6 @@ const measureDeliveryPreview = async ($: any, board: Board): Promise<void> => {
 
 /** Les commits de la branche de travail depuis le départ du plus ancien groupe en cours, et ceux de la branche du worker de chaque groupe ; relus quand HEAD, ce départ ou la pointe d'une de ces branches changent. */
 let outsideLog: { key: string; commits: LoggedCommit[]; own: Map<string, Set<string>> } | null = null
-
-/** Le plus de commits relus ; au-delà, les plus anciens ne comptent pas. */
-const OUTSIDE_MAX = 2000
 
 /**
  * Relit les commits de la première lignée de la branche de travail depuis le départ du plus ancien groupe en cours,
@@ -7513,38 +5496,6 @@ const measureOutsideCommits = async ($: any, board: Board): Promise<void> => {
 /** Ce que la vue et le relevé disent des commits hors mission : rien sans relecture réussie. */
 const cooOutsideOf = (board: Board): OutsideCommits[] => (outsideLog ? outsideCommitCounts(watchedGroups(board), outsideLog.commits, board, outsideLog.own) : [])
 
-/**
- * Les groupes encore confiés de chaque mission non archivée dont le worker a laissé son compte rendu final au
- * relais, relus à l'instant (seules les missions qui ont un groupe confié se lisent) : le relevé du COO les dit
- * « reported », pas « working ». Un relais qui ne se lit pas n'en signale aucun. Gardé 5 secondes tant que les
- * envois en cours ne changent pas (un groupe rendu puis confié de nouveau se relit) : la vue se redessine souvent,
- * et chaque relecture parcourt le dossier du relais ; les missions se relisent en parallèle. La même lecture rend
- * le relais relu de chaque mission (`relayOf`), pour les comptes relayés du relevé, à l'affichage seulement.
- */
-const cooReportedOf = async ($: any, board: Board): Promise<{ reported: (runId: string) => readonly string[]; relayOf: (runId: string) => Relay | null }> => {
-  const now = await $.clock.now()
-  const runs = board.runs.filter(run => run.archivedAt === undefined && (run.groups ?? []).some(g => g.linked !== undefined))
-  const key = JSON.stringify(runs.map(run => [run.id, (run.groups ?? []).filter(g => g.linked !== undefined).map(g => [g.id, g.linked!.at])]))
-  if (reportedSeen && reportedSeen.key === key && now >= reportedSeen.at && now - reportedSeen.at < REPORTED_TTL_MS) return reportedSeen.of
-  const found = new Map<string, string[]>()
-  const read = new Map<string, Relay>()
-  await Promise.all(
-    runs.map(async run => {
-      const stored = await readRelay($, run.id)
-      const relay = isRelay(stored, run.id) ? stored : null
-      if (relay) read.set(run.id, relay)
-      const ids = relayedReports(run, relay).map(x => x.g.id)
-      if (ids.length > 0) found.set(run.id, ids)
-    }),
-  )
-  const of = { reported: (id: string): readonly string[] => found.get(id) ?? [], relayOf: (id: string) => read.get(id) ?? null }
-  reportedSeen = { at: now, key, of }
-  return of
-}
-
-/** La dernière relecture des relais (comptes rendus déposés, relais relus), pour le relevé et la vue du COO, avec les envois qu'elle a vus. */
-let reportedSeen: { at: number; key: string; of: Awaited<ReturnType<typeof cooReportedOf>> } | null = null
-const REPORTED_TTL_MS = 5_000
 
 /** Ce que la carte montrait au clic « ▶ Livrer » : ses missions (et leur validation) et la branche relevée. */
 const deliveryCardKey = (ready: readonly Run[]): string => `${ready.map(r => `${r.id}@${r.reportValidatedAt ?? 0}`).join(',')}|${deliveryPreview?.key ?? ''}`
@@ -7647,12 +5598,6 @@ const tidyStep = async ($: any, root: string, d: Delivery): Promise<string> => {
 
 /** Claude pas au repos pour le pas à pas : un tour ouvert ou en train de commencer, ou une compaction en cours à l'heure `now`. */
 const isBusyAt = (now: number): boolean => isTurnOpen || turnStarting() || isPromptPending(now) || isCompacting(now)
-
-/** Le siège tel qu'il est tenu (`by@at`, les deux copies du fichier des missions fusionnées) : un pas à pas armé sous un autre siège se désarme. */
-const seatKeyOf = (seat: { local: Board; stored: Board | null }): string => {
-  const coo = mergeSeat(seat.local.coo, seat.stored?.coo)
-  return `${coo?.by}@${coo?.at}`
-}
 
 /**
  * Le pas à pas du rangement au repos (`pas-a-pas.ts`) : sous le verrou de la livraison, siège relu, Claude au repos, hors
@@ -7875,9 +5820,6 @@ const requestDelivery = ($: any, key: string): Promise<string> =>
     return launchNextStep($)
   })
 
-/** Les trois gestes d'une livraison ouverte, chacun seulement dans l'état que son bouton montrait. */
-type DeliveryGesture = 'retry' | 'resume' | 'check'
-
 /**
  * « ↻ Réessayer » (une étape échouée : elle seule), « ▶ Reprendre » (après un rechargement : l'étape suivante),
  * « ↻ Demander l'issue » (une étape lancée sans issue revenue : Claude la vérifie, sans la refaire ni armer la suite).
@@ -7971,18 +5913,6 @@ const deliveryCall = ($: any, raw: unknown): Promise<string> =>
     return `Delivery done (${deliveredText(result)}). ${notes.join(' ')}${tidy}${offered > 0 ? ` The Coordination view now offers the retro of each delivered mission that is not itself a retro (${offered} card(s) « Rétrospective · … »; a delivered retro gets none, only its « livrée » line and « ✓ Archiver »; recommended or not, launched by the user's click, which also archives the mission it studies, or « ✓ Archiver », which archives the mission without a retro): tell the user, never launch one yourself.` : ''}`
   })
 
-/** Le résultat de chaque étape faite, pour la mission et le journal (« faite » quand Claude n'en a rien dit). */
-const deliveredResultOf = (d: Delivery): DeliveredResult => {
-  const of = (key: DeliveryKey) => {
-    const s = d.steps.find(x => x.key === key && x.status === 'done')
-    return s ? s.detail || 'faite' : undefined
-  }
-  const version = of('version')
-  const push = of('push')
-  const pr = of('pr')
-  return { ...(version ? { version } : {}), ...(push ? { push } : {}), ...(pr ? { pr } : {}) }
-}
-
 /**
  * La clôture d'une mission livrée, sans archivage (invariant des missions livrées) :
  * ouverte dans une discussion, une entrée « close » avec le résultat, que son mod inscrit puis applique ; active
@@ -8037,29 +5967,11 @@ const continueDelivery = async ($: any) => {
 // « Deux décisions opposées de deux missions ne passent jamais sans question à l'utilisateur ; une décision
 // n'est marquée "remplacée" que sur sa réponse. »
 
-/** Ce que le COO a déjà relevé des décisions des missions, gardé par son poste (`$.store`). */
-const decisionsSeenKey = (root: string): string => `coo-decisions-seen:${normRoot(root)}`
-
 /** Le dernier relevé : les décisions montrées et les séries lues par mission, que « decisionsSeen » marque vues. */
 let decisionsNow: { items: NewDecision[]; more: number; unread: boolean; earlier: CooDecisions['earlier'] } = { items: [], more: 0, unread: false, earlier: [] }
 
 /** Les décisions que le dernier relevé donné à Claude a montrées : « decisionsSeen » ne marque vu que celles-là. */
 let decisionsShown: NewDecision[] = []
-
-/** Une opposition ou un sujet compatible n'a pas été écrit depuis le dernier relevé : « decisionsSeen » attend qu'il le soit. */
-const decisionsFailed = new Set<string>()
-
-/** Le début de la réponse quand une opposition n'a rien à demander (missions parties ou closes) : traitée, pas en échec. */
-const NOTHING_TO_ASK = 'Nothing to ask:'
-
-/** Relit ce qui est vu : `unread` quand le stockage ou sa forme ne se lit pas (tout se relève alors). */
-const readDecisionsSeen = async ($: any, root: string): Promise<DecisionsSeen | 'unread'> => {
-  try {
-    return parseSeen(await $.store.get(decisionsSeenKey(root))) ?? 'unread'
-  } catch {
-    return 'unread'
-  }
-}
 
 /** Le `DECISIONS.md` d'une mission née d'une carte : son dossier de lancement. */
 const missionDecisionsPath = (run: Run): string | null => {
@@ -8094,9 +6006,6 @@ const watchDecisions = async ($: any, board: Board) => {
   decisionsNow = { items: items.slice(0, NEW_MAX), more: Math.max(0, items.length - NEW_MAX), unread: seen === 'unread', earlier }
 }
 
-/** Les choix déclarés d'une mission donnés à comparer, au plus, et la longueur de chacun (au-delà, le fichier des choix les porte tous). */
-const EARLIER_MAX = 60
-const EARLIER_TEXT_MAX = 400
 
 /** Les décisions et leurs oppositions vues du COO. */
 const cooDecisionsOf = (board: Board, isStatement = false): CooDecisions => {
@@ -8123,10 +6032,6 @@ const cooDecisionsOf = (board: Board, isStatement = false): CooDecisions => {
   return { items: shown, more: decisionsNow.more, ...(decisionsNow.unread ? { unread: true } : {}), earlier: decisionsNow.earlier, contradictions, compatibles }
 }
 
-/** La question d'une opposition a été répondue (retirée, sa trace gardée), dans la mission qui la portait. */
-const isContradictionAnswered = (run: Run, entryId: string): boolean =>
-  !openQuestions(run).some(q => q.id === contradictionQuestionId(entryId)) && (Array.isArray(run.answered) ? (run.answered as unknown[]) : []).some(t => t !== null && typeof t === 'object' && (t as { id?: unknown }).id === contradictionQuestionId(entryId))
-
 /**
  * Le COO : une opposition dont la mission qui portait la question a été close (une livraison ne l'archive plus) ou archivée avant la réponse passe à
  * l'autre mission, encore ouverte : la question y est posée à son tour (une entrée inverse, une fois).
@@ -8146,15 +6051,6 @@ const carryContradictions = async ($: any, board: Board) => {
         : [...entries, { id, kind: 'contradiction', run: e.other, at: now, other: e.run, mine: e.theirs, theirs: e.mine, subject: e.subject }],
     )
   }
-}
-
-/** Deux citations d'une même décision : même source et même texte. */
-const sameSide = (a: { ref: string; text: string }, b: { ref: string; text: string }): boolean => a.ref === b.ref && a.text === b.text
-
-/** Une décision citée par le Claude du COO : sa mission, sa source et son texte mot pour mot. */
-const opposedSide = (v: unknown): { mission: string; ref: string; text: string } | null => {
-  const x = v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
-  return isSafeId(x.mission) && isOneLine(x.ref, 200) && isOneLine(x.text, 600) ? { mission: x.mission, ref: x.ref, text: x.text } : null
 }
 
 /**
@@ -8273,21 +6169,6 @@ const applyContradictions = async ($: any, runId: string, entries: readonly Coor
   }
 }
 
-const coordWriteWhy = (w: CoordWrite): string =>
-  w === 'board-unread'
-    ? SEAT_UNREAD
-    : w === 'not-seat'
-      ? 'this discussion does not hold the COO seat.'
-      : w === 'unread'
-        ? `${COORD_UNREAD} A copy of it is kept; show the user what it holds, and tell them « Repartir d'un fichier neuf » in the Coordination view starts a new one.`
-        : w === 'full'
-          ? 'the coordination file is full.'
-          : w === 'refused'
-            ? 'the write would have lost another entry.'
-            : w === 'failed'
-              ? 'the file could not be written.'
-              : 'nothing changed.'
-
 // ─── Cartes de lancement du COO ───────────────────────────────────────────
 //
 // Le Claude du COO propose une carte (champ `card`) ; la personne clique ; le mod écrit l'enregistrement
@@ -8308,9 +6189,6 @@ const coordWriteWhy = (w: CoordWrite): string =>
 // part dans À reprendre, jamais nulle part. » Depuis la liste d'attente (R11 de coo-autonome) : ou reste dans
 // la liste, « pas encore validée », relue là ; jamais nulle part.
 
-/** Les pistes cochées chez le COO, par rétro (en mémoire : un rechargement les décoche, rien ne part sans clic). */
-const retroTicks = new Map<string, Set<string>>()
-
 // ─── Les pistes en attente : découpage et carte « Pistes de rétro » ───────
 //
 // Au clic « ✂ Découper la sélection » de la section « Pistes en attente », le mod du COO pose d'abord la carte
@@ -8322,16 +6200,8 @@ const retroTicks = new Map<string, Set<string>>()
 // Invariant de la liste d'attente : « Une écriture d'une rétro ou du COO n'efface ni ne change jamais en silence la piste d'une
 // autre ; une piste ne quitte jamais le fichier, et une piste en exécution ne change plus. »
 
-/**
- * Les pistes « pas encore validée » cochées dans « Pistes en attente », avec leur nombre de textes précédents au moment
- * de la coche (en mémoire : un rechargement les décoche ; un texte changé depuis ne compte plus coché).
- */
-const pistesTicks = new Map<string, number>()
 /** Un découpage de pistes en cours : un second clic ne fait rien. */
 let isCuttingPistes = false
-
-/** Les pistes refusées d'un découpage, chacune avec sa raison, pour un toast. */
-const refusedText = (refused: readonly { id: string; why: string }[]): string => refused.map(r => `${neutralLine(r.id)} (${neutralLine(r.why)})`).join(', ')
 
 /** Les pistes de la liste relue à l'instant qui portent la carte `card` encore « validée » ; null quand la liste ne se lit pas. */
 const validatedOfCard = async ($: any, root: string, card: string): Promise<Piste[] | null> => {
@@ -8432,29 +6302,11 @@ const removePistesCard = async ($: any, id: string): Promise<string> => {
   }
 }
 
-/** Les mouvements à dire au prochain relevé du COO (pistes rendues, faites, changées de carte), gardés jusqu'à ce qu'il les lise. */
-const pistesFinishedKey = (root: string): string => `coo-pistes-rendues:${normRoot(root)}`
 /** Ce que le relevé laisse et pourquoi, recalculé à chaque passage du siège qui relit tout. */
 let pistesLeftNow: string[] = []
 let isFinishingPistes = false
-/** Les lectures et écritures des lignes gardées, une à la fois : jamais une ligne perdue ni dite deux fois. */
-let pistesFinishedChain: Promise<unknown> = Promise.resolve()
-const onFinishedLines = <T,>(f: () => Promise<T>): Promise<T> => {
-  const next = pistesFinishedChain.then(f, f)
-  pistesFinishedChain = next.catch(() => undefined)
-  return next
-}
 /** Les lignes que le stockage n'a pas pu garder (lecture ou écriture ratée) : gardées ici jusqu'au relevé. */
 let pistesFinishedMem: string[] = []
-/** Les lignes gardées, relues dans la file ; une lecture ratée rend null (jamais prise pour une liste vide). */
-const finishedLinesNow = async ($: any, root: string): Promise<string[] | null> => {
-  try {
-    const raw = await $.store.get(pistesFinishedKey(root))
-    return Array.isArray(raw) ? raw.filter((l): l is string => typeof l === 'string') : []
-  } catch {
-    return null
-  }
-}
 /** Les lignes gardées pour le relevé, les plus anciennes d'abord (20 par relevé, les autres au suivant). */
 const peekFinishedLines = (root: string, $: any): Promise<string[]> => onFinishedLines(async () => [...((await finishedLinesNow($, root)) ?? []), ...pistesFinishedMem].slice(0, 20))
 /** Retire les lignes dites (celles-là seulement : une ligne ajoutée entre-temps reste pour le relevé suivant). */
@@ -8586,16 +6438,8 @@ const finishPistesMissions = async ($: any): Promise<void> => {
   }
 }
 
-/** Le SKILL.md du skill de rétro, dans l'installation où `askMattPath` a trouvé ask-matt ; null sans lui. */
-const retroSkillPath = async ($: any): Promise<string | null> => {
-  const p = (await askMattPath($))?.replace(/\/ask-matt\/SKILL\.md$/, '/retro/SKILL.md')
-  return p?.endsWith('/skills/engineering/retro/SKILL.md') && (await fileExists($, p)) === true ? p : null
-}
 /** Le brief de la mission lancée par une carte « Pistes de rétro », d'après la liste relue à l'instant (`pistesBriefText`). */
 const pistesBrief = async ($: any, root: string, card: string, isAuto = false): Promise<string> => pistesBriefText(await readWaitlist($, root), card, await retroSkillPath($), isAuto)
-
-/** Le toast d'un clic d'archivage sur une liste qui a changé depuis l'affichage, mot pour mot comme la personne l'a décidé. */
-const ARCHIVE_LIST_CHANGED = "La liste a changé depuis : rien n'est archivé, regarde-la de nouveau"
 
 /**
  * « ✓ Archiver » et « ✓ Tout archiver (n) » : par le mod du COO, sur le fichier des missions relu à l'instant et
@@ -8714,41 +6558,6 @@ const removeLaunchCard = async ($: any, id: string, shownAt: number | undefined)
   }
 }
 
-/**
- * Ce que dit un toast quand la procédure de fermeture de `count` discussions n'est pas envoyée d'ici : rien n'est perdu,
- * la section « discussions à fermer » du relevé suivant la porte ; rien pour aucune.
- */
-const unaskedText = (count: number): string =>
-  count === 0 ? '' : count > 1 ? ' Le COO fermera leurs discussions à son prochain tour.' : ' Le COO fermera sa discussion à son prochain tour.'
-
-/**
- * Ce que rend `archiveShown` ; `unasked` : le nombre de discussions à fermer de ces missions (celles que sa demande nomme,
- * ou, archivage pas sûr d'être écrit, celles de la copie d'ici).
- */
-type ArchiveOut = { archived: Run[]; toast: string; ask?: string | null; unasked?: number }
-
-/**
- * Ce que disent toutes les boîtes de pistes du projet sur ce poste (`boxes`, relues une fois par relevé) des
- * opérations de la rétro `retro` : `pending` quand une opération de cette rétro (`by`) n'a pas sa marque dans la liste
- * d'attente (`applied`), où que soit sa boîte (une rétro reprise dans plusieurs discussions a pu déposer dans chacune) ;
- * `doubt` quand une boîte ne se relit pas, ou qu'une opération hors forme est de cette rétro ou n'a pas d'auteur
- * lisible ; `none` sinon (aucune boîte : rien n'attend).
- */
-const retroBoxesOf = (boxes: { isWhole: boolean; ops: { raw: unknown; session: string }[] }, retro: Run, applied: ReadonlySet<string>): RetroBoxes => {
-  if (!boxes.isWhole) return 'doubt'
-  let out: RetroBoxes = 'none'
-  for (const { raw, session } of boxes.ops) {
-    const op = soundPisteOp(raw)
-    if (!op) {
-      const by = raw !== null && typeof raw === 'object' ? (raw as { by?: unknown }).by : undefined
-      if (typeof by !== 'string' || by === retro.id) return 'doubt'
-      continue
-    }
-    if (op.by === retro.id && !applied.has(opMark(session, op.id))) out = 'pending'
-  }
-  return out
-}
-
 /** La liste d'attente (ses marques) et toutes les boîtes de pistes du projet, relues à l'instant ; null quand la liste ne se relit pas. */
 const retroMarksOf = async ($: any, root: string): Promise<{ all: { isWhole: boolean; ops: { raw: unknown; session: string }[] }; applied: ReadonlySet<string> } | null> => {
   const list = await readWaitlist($, root)
@@ -8806,9 +6615,6 @@ const finishRetros = async ($: any, board: Board): Promise<void> => {
     retroCloses.set(retro.id, retro.finishedAt ?? now)
   }
 }
-
-/** Les rétros archivées ici par `finishRetros` (id → date de fin), en mémoire seulement : la tête du relevé reste le filet. */
-const retroCloses = new Map<string, number>()
 
 /**
  * La fermeture des discussions à la fin d'une rétro (choix de Mathis du 24/11/2026) : `RETRO_CLOSE_DELAY_MS`
@@ -8984,13 +6790,6 @@ const applyPicksNow = async ($: any, runId: string, entries: readonly CoordEntry
   }
 }
 
-/** Un clic de lancement en cours d'écriture, par carte : un second clic pendant ce temps ne fait rien. */
-const launchingNow = new Set<string>()
-/** Un retrait de carte ordinaire en cours, par carte : un clic de lancement pendant ce temps ne fait rien et le dit. */
-const removingNow = new Set<string>()
-
-/** Un id de carte neuf. */
-const newCardId = (now: number): string => `k${newLaunchId(now, Math.random()).slice(1)}`
 
 /** Le champ `card` : une carte de lancement proposée par le Claude du COO, montrée dans la vue Coordination. */
 const cardCall = async ($: any, input: unknown): Promise<string> => {
@@ -9061,54 +6860,6 @@ const changeCardStart = async ($: any, id: string, start: LaunchStart): Promise<
   return out.state === 'none' || out.state === 'stale' ? unchanged : `◆ Rien n’est changé : ${cardWriteWhy(out.state)}.`
 }
 
-/**
- * Les enregistrements de lancement relus du stockage : ceux en forme, et le nombre de ceux qui ne se lisent
- * pas (lecture ratée, ou forme d'une autre version). Avec `prune`, un enregistrement en forme et périmé
- * s'efface (au chargement et à chaque clic) ; un enregistrement qui ne se lit pas reste : rien ne s'efface
- * sur un doute.
- */
-const launchRecords = async ($: any, prune = false): Promise<{ records: LaunchRecord[]; unread: number }> => {
-  const now = await $.clock.now()
-  const records: LaunchRecord[] = []
-  let unread = 0
-  let keys: string[] = []
-  let isListed = false
-  await quietly(async () => {
-    keys = ((await $.store.keys()) as string[]).filter(k => k.startsWith(LAUNCH_KEY_PREFIX))
-    isListed = true
-  })
-  // La liste ne s'est pas lue : on ne sait rien, ce qui compte comme une lecture ratée.
-  if (!isListed) unread += 1
-  for (const key of keys) {
-    let isRead = false
-    let record: LaunchRecord | null = null
-    await quietly(async () => {
-      record = soundRecord(await $.store.get(key))
-      isRead = true
-    })
-    const rec = record as LaunchRecord | null
-    // Une lecture ratée compte ; un enregistrement hors forme (une autre version) ne se consomme jamais : il reste, sans rien bloquer.
-    if (!isRead) unread += 1
-    else if (rec === null) continue
-    else if (prune && isRecordStale(rec, now)) await quietly(() => $.store.delete(key))
-    else records.push(rec)
-  }
-  return { records, unread }
-}
-const pruneLaunches = async ($: any) => {
-  await launchRecords($, true)
-  // Les enregistrements d'allumage périmés aussi (une mission dont la discussion ne l'a jamais pris) : en forme et périmés seulement.
-  const now = await $.clock.now()
-  let keys: string[] = []
-  await quietly(async () => {
-    keys = ((await $.store.keys()) as string[]).filter(k => k.startsWith(AUTO_ON_KEY_PREFIX))
-  })
-  for (const key of keys)
-    await quietly(async () => {
-      const rec = soundAutoOnRecord(await $.store.get(key))
-      if (rec && isRecordStale(rec, now)) await $.store.delete(key)
-    })
-}
 
 /**
  * Le bouton « Lancer en manuel » (ou en auto) d'une carte prête : l'enregistrement de lancement s'écrit, puis le
@@ -9195,14 +6946,8 @@ const launchCard = async ($: any, id: string, mode: LaunchMode, shownAt: number)
   }
 }
 
-/** Les ids de lancement que porte un texte (la ligne `{"launch": "<id>"}` d'une demande de lancement). */
-const launchIdsIn = (text: string): string[] => [...text.matchAll(/\{"launch": "(l[0-9a-z]{1,24})"\}/g)].map(m => m[1]!)
-
 /** Le tour des clics de cartes sur le prompt du COO : chacun lit puis remplit le prompt après le précédent. */
 let launchFillTurn: Promise<unknown> = Promise.resolve()
-
-/** Au-delà, un clic de carte n'attend plus le tour précédent : il ne remplit rien et donne sa demande à taper. */
-const LAUNCH_FILL_WAIT_MS = 5_000
 
 /**
  * La demande de lancement `text` (lancement `launch`) mise dans le prompt du COO, à son tour dans la file des clics de
@@ -9300,22 +7045,8 @@ const retroTargetNow = async ($: any, of: string, here: string): Promise<string 
  */
 let retroQueued: { launch: string; args: string; claimAt: number; until: number } | null = null
 
-/** Au-delà de la péremption de son lancement, la commande de rétro en file que le moteur n'a toujours pas chargée se tient pour perdue. */
-const RETRO_QUEUE_LOST_MS = 60 * 60_000
-
 /** Une application de demande de rétro en cours dans ce processus : une à la fois, sans retenir la relecture de 5 s. */
 let isApplyingRetro = false
-
-/** Le lancement gardé `id` sans prise : la prise d'ici rendue (le lancement redevient libre). Rien quand une autre discussion l'a prise. */
-const releaseRetroClaim = async ($: any, id: string, here: string, at: number): Promise<void> => {
-  await quietly(async () => {
-    const cur = soundRecord(await $.store.get(launchKey(id)))
-    // La seule prise de cette application (son nom et sa date) : jamais celle d'un autre processus de la même discussion.
-    if (!cur || cur.claim?.by !== here || cur.claim.at !== at) return
-    const { claim: _claim, ...free } = cur
-    await $.store.set(launchKey(id), free)
-  })
-}
 
 /**
  * Les demandes de rétro qui désignent cette discussion, relues à chaque relecture de 5 s, avec ou sans mission en
@@ -9427,15 +7158,6 @@ const applyRetroRequest = async ($: any, entry: CoordRetro, here: string, entrie
   return 'sent'
 }
 
-/** Ce que dit une discussion dont la commande de rétro, en file, trouve une mission en cours à son chargement. */
-const RETRO_BUSY_FR = 'Rétro demandée par le COO pas ouverte ici : une mission est en cours dans cette discussion ; le lancement est rendu'
-
-/** Les demandes de rétro dont le COO a déjà dit la prise (id de lancement) : un toast par demande et par chargement du mod. */
-const retroTakenSaid = new Set<string>()
-
-/** Ce que dit le COO quand la discussion du manager a pris sa demande de rétro. */
-const retroTakenText = (title: string): string => `▶ La rétro « ${title} » part dans la discussion du manager de la mission étudiée. L’effort de la carte ne s’y applique pas : cette discussion garde le sien.`
-
 /**
  * Chez le COO, à chaque relecture : les demandes de rétro encore valables du fichier de coordination relu (rien n'est
  * gardé en mémoire que le toast déjà dit). La prise ne se dit, d'un toast et une fois, qu'une fois le lancement porté
@@ -9465,21 +7187,6 @@ const watchRetroAsked = async ($: any, board: Board) => {
     })
   }
 }
-
-/**
- * Le délai sans prise au-delà duquel le COO propose le repli d'une demande de rétro : environ quatre relectures de
- * 5 s chez le manager, prise relue comprise.
- */
-export const RETRO_CLAIM_WAIT_MS = 20_000
-
-/**
- * Les lancements de rétro dont le repli a été mis dans le prompt du COO (ou dit à taper) : une fois par chargement du
- * mod (un rechargement après l'envoi peut le proposer encore : la seconde nouvelle discussion serait refusée).
- */
-const retroFallbackSaid = new Set<string>()
-
-/** Les lancements de rétro dont le repli attend qu'un brouillon quitte la saisie du COO : le toast dit une fois. */
-const retroDraftSaid = new Set<string>()
 
 /** Un repli de rétro en cours de remplissage : un à la fois, sans retenir la relecture. */
 let isFillingRetroFallback = false
@@ -9541,23 +7248,6 @@ const offerRetroFallback = async ($: any, ask: CoordRetro): Promise<void> => {
   if (!isFilled) $.ui.toast(`▶ Demande à taper : la discussion du manager n’a pas pris la rétro « ${shown} » ; lance-la dans une nouvelle discussion (lancement ${rec.id}, valable 10 minutes depuis le clic).`)
   else $.ui.toast(`▶ La discussion du manager n’a pas pris la rétro « ${shown} » : la demande de repli ${isQueued ? 's’ajoute à celle qui attend dans le prompt' : 'est dans le prompt'}, Entrée pour la lancer (valable 10 minutes depuis le clic).`)
 }
-
-/**
- * Le texte du repli d'une demande de rétro que personne n'a prise, au terminal, quand la reprise de la discussion du
- * manager peut servir (sans elle, le repli est la demande d'aujourd'hui, `plain`, telle quelle). Au moment de l'envoi :
- * l'heure (`date +%s`) avant `until` (secondes Unix), puis une entrée de `claude agents --json --all` au `sessionId`
- * exact et sans `pid` (absente : une discussion de l'app ou une discussion interactive fermée, que rien ne dit
- * reprenable ; un `pid` : elle tourne) ; alors la commande telle quelle, et l'arrêt sur « backgrounded » pour cette
- * rétro seulement ; sinon la demande d'aujourd'hui, seulement si la reprise n'a pas eu lieu. Une demande de lancement
- * qui suit ce texte dans la saisie (un autre clic) reste à lancer.
- */
-export const retroFallbackText = (o: { plain: string; command: string; session: string; until: number }): string =>
-  `◆ COO : la discussion du manager de la mission étudiée n’a pas pris la demande de rétro. Ce texte a pu attendre dans le prompt : fais dans l’ordre, au moment où tu le lis, sans rien me demander.\n` +
-  `1. Par le shell, lance date +%s : si le nombre affiché dépasse ${o.until}, ou ne se lit pas, ne reprends rien, passe au point 4. Sinon, lance claude agents --json --all et cherche l’entrée dont le sessionId est exactement ${o.session}. Si aucune entrée n’a ce sessionId, ou si elle a un pid (elle tourne), ne reprends rien, passe au point 4.\n` +
-  `2. Sinon (l’entrée existe, sans pid), lance par le shell, au premier plan, cette commande telle quelle (tu peux seulement y ajouter --permission-mode au mode de cette discussion si tu le connais) : ${o.command}\n` +
-  `3. Si elle répond « backgrounded », arrête-toi là pour cette rétro : la discussion rouverte la lance d’elle-même, ne lance pas sa nouvelle discussion. Si elle échoue, répond « Workspace not trusted » ou quoi que ce soit d’autre, passe au point 4.\n` +
-  `4. Seulement si la reprise n’a pas eu lieu (heure dépassée, discussion absente de la liste ou qui tourne, ou commande qui n’a pas répondu « backgrounded ») : ${o.plain}\n` +
-  `Fin de la demande de rétro : une autre demande de lancement qui la suit dans ce message en est indépendante, lance-la quand même.`
 
 /**
  * Le champ `launch` d'un appel, avant que son titre décide du nom : l'enregistrement de lancement relu (le même que
@@ -9695,9 +7385,6 @@ const retroBrief = async ($: any, board: Board | null, of: string, run?: Run, he
       : ' Present the pistes of this repository as items; the user ticks them in the COO\'s Coordination view, not here: never ask them to tick or name pistes here. Once they click there, this dashboard puts the unticked ones in « À reprendre » and sends you the cut of the ticked ones.')
   )
 }
-
-/** La raison d'un allumage refusé parce que le lancement a dépassé ses 10 minutes pendant sa consommation. */
-const LAUNCH_EXPIRED = 'its 10 minutes ran out during the consumption'
 
 /**
  * Allume l'auto de la mission lancée ici, au nom de cette discussion, avec la date du clic du COO (ou de la
@@ -10328,24 +8015,6 @@ const attemptRelaunch = async ($: any, v: Extract<RelaunchVerdict, { kind: 'due'
 /** Une lecture ratée pendant la consommation : rien n'est consommé, et le lancement reste valable. */
 const RETRY_LAUNCH = 'Launch: something could not be read or written just now, so the launch was not consumed: send "launch" again in a few seconds (it stays valid for 10 minutes from the click).'
 
-/** Le skill ask-matt du plugin mattpocock-skills installé, retrouvé par le registre des plugins de Claude Code (gardé une minute). */
-let askMattCache: { at: number; path: string | null } | null = null
-const askMattPath = async ($: any): Promise<string | null> => {
-  const now = await $.clock.now()
-  if (askMattCache && now - askMattCache.at < 60_000) return askMattCache.path
-  let path: string | null = null
-  const home = claudeHome($)
-  if (home) {
-    await quietly(async () => {
-      // Un chemin relu d'un fichier du poste : seulement sous le dossier des plugins de Claude, sans « .. » (`askMattCandidates`).
-      for (const candidate of askMattCandidates(JSON.parse(String(await $.fs.read(`${home}/plugins/installed_plugins.json`))), home)) {
-        if (path === null && (await fileExists($, candidate)) === true) path = candidate
-      }
-    })
-  }
-  askMattCache = { at: now, path }
-  return path
-}
 
 /**
  * La discussion ne tourne pas à la racine du dossier principal du dépôt (un worktree, ou un sous-dossier) :
@@ -10625,8 +8294,10 @@ const agentRunOf = (board: Board | null): string | undefined => {
 
 /**
  * Un appel Agent, dans toute session (mission active, worker, ou aucune mission) : le
- * registre le suit, et la mission active d'ici garde ses étapes (implementers, relecteurs…).
- * Un suivi en échec ne gêne jamais l'appel.
+ * registre le suit, et la mission active d'ici garde ses étapes (implementers, relecteurs…). Chez un worker de groupe,
+ * un lancement par son fil principal, au premier plan comme en fond, rafraîchit aussi la date de son entrée de relais
+ * dès l'appel (événement `agent`) : le silence que mesure son manager repart de ce lancement. Un suivi en échec ne gêne
+ * jamais l'appel.
  */
 const trackAgentCall = async ($: any, e: any, next: (e: any) => Promise<any>) => {
   const key = String(e.tool_use_id)
@@ -10659,6 +8330,10 @@ const trackAgentCall = async ($: any, e: any, next: (e: any) => Promise<any>) =>
   })
   await markLane($, laneOfLoop(e.agentId), { k: 'relay', at: startedAt, to: key })
   if (isRunHere) await commit($, board => applyAgentStart(board, { key, name: e.description, model: e.model, type: e.subagent_type, isBackground }, startedAt))
+  // Un spécialiste lancé par le fil principal d'un worker : un signal au relais dès l'appel (sa date seule avance), au
+  // premier plan comme en fond, pour que le manager ne le croie pas silencieux pendant la revue qu'il vient de lancer
+  // (`silentWorkers`) ; sans attendre l'écriture, qui ne retarde pas le lancement.
+  if (board0?.delegate && e.agentId === undefined) void quietly(() => relaySignal($, { kind: 'agent' }))
   const ran = await Promise.resolve(next(e)).finally(() => agentCalls.delete(key))
   const failed = ran.deny !== undefined || ran.isError === true
   // Un lancement refusé (par la personne ou un hook) ou interrompu n'est pas un échec du spécialiste.
@@ -11289,15 +8964,6 @@ const timedTool = async ($: any, e: any, inner: () => Promise<any>) => {
   }
 }
 
-/** Un effet d'interface raté (pas d'écran, surface sans panneau) ne doit jamais gêner le suivi. */
-export const quietly = async (effect: () => unknown) => {
-  try {
-    await effect()
-  } catch {
-    // Rien à afficher ici : l'état, lui, est déjà écrit.
-  }
-}
-
 /** Rend `refused` quand le nom décidé (`fx.discussionTitle`) n'a pas été posé : la réponse de l'outil le dit alors. */
 const afterChange = async ($: any, fx: Effects, board: Board): Promise<'refused' | undefined> => {
   scheduleSave($)
@@ -11313,14 +8979,6 @@ const afterChange = async ($: any, fx: Effects, board: Board): Promise<'refused'
   if (fx.openPane) await quietly(() => openUnasked($))
   await quietly(() => syncStatus($, board))
   return named
-}
-
-/**
- * Lève les notifications du mode auto sur le poste (`$.ui.notify`), au texte fixé (`autoNotices`) :
- * un échec (pas de canal, pas de terminal, discussion qui se ferme) ne bloque rien.
- */
-const notifyAll = async ($: any, texts: readonly string[]) => {
-  for (const text of texts) await quietly(() => $.ui.notify(text))
 }
 
 // ─── Date du second clic, gardée à part ───────────────────────────────────
@@ -11553,6 +9211,11 @@ const inTracesChain = async (work: () => Promise<void>) => {
 const recordOwnTraces = async ($: any, before: Board, after: Board) => {
   const written = writtenTraces(before, after)
   if (!written || (written.resent.length === 0 && written.answered.length === 0)) return
+  await keepOwnTraces($, written)
+}
+
+/** Garde les traces écrites ici sur une mission (`recordOwnTraces`, ou une mission qui n'est plus active ici : `cancelDeferredHere`). */
+const keepOwnTraces = async ($: any, written: OwnTraces) => {
   await inTracesChain(async () => {
     // Relu sans le garder, comme pour la fusion : jamais l'id d'avant un /clear remis dans le cache.
     const here = await freshHereId($)
@@ -11625,25 +9288,6 @@ const standardsPath = async ($: any): Promise<string | null> => {
   return isThere ? path : null
 }
 
-/** La source de flow-board dans un dépôt qui la contient (le dépôt de ce plugin), depuis sa racine. */
-const MOD_SOURCE = 'plugins/flow-board'
-
-/**
- * Le projet contient la source de flow-board (une mission qui modifie le mod) : la délégation cite
- * alors la procédure et les fichiers de méthode du dépôt, à lire dans le worktree de la session, avant
- * les chemins installés. Une session avait suivi la procédure installée, sans la section qu'un groupe
- * précédent venait d'ajouter dans le dépôt.
- */
-const hasModSource = async ($: any): Promise<boolean> => {
-  const root = (await read($, boardAtom))?.root || (await sessionRoot($))
-  if (!root) return false
-  let isThere = false
-  await quietly(async () => {
-    isThere = (await $.fs.exists(`${normRoot(root)}/${MOD_SOURCE}/${PROCEDURE_FILE}`)) === true
-  })
-  return isThere
-}
-
 /**
  * Dans le dépôt de flow-board, la phrase des deux versions quand elles diffèrent (celle du mod installé,
  * qui tourne, et celle du dépôt) ; vide quand elles sont égales ou que l'une ne se lit pas. Le worker du
@@ -11672,15 +9316,6 @@ const lotProcedure = async ($: any): Promise<LotProcedure> => {
     securityMethod: cite(securityMethod, SECURITY_METHOD_FILE),
     readingMethod: cite(readingMethod, READING_METHOD_FILE),
   }
-}
-
-/** Le projet est un dépôt git (mesuré à l'appel) ; faux quand la mesure échoue. */
-const measureRepo = async ($: any): Promise<boolean> => {
-  let isRepo = false
-  await quietly(async () => {
-    isRepo = (await $.session.repo()) !== null
-  })
-  return isRepo
 }
 
 // ─── Note ajoutée au texte des skills ─────────────────────────────────────
@@ -11954,6 +9589,18 @@ let autoTimer: { cancel: () => void } | null = null
  */
 let isTurnOpen = false
 
+/**
+ * Une vague de l'auto que seul un tour ouvert a arrêtée, sa marque et sa note déjà écrites (`autoTurn`) : ni l'une ni
+ * l'autre ne se défait, et la vague part à la fin de ce tour, une fois, sous le même numéro d'envoi, ou s'annule comme
+ * avant si une condition du départ ne tient plus (`settleDeferredWave`). `confirmedAt` : la date du clic d'allumage
+ * relue à la marque (un nouvel allumage pendant le tour l'annule). En mémoire : perdue au redémarrage ou au
+ * rechargement du mod, la marque restée suit le chemin « envoi resté sans suite » (`watchAutoSends`).
+ */
+let deferredWave: (DeferredWave & { action: Extract<AutoAction, { kind: 'groups' }>; confirmedAt: number | null }) | null = null
+
+/** Les tours du fil principal finis interrompus ou en erreur depuis le chargement du mod : une vague en cours de départ qui voit ce compte bouger s'annule (`settleDeferredWave`). En mémoire. */
+let abortedTurns = 0
+
 /** Le dernier tour du fil principal dont le mod a vu le début : son id et l'heure de son début (la reprise d'un worker, `workerTurnSignal`). */
 let mainTurnSeen: { id: string; at: number } | null = null
 /** La relance de ce worker (`revive`) a été gardée par le relais depuis le chargement du mod : plus besoin de la renvoyer. */
@@ -12129,10 +9776,89 @@ async function cancelNotedLink($: any, runId: string, id: string, linkedAt: numb
 }
 
 /**
+ * Annule une vague différée comme avant, sur sa mission, active ici ou non (`cancelDeferredWave` de `model.ts`). Pour une
+ * mission qui n'est plus active ici (une autre ouverte pendant le tour), la trace du retrait de sa marque est gardée comme
+ * écrite ici (`keepOwnTraces`) : `commit` ne garde que celles de la mission active, et la fusion d'une mission dont l'auto
+ * est allumé d'ici ne retient que les traces écrites ici ; sans elle, la marque reviendrait du fichier.
+ */
+const cancelDeferredHere = async ($: any, d: NonNullable<typeof deferredWave>, at: number) => {
+  if ((await commit($, b => cancelDeferredWave(b, d, at))) === null) return
+  const board: Board | null = await read($, boardAtom)
+  if (activeRun(board)?.id === d.runId) return
+  const raw = board?.runs.find(r => r.id === d.runId)?.autoResent
+  const trace = (Array.isArray(raw) ? raw : []).find(t => t !== null && typeof t === 'object' && t.key === d.key)
+  if (trace && typeof trace.at === 'number' && trace.at > d.markAt) await quietly(() => keepOwnTraces($, { runId: d.runId, resent: [{ key: d.key, at: trace.at }], answered: [] }))
+}
+
+/**
+ * La reprise d'une vague différée, à la fin du tour qui l'a arrêtée : toutes les conditions du départ rejugées sur le
+ * fichier relu. Toutes tenues, elle part (`sendAutoAction`, le seul envoi), une fois, son texte recalculé sur la
+ * mission relue (mêmes noms : le numéro de l'envoi en cours tient tant que le lien existe) ; un tour de nouveau ouvert
+ * la diffère encore (`kept`). Sa marque devenue « envoi resté sans suite » : rien n'est envoyé ni défait, « ↻ Renvoyer »
+ * la refait (`left`). Un texte en échec (une écriture ratée) l'annule et met l'auto en pause, comme avant (`paused`).
+ * Sinon (auto ailleurs ou rallumé, relecture ratée, coupure, coordination ou plan illisibles, marque perdue, mission
+ * plus active ici, un groupe lié autrement ou lancé, une vague que l'auto n'enverrait plus telle quelle : une question
+ * ouverte pendant le tour, une retenue neuve, un groupe sans ticket ouvert, `deferredWaveDue` ; texte vide ou hors
+ * forme), elle s'annule comme avant (`cancelled`), numéro gardé, et l'évaluation de l'auto continue.
+ */
+const settleDeferredWave = async ($: any, d: NonNullable<typeof deferredWave>): Promise<'sent' | 'kept' | 'left' | 'paused' | 'cancelled'> => {
+  // Un tour du fil principal fini interrompu ou en erreur pendant ces lectures (`abortedTurns` a bougé) : il annule la
+  // vague, comme s'il était arrivé avant, même si elle n'était plus notée en attente à sa fin.
+  const aborts = abortedTurns
+  const cancel = async (): Promise<'cancelled'> => {
+    await cancelDeferredHere($, d, await $.clock.now())
+    return 'cancelled'
+  }
+  if (!(await isAutoHere($, await read($, boardAtom))) || !(await pull($))) return cancel()
+  const lit: Board | null = await read($, boardAtom)
+  const run = activeRun(lit)
+  const state = deferredMarkState(run, d)
+  if (state === 'stale') return 'left'
+  if (!run || state === 'gone' || !(await isAutoHere($, lit))) return cancel()
+  // Une coupure demandée chez le COO, appliquée ou due, l'annule ; le fichier de coordination ou le plan illisibles aussi.
+  const seen = await refreshCoordSeen($, lit!)
+  if (seen.state === 'unread' || isPlanUnreadHere(lit)) return cancel()
+  const applied = await readApplied($, run.id)
+  if (!applied || (await applyCuts($, run.id, seen.entries, applied))) return cancel()
+  if (pendingCutsFor(seen.entries, run.id, applied, await $.clock.now()).some(e => isCutDue(run, e.by === 'coo' ? AUTO_STOPS.coo : AUTO_STOPS.click, e.at))) return cancel()
+  // Le même allumage, sa consigne reçue : un nouvel allumage pendant le tour l'annule.
+  if (!(await isBriefed($, run)) || (await confirmedAtFor($, run, await hereId($))) !== d.confirmedAt) return cancel()
+  // Encore la vague que l'auto enverrait, décidée sur la mission d'avant sa marque : les mêmes groupes, ni plus ni moins.
+  if (!isDeferredWaveLinked(run, d) || !deferredWaveDue(run, d, holdMapOf(holdsHere(lit)), await securityReviewNow($))) return cancel()
+  let text: string | Unsafe = ''
+  try {
+    text = await autoActionText($, run, d.action)
+  } catch {
+    // Un texte qui lève (une écriture du fichier des choix ou d'un brief) : la marque se retire et l'auto se met en pause
+    // (« écriture ratée »), comme avant ; sans la pause, la décision qui suit consommerait un numéro d'envoi en silence.
+    const at = await $.clock.now()
+    await cancelDeferredHere($, d, at)
+    await afterAutoPause($, await commit($, b => stopActiveAuto(b, AUTO_STOPS.unwritten, at)))
+    return 'paused'
+  }
+  if (isUnsafe(text) || text === '') return cancel()
+  // Relu juste avant l'envoi, sans attente entre les deux : un tour rouvert la diffère encore, la marque toujours là.
+  const now: Board | null = await read($, boardAtom)
+  const fresh = activeRun(now)
+  const freshState = deferredMarkState(fresh, d)
+  if (freshState === 'stale') return 'left'
+  if (freshState !== 'pending' || !isDeferredWaveLinked(fresh!, d)) return cancel()
+  if (abortedTurns !== aborts) return cancel()
+  if (isTurnOpen) {
+    deferredWave = d
+    return 'kept'
+  }
+  sendAutoAction($, d.action, fresh!, text)
+  return 'sent'
+}
+
+/**
  * L'auto, à la fin d'un tour : rien hors auto ici ; sinon relire le fichier, puis, Claude pas encore
  * prévenu de l'allumage, lui envoyer la consigne et s'arrêter là ; prévenu, décider, marquer, écrire,
  * vérifier, envoyer. Une fin de tour qu'un nouveau tour a déjà suivie (un message de la personne) attend
- * la fin de celui-ci.
+ * la fin de celui-ci. Une vague qu'un tour ouvert arrête après sa marque, seule cause d'arrêt, garde sa marque et
+ * sa note et part à la fin de ce tour (`deferredWave`, `settleDeferredWave`) ; toute autre action, et toute autre
+ * cause, retire la marque comme avant.
  */
 const autoTurn = async ($: any, isGesture = false) => {
   // Une évaluation déjà en cours : celle-ci repart après elle, sur l'état d'alors (un geste n'est jamais perdu).
@@ -12144,6 +9870,13 @@ const autoTurn = async ($: any, isGesture = false) => {
   try {
     // Une compaction de l'auto ou une vague du COO en cours d'envoi : rien d'autre ne part (la fin de l'une relance l'auto).
     if (isTurnOpen || isAutoCompacting || isApplyingWave || isApplyingRelay) return
+    // Une vague différée par le tour qui vient de finir : elle part, ou s'annule, avant toute autre décision (sa marque
+    // en attente retient la décision). Annulée, l'évaluation continue comme après l'annulation d'avant.
+    if (deferredWave !== null) {
+      const deferred = deferredWave
+      deferredWave = null
+      if ((await settleDeferredWave($, deferred)) !== 'cancelled') return
+    }
     if (!(await isAutoHere($, await read($, boardAtom)))) return
     // Relu juste avant : une lecture ratée éteint l'auto ici, et rien ne part, consigne comprise.
     if (!(await pull($))) return
@@ -12172,7 +9905,8 @@ const autoTurn = async ($: any, isGesture = false) => {
     gestureBriefAt.delete(litRun.id)
     const isGestureNow = isGesture || (gestureAt !== undefined && gestureAt === briefedAt.get(litRun.id))
     const now = await $.clock.now()
-    // Après le découpage d'une mission à groupes (ou d'une rétro), avant sa première vague : une compaction, une fois.
+    // Après le découpage d'une mission à groupes (ou d'une rétro), avant sa première vague, et à la fin de la spec, avant
+    // l'envoi de /to-tickets : une compaction, une fois chacune.
     if (await autoCompact($, now)) return
     const decide = async () => {
       const board: Board | null = await read($, boardAtom)
@@ -12241,11 +9975,22 @@ const autoTurn = async ($: any, isGesture = false) => {
     const isWritten = await saveNow($)
     const after: Board | null = await read($, boardAtom)
     const marked = activeRun(after)
-    // Un tour ouvert entre-temps (un message de la personne) : rien ne part derrière lui, la marque se retire.
     // La marque doit avoir passé la fusion de la sauvegarde : sans elle, l'action repartirait au tour suivant.
     const isStillMarked = marked !== null && pendingAutoMarks(marked).some(m => m.key === action.key)
     // Le plan du projet relu illisible entre-temps (une relecture des 5 s) : rien ne part, la marque se retire.
-    if (!isWritten || !marked || !isStillMarked || isTurnOpen || coordSeen?.state === 'unread' || isPlanUnreadHere(after) || !(await isAutoHere($, after))) {
+    const isOtherwiseSound = isWritten && marked !== null && isStillMarked && coordSeen?.state !== 'unread' && !isPlanUnreadHere(after) && (await isAutoHere($, after))
+    // Lue avant la garde du tour, pour qu'aucune attente ne sépare cette garde de l'envoi différé (une fin de tour
+    // interrompue l'annule : elle doit le voir).
+    const confirmedAt = isOtherwiseSound && action.kind === 'groups' ? await confirmedAtFor($, marked!, await hereId($)) : null
+    // Un tour ouvert entre-temps (le réveil d'une autre session, un message) : rien ne part derrière lui. Pour une vague,
+    // seule cause d'arrêt, ni la marque ni la note ne se défont : elle part à la fin de ce tour, sous son numéro.
+    if (isOtherwiseSound && isTurnOpen && action.kind === 'groups') {
+      // La date de la marque que cette note a posée (seule de sa clé avant la sauvegarde), jamais celle d'une copie fusionnée.
+      const markAt = (pendingAutoMarks(noted).find(m => m.key === action.key) ?? pendingAutoMarks(marked!).find(m => m.key === action.key))!.at
+      deferredWave = { runId: run.id, key: action.key, markAt, linkedAt: now, groups: action.groups, action, confirmedAt }
+      return
+    }
+    if (!isOtherwiseSound || isTurnOpen) {
       const at = await $.clock.now()
       await unmarkAutoAction($, action, at, run.id, now)
       if (!isWritten) await afterAutoPause($, await commit($, b => stopActiveAuto(b, AUTO_STOPS.unwritten, at)))
@@ -12262,21 +10007,26 @@ const autoTurn = async ($: any, isGesture = false) => {
 /**
  * La compaction stratégique d'un manager en auto : au moment où `/compact` se propose en manuel (le découpage
  * fini, aucun groupe lancé, la discussion pas compactée depuis), que l'auto ait été allumé avant ou après ce
- * découpage, le mod envoie lui-même `/compact`, une seule fois, sa marque posée et écrite
+ * découpage, et à la fin de la spec quand la suite de l'auto est `/to-tickets` (`specCompactionMoment`, sans pendant
+ * manuel), le mod envoie lui-même `/compact`, une seule fois par moment, sa marque posée et écrite
  * avant l'envoi (comme toute action de l'auto) ; les consignes du rôle s'y ajoutent (hook de compaction). La
  * fin de la compaction ne fait pas de tour : l'auto reprend quand sa promesse se résout, et lance la
- * vague. Sa marque démarre dès l'envoi, sans attendre son issue : une compaction
+ * vague (ou `/to-tickets`). Sa marque démarre dès l'envoi, sans attendre son issue : une compaction
  * longue n'est jamais un envoi resté sans suite, que « ↻ Renvoyer » referait. Une compaction refusée ou ratée ne
  * se retente pas, et l'auto continue ; une écriture ratée de la marque met l'auto en pause, comme pour toute action.
  */
 const autoCompact = async ($: any, now: number): Promise<boolean> => {
+  // Les options lues avant la mission : leur attente n'élargit plus l'écart entre la lecture de la mission et
+  // l'écriture de la marque (le registre se lit encore entre les deux ; `markAutoSent` refuse une clé déjà marquée).
+  const opts = await autoOpts($)
   const board: Board | null = await read($, boardAtom)
   const run = activeRun(board)
-  if (!board || !run || (run.groups ?? []).length === 0) return false
-  const moment = compactionMoment(run)
+  if (!board || !run) return false
+  // Après le découpage d'une mission à groupes, ou (en auto) à la fin de la spec, avant l'envoi de /to-tickets.
+  const moment = ((run.groups ?? []).length > 0 ? compactionMoment(run) : null) ?? specCompactionMoment(run, opts, holdMapOf(holdsHere(board)))
   if (moment === null || autoMarksOf(run).some(m => m.key === moment.key)) return false
-  // L'auto allumé avant ou après ce découpage (la suggestion grisée proposée en manuel n'a pas compacté) ; pas
-  // une discussion déjà compactée depuis ce découpage (à la main, ou au seuil).
+  // L'auto allumé avant ou après ce découpage (la suggestion grisée proposée en manuel n'a pas compacté), ou la spec
+  // finie ; pas une discussion déjà compactée depuis ce moment (à la main, ou au seuil).
   const compactedAt = lastCompactionAt(await read($, registryAtom))
   if (compactedAt !== null && compactedAt >= moment.at) return false
   const action: AutoAction = { kind: 'compact', key: moment.key, what: '/compact', blocks: { kind: 'phase', id: currentPhase(run).skill } }
@@ -12298,7 +10048,7 @@ const autoCompact = async ($: any, now: number): Promise<boolean> => {
   void (async () => {
     await done
     isAutoCompacting = false
-    // Pas de tour après une compaction : l'auto reprend ici, et lance la première vague.
+    // Pas de tour après une compaction : l'auto reprend ici, et lance la première vague (ou, après la spec, /to-tickets).
     scheduleAutoTurn($)
   })()
   return true
@@ -12375,6 +10125,9 @@ const cooCompactIfDue = async ($: any, board: Board) => {
  */
 let workerCompactAsk: { run: string; ticket: string; at?: number; isCompacted?: boolean } | null = null
 
+/** La clé de la dernière relance d'un worker en fin de tour (`workerNudgeOf`) : une par état. En mémoire. */
+let lastWorkerNudge: string | null = null
+
 /** Une compaction annoncée qui attend encore une tâche de fond au-delà de ce délai y renonce, et le worker est relancé. */
 const WORKER_COMPACT_WAIT_MS = 10 * 60_000
 
@@ -12425,7 +10178,8 @@ const nextGroupTicket = (mission: Run | undefined, group: string, relayed: Recor
 }
 
 /**
- * Des tickets viennent de passer « done » au relais (`ids`, pas ceux qui l'étaient déjà), dans le fil principal
+ * Des tickets viennent de passer « done » au relais (`ids`, pas ceux qui l'étaient déjà ; ou, passés par leur fichier,
+ * au commit qui suit, s'ils sont encore « done »), dans le fil principal
  * d'un worker de groupe : au-delà du seuil, le dernier sûr et pas encore compacté s'annonce, si aucun autre
  * ticket n'est commencé et que ce n'est pas le dernier du groupe ; l'annonce est gardée et son texte rendu.
  */
@@ -12442,7 +10196,8 @@ const workerClosureNotice = async ($: any, ids: readonly string[]): Promise<stri
   // Un autre ticket déjà commencé (le suivant, lancé pendant la revue de celui-ci) : le moment est passé, rien ne
   // s'annonce (l'annonce le ferait s'arrêter en plein ticket) ; ses statuts illisibles : rien non plus.
   const own = await readOwnEntry($, delegate.run, session)
-  if ('why' in own || Object.entries(own.entry?.tickets ?? {}).some(([id, t]) => id !== closed && t.status === 'doing')) return ''
+  // Le ticket lui-même rouvert depuis (un ticket clos par son fichier attend le commit) : rien non plus.
+  if ('why' in own || own.entry?.tickets?.[closed]?.status !== 'done' || Object.entries(own.entry?.tickets ?? {}).some(([id, t]) => id !== closed && t.status === 'doing')) return ''
   // Le dernier ticket du groupe, quand la mission est connue : pas « entre deux tickets », rien ne s'annonce.
   const mission = await workerMission($, board, delegate.run)
   if (mission?.groups?.some(g => g.id === delegate.group) && nextGroupTicket(mission, delegate.group, own.entry?.tickets ?? {}, closed) === undefined) return ''
@@ -12529,6 +10284,53 @@ const scheduleWorkerCompact = ($: any) => {
   $.clock.after(AUTO_SEND_DELAY_MS, () => void quietly(() => workerCompactCheck($)))
 }
 
+/**
+ * À la fin d'un tour répondu du fil principal d'un worker de groupe, sans compaction annoncée (qui garde son chemin) : le
+ * mod relance son worker quand il lui reste un ticket ouvert, sans tâche de fond ni spécialiste vivant, sans question
+ * ouverte sur son groupe ou un de ses tickets, et que sa dernière réponse n'attend pas la personne ; une fois par état
+ * (`workerNudgeOf`, `workerNudgeText` de `compaction.ts`). Rien dans le doute : relais, entrée ou mission illisibles.
+ */
+const scheduleWorkerNudge = ($: any, isAnswerAsking: boolean) => {
+  if (workerCompactAsk !== null) return
+  $.clock.after(AUTO_SEND_DELAY_MS, () => void quietly(() => workerNudgeCheck($, isAnswerAsking)))
+}
+
+const workerNudgeCheck = async ($: any, isAnswerAsking: boolean) => {
+  if (isTurnOpen || workerCompactAsk !== null) return
+  const board: Board | null = await read($, boardAtom)
+  const delegate = board?.delegate
+  if (!board || !delegate?.group || !isSafeId(delegate.run)) return
+  const session = await sessionId($)
+  if (!isSafeId(session)) return
+  const own = await readOwnEntry($, delegate.run, session)
+  if ('why' in own || !own.entry) return
+  const entry = own.entry
+  const relayed = entry.tickets ?? {}
+  const mission = await workerMission($, board, delegate.run)
+  if (!mission) return
+  const nudge = workerNudgeOf({
+    isTurnOpen,
+    isBusy: hasBackgroundWork || (await hasLiveAgent($)),
+    isAnswerAsking,
+    doing: Object.entries(relayed).filter(([id, t]) => t.status === 'doing' && isSafeId(id)).map(([id]) => id),
+    next: nextGroupTicket(mission, delegate.group, relayed, ''),
+    hasReport: entry.report !== undefined,
+    hasQuestion: groupQuestions(mission, delegate.group) > 0,
+    lastSignalAt: isTime(entry.last?.at) ? Math.max(entry.at, entry.last!.at) : entry.at,
+    lastKey: lastWorkerNudge,
+  })
+  // Un tour ouvert, qui démarre, un message en attente de son tour (la réponse du manager) ou une compaction pendant ces
+  // lectures : le worker travaille déjà, ou va lire ce message, rien ne part.
+  if (nudge === null || isBusyAt(await $.clock.now())) return
+  lastWorkerNudge = nudge.key
+  let isIn = false
+  await quietly(async () => {
+    const sent = await $.prompt.submit({ text: workerNudgeText(nudge.tickets, nudge.isDoing) })
+    isIn = typeof sent?.text === 'string' && sent.drop === undefined
+  })
+  if (!isIn) await quietly(() => $.ui.toast('flow-board : la relance du worker en fin de tour n’est pas entrée ; écris-lui de continuer.'))
+}
+
 /** Un spécialiste encore au travail d'après le moteur : seulement en repli, quand `classic.Stop` ne liste pas les tâches de fond. */
 const hasLiveAgent = async ($: any): Promise<boolean> => {
   if (hasBackgroundList) return false
@@ -12603,8 +10405,10 @@ const workerCompactCheck = async ($: any) => {
     // Les consignes du rôle « groupe » entre deux tickets, données à l'appel : `$.session.compact` saute le hook de
     // compaction de ce mod, et refuse pendant un tour (rien ne se met en file derrière un tour qui commencerait un ticket).
     const role = compactionRoleOf(board, await read($, registryAtom), await $.clock.now(), { done: ask.ticket, ...(next ? { next } : {}) })
-    // `$.session.compact` saute le hook de compaction : la demande entière de lancement reçue plus haut revient.
+    // `$.session.compact` saute le hook de compaction : la demande entière de lancement reçue plus haut revient, et
+    // les blocs de fermeture déjà donnés aussi.
     launchReceived = null
+    forgetClosings()
     let isCompacted = false
     let timer: { cancel: () => void } | null = null
     try {
@@ -12648,6 +10452,9 @@ const watchAutoSends = async ($: any) => {
   const run = activeRun(board)
   if (!run) return
   if (pendingAutoMarks(run).length > 0) {
+    // La marque d'une vague différée attend la fin de son tour, même quand une question à boutons met la discussion
+    // « en attente » en plein tour : elle ne devient pas « sans suite » avant.
+    if (deferredWave !== null && isTurnOpen && deferredWave.runId === run.id) return
     await commit($, b => raiseStaleAutoSends(b, now))
     return
   }
@@ -12665,14 +10472,6 @@ const watchAutoSends = async ($: any) => {
 
 // ─── Gestes de l'interface ────────────────────────────────────────────────
 
-const commandFor = async ($: any, skill: string): Promise<string> => {
-  if (skill.includes(':')) return skill
-  const own = SKILLS[skill]?.command
-  if (own) return own
-  const commands = await read($, commandsAtom)
-  return commands[skill] ?? `${PLUGIN}:${skill}`
-}
-
 /** Met la commande du skill dans le prompt : la personne ajoute le sujet et valide. */
 const prepare = async ($: any, skill: string, given = '') => {
   if (skill === 'retro' && given === '' && (await launchRetro($))) return
@@ -12686,39 +10485,6 @@ const prepare = async ($: any, skill: string, given = '') => {
   })
   const hint = args ? 'Entrée pour lancer' : 'ajoute le sujet, puis Entrée'
   await quietly(() => $.ui.toast(isFilled ? `${text.trim()} est dans le prompt : ${hint}` : `Tape ${text.trim()} dans le prompt`))
-}
-
-/** Une commande de Claude Code (`/compact`) dans le prompt : la personne ajoute ses consignes si elle veut, puis Entrée. */
-const fillCommand = async ($: any, command: string, toast?: string) => {
-  const text = `/${command} `
-  let isFilled = false
-  await quietly(async () => {
-    isFilled = (await $.prompt.fill({ text, mode: 'replace' })).isFilled === true
-  })
-  await quietly(() => $.ui.toast(isFilled ? (toast ?? `${text.trim()} est dans le prompt : ajoute des consignes si tu veux, puis Entrée`) : `Tape ${text.trim()} dans le prompt`))
-}
-
-/**
- * La demande d'avance rapide mise dans la saisie : le dossier en prose reste lisible et exact, celui de
- * la commande est cité pour le shell (entre apostrophes : ni `$`, ni accent grave, ni `"` n'y sont lus).
- * Un dossier qui ouvrirait une ligne ou retournerait l'affichage (`breaksLine` : fin de ligne, contrôle,
- * forçage bidirectionnel) n'entre pas dans une commande : la prose le montre neutralisé, et la demande
- * dit de vérifier le chemin, sans rien que Claude lancerait tel quel.
- */
-export const fastForwardText = (dir: string | null): string => {
-  if (!dir) return 'Mets à jour la branche en avance rapide : git pull --ff-only'
-  if (breaksLine(dir)) return `Mets à jour ${neutralLine(dir)} en avance rapide : git pull --ff-only dans ce dossier, dont le nom porte des fins de ligne ou des caractères invisibles (vérifie son chemin exact avant de lancer)`
-  return `Mets à jour ${dir} en avance rapide : git -C ${shellQuote(dir)} pull --ff-only`
-}
-
-/** L'avance rapide d'un dossier en retard sur origin : une demande à Claude dans le prompt, Entrée la lance. */
-const askFastForward = async ($: any, dir: string | null) => {
-  const text = fastForwardText(dir)
-  let isFilled = false
-  await quietly(async () => {
-    isFilled = (await $.prompt.fill({ text, mode: 'replace' })).isFilled === true
-  })
-  await quietly(() => $.ui.toast(isFilled ? 'La demande de mise à jour est dans le prompt : Entrée pour la lancer' : `Tape dans le prompt : ${text}`))
 }
 
 /** La suite de la mission : la commande va dans le prompt, Entrée la lance (rien ne part sans toi). */
@@ -12746,9 +10512,6 @@ const launch = async ($: any, skill: string, given?: string) => {
   await quietly(() => $.ui.toast(isFilled ? `/${command} est dans le prompt : Entrée pour lancer` : `Tape /${command} dans le prompt`))
 }
 
-/** La réponse finit sur une question : la personne a à répondre, pas à lancer la suite. */
-const endsWithQuestion = (answer: unknown): boolean => typeof answer === 'string' && /\?[\s*_)"»]*$/.test(answer.trim())
-
 /**
  * Fin d'un tour principal : la commande de la suite (celle de la carte « Ensuite ») se propose,
  * grisée, dans le prompt vide ; Tab la prend, rien ne part sans la personne. Rien quand une
@@ -12769,39 +10532,6 @@ const suggestNext = async ($: any, answer: unknown, ask: string | null) => {
   const args = commandArgsOf(run, skill)
   await showSuggestion($, `/${await commandFor($, skill)}${args ? ` ${args}` : ''}`)
 }
-
-/** Une commande grisée dans le prompt vide. */
-const showSuggestion = async ($: any, text: string) => {
-  let isShown = false
-  await quietly(async () => {
-    isShown = (await $.prompt.suggest({ text })).isShown === true
-  })
-  // Le tour n'est peut-être pas encore tout à fait fini : un second essai, juste après.
-  if (!isShown) $.clock.after(SUGGEST_RETRY_MS, () => void quietly(() => $.prompt.suggest({ text })))
-}
-
-/**
- * La consigne de transcript de `/retro` : affirmative quand le registre porte une compaction, sinon
- * une vérification d'abord (une discussion reprise après une compaction n'a pas de repère ici).
- */
-const retroTail = async ($: any): Promise<string> => {
-  let reg: SessionRegistry | null = null
-  await quietly(async () => {
-    reg = await read($, registryAtom)
-  })
-  const self = reg as SessionRegistry | null
-  let session: string | undefined = self?.session
-  if (session === undefined) await quietly(async () => {
-    session = (await read($, boardAtom))?.session
-  })
-  // Le script des rapports des spécialistes : celui du dépôt quand le projet contient la source du mod, l'installé en repli.
-  noteReferences($)
-  const reports = (await hasModSource($)) ? { script: `${MOD_SOURCE}/${REPORTS_SCRIPT_FILE}`, fallback: reportsScript } : { script: reportsScript }
-  return retroTranscriptNote(self?.transcript, session, lastCompactionAt(self) !== null, reports)
-}
-
-/** Le texte d'un skill, suivi d'une consigne (vide : tel quel). */
-const withTail = <R extends { text: string }>(result: R, tail: string): R => (tail === '' ? result : { ...result, text: `${result.text}${tail}` })
 
 /**
  * La rétro d'une mission qui a eu des workers : le manager (la session mère)
@@ -12921,15 +10651,6 @@ let isLastStepFable = false
 /** Le message de reprise d'un worker Fable arrêté par le repli : envoyé une seule fois par session. */
 let isFableResumeSent = false
 
-/** Le toast du repli, dit une fois (libellé validé par Mathis le 09/11/2026). */
-const FABLE_OFF_TOAST = 'Fable indisponible : retour sur Opus jusqu’à la fin de la session'
-
-/** Le message que le mod renvoie à un worker Fable arrêté par le repli, à la fin du tour. */
-const FABLE_RESUME_TEXT = 'Fable indisponible : reprends sur Opus là où tu t’es arrêté'
-
-/** Le toast quand ce message n'entre pas (refus d'un hook, Stop qui tient, limite de l'hôte) : le worker reste arrêté. */
-const FABLE_RESUME_REFUSED_TOAST = 'Fable indisponible : le message de reprise n’est pas entré, le worker reste arrêté ; dis-lui de reprendre sur Opus'
-
 /**
  * Un worker de groupe (`delegate`) dont le tour échoue sur une erreur de la liste fermée (`workerStopText`) : le dépôt
  * d'une note à sa propre entrée du relais, mis en file avant le toast au même texte (l'ordre avec la reprise du même
@@ -12959,39 +10680,19 @@ const workerTurnSignal = async ($: any, event: Extract<RelayEvent, { kind: 'resu
   return board?.delegate ? (await relaySignal($, event)).isKept : false
 }
 
-/** Les arrêts de worker déjà notifiés ici (mission, groupe et date de la note), en mémoire du mod. */
-const notifiedStops = new Set<string>()
-
-/**
- * Chez le manager, à la relecture du relais : chaque groupe confié dont le dernier signal du worker est une note
- * d'arrêt (`workerStopOf`) lève une notification du poste au texte de la note, une seule fois par date de note (après
- * `/reload-plugins`, une note encore là peut l'être une fois de plus). Sans terminal (app desktop), la notification
- * n'a pas de surface : la ligne du groupe reste le signal.
- */
-const notifyWorkerStops = async ($: any, run: Run, relay: Relay): Promise<void> => {
-  for (const g of run.groups ?? []) {
-    const stop = workerStopOf(relayForGroup(relay, g, run.groups)?.last)
-    if (stop === null) continue
-    const key = [run.id, g.id, stop.at].join(':')
-    if (notifiedStops.has(key)) continue
-    notifiedStops.add(key)
-    await notifyAll($, [stop.text])
-  }
-}
-
-/** Le dernier silence signalé ici pour chaque groupe (clé mission et groupe ; valeur, la date du dernier signal), en mémoire du mod. */
-const notifiedSilences = new Map<string, number>()
-
-/** La dernière lecture du relais par `pullRelay` : sa mission, ses sources illisibles, et s'il n'y avait aucun relais. */
-let relayReadNow: { run: string; gaps: number; isAbsent: boolean } | null = null
-
 /**
  * Chez le manager qui tient la mission active, toutes les 5 s, hors du retour anticipé de `pullRelay` (un relais qui se
  * tait ne change plus) : les groupes dont le worker se tait depuis 30 minutes sans compte rendu (`silentWorkers`)
  * reçoivent une note, une fois par silence (un nouveau signal du worker la réarme). Rien ne part pendant un tour ouvert ;
- * une note qui n'entre pas ne marque pas le silence, la relecture suivante la renvoie. Rien n'est écrit sur le disque.
+ * une note qui n'entre pas ne marque pas le silence, la relecture suivante la renvoie. Le silence signalé se marque en
+ * mémoire (`notifiedSilences`) et, après l'envoi réussi, dans la trace de la mission du magasin du plugin
+ * (`silence-alert:<mission>`, `keepSilenceTrace` de `silence.ts`) : la discussion relancée sous le même id ne redonne pas
+ * une alerte déjà donnée. La trace ne se relit que quand un silence s'annonce que la mémoire n'a pas vu ; illisible, hors
+ * forme, d'une autre mission ou d'une autre discussion, l'alerte part. Elle ne s'écrit que si le fichier des missions
+ * s'est bien relu à ce passage (`isRead`), que cette discussion est celle qui pose `owner` (pas après un /clear) et que
+ * la mission est encore active ici et pas effacée (ses traces d'effacement relues avant et après l'écriture).
  */
-const watchSilentWorkers = async ($: any): Promise<void> => {
+const watchSilentWorkers = async ($: any, isRead: boolean): Promise<void> => {
   if (isTurnOpen) return
   const board: Board | null = await read($, boardAtom)
   const run = board ? activeRun(board) : undefined
@@ -13003,14 +10704,47 @@ const watchSilentWorkers = async ($: any): Promise<void> => {
   if (got === null || got.run !== run.id || got.gaps > 0) return
   const relay: Relay | null = got.isAbsent ? factsRelayOf(undefined, 0, run.id) : await read($, relayAtom)
   const key = (s: { group: string }) => [run.id, s.group].join(':')
-  const silent = silentWorkers(run, relay, await $.clock.now()).filter(s => notifiedSilences.get(key(s)) !== s.lastAt)
+  const now = await $.clock.now()
+  const fresh = silentWorkers(run, relay, now).filter(s => notifiedSilences.get(key(s)) !== s.lastAt)
+  if (fresh.length === 0) return
+  // La trace gardée, relue sans cache seulement ici : un silence qu'elle porte déjà (même groupe, envoi et dernier
+  // signal) ne repart pas, et se marque en mémoire pour ne plus la relire ; illisible ou hors forme, l'alerte part.
+  const here = await hereId($)
+  const trace = await readFresh($, silenceKey(run.id), raw => soundSilenceTrace(raw, run, here, now))
+  const done = alreadyAlerted(trace.state === 'read' ? trace.value : null, run, fresh)
+  for (const s of done) notifiedSilences.set(key(s), s.lastAt)
+  const silent = fresh.filter(s => !done.includes(s))
   if (silent.length === 0) return
+  const isAuto = await isAutoHere($, board)
+  // Un tour ouvert, qui démarre, un message envoyé dont le tour n'a pas commencé ou une compaction, venus pendant ces
+  // lectures : la note se mettrait en file derrière eux, et la trace la dirait donnée sans qu'elle soit lue ; rien ne
+  // part, la relecture suivante la renvoie. Aucune attente entre cette garde et l'envoi.
+  if (isBusyAt(await $.clock.now())) return
   let isIn = false
   await quietly(async () => {
-    const r = await modSubmit($, { text: silenceNote(silent, await isAutoHere($, board)) })
+    const r = await modSubmit($, { text: silenceNote(silent, isAuto, run) })
     isIn = r !== null && typeof r === 'object' && typeof r.text === 'string' && r.drop === undefined
   })
-  if (isIn) for (const s of silent) notifiedSilences.set(key(s), s.lastAt)
+  if (!isIn) return
+  for (const s of silent) notifiedSilences.set(key(s), s.lastAt)
+  // La trace ne s'écrit que si le fichier des missions s'est bien relu à ce passage (sinon le board d'ici, peut-être
+  // périmé, dirait encore la mission tenue ici) et depuis la discussion qui pose `owner`.
+  if (!isRead || board.session !== here) return
+  // La mission effacée, vue à l'instant : les traces d'effacement relues (posées par « Supprimer », dans toute discussion,
+  // avant le retrait du board et des clés ; une trace encore en cours d'écriture n'est pas vue, la relecture d'après
+  // l'écriture la revoit), l'effacement en cours ici, ou la mission absente du board d'ici.
+  const isGone = async (): Promise<boolean> => {
+    const erased = new Set((await readTraces($)).filter(t => t.id.startsWith('run:')).map(t => t.id.slice(4)))
+    const b: Board | null = await read($, boardAtom)
+    return !b || !b.runs.some(r => r.id === run.id) || erased.has(run.id) || erasedRuns.has(run.id) || erasingNow.has(['run', run.id].join(':'))
+  }
+  const isHeld = async () => {
+    const b: Board | null = await read($, boardAtom)
+    const r = b ? activeRun(b) : undefined
+    return !!b && !b.delegate && r?.id === run.id && r.owner === b.session && b.session === here && !(await isGone())
+  }
+  // Après l'écriture : la mission effacée entre-temps, la clé repart avec elle.
+  await quietly(() => keepSilenceTrace($, { run, relay, by: here, signaled: silent, now, isHeld, isGone }))
 }
 
 /**
@@ -13057,20 +10791,6 @@ let isOnFableStep = false
 let isOpusBackStep = false
 
 /**
- * La marque de ce processus sur ses relevés (`SentRequest.by`) : à la fusion avec le fichier, son propre relevé en
- * mémoire l'emporte toujours sur celui qu'il y a écrit avant, même sous une horloge recalée en arrière.
- */
-const SENT_MARK = `p${Math.random().toString(36).slice(2, 10)}`
-
-/** Deux relevés que la barre d'état montre pareil : même nom de modèle (`fable` et `claude-fable-5-2` : Fable 5.2), même effort, même réglage. */
-const isSameShown = (a: SentRequest | undefined, b: SentRequest): boolean =>
-  a !== undefined &&
-  (modelName(a.model) ?? a.model) === (modelName(b.model) ?? b.model) &&
-  a.effort === b.effort &&
-  a.session.model === b.session.model &&
-  a.session.effort === b.session.effort
-
-/**
  * Relève ce qui part au fil principal (`noteSent`) et, quand la barre d'état le montrerait autrement que le relevé du
  * registre de cette session, l'écrit tout de suite dans son fichier, que la barre relit : sans attendre l'écriture
  * différée.
@@ -13090,38 +10810,6 @@ const recordSentNow = async ($: any, record: SentRequest): Promise<void> => {
 const recordSettingNow = async ($: any, model: unknown, typedEffort?: string): Promise<void> => {
   if (typeof model !== 'string' || model === '') return
   await recordSentNow($, { model, session: { model, ...(typedEffort !== undefined ? { effort: typedEffort } : {}) }, at: await $.clock.now(), by: SENT_MARK })
-}
-
-/**
- * La requête nomme le modèle de la session (`$.session.model()`, l'id complet, comme `e.model`) : seule une telle
- * requête se réécrit sur Fable ; une requête que le moteur a repliée (filtre de sécurité vers Opus 4.8) part
- * telle quelle. Un modèle de la session illisible : non, la requête garde le sien.
- */
-const isSessionModel = async ($: any, model: string): Promise<boolean> => {
-  try {
-    return (await $.session.model()) === model
-  } catch {
-    return false
-  }
-}
-
-/**
- * Chez un manager (ni worker, ni le COO), le cadrage fini et la session restée sur un modèle Fable (`isFableStuck`) :
- * le bandeau dit « tape /model opus » (les requêtes du fil principal reviennent seules sur Opus, pas les forks ni
- * les agents sans modèle propre, qui suivent la session). Le modèle de la session se relit à
- * chaque appel (un `/model opus` tapé l'éteint sans attendre une requête) ; illisible : non.
- */
-const isFableStuckHere = async ($: any, board: Board | null): Promise<boolean> => {
-  if (!board || board.delegate || isCooDiscussion(board, await $.clock.now())) return false
-  const run = activeRun(board)
-  if (!run) return false
-  let model: unknown
-  try {
-    model = await $.session.model()
-  } catch {
-    return false
-  }
-  return isFableStuck(run, model)
 }
 
 /**
@@ -13196,129 +10884,6 @@ const withSentChange = async ($: any, result: string): Promise<string> => {
   return told === null ? result : `${result}\n\n${told}`
 }
 
-/**
- * L'effort de la session de cette discussion : celui du dernier relevé de sa piste (`main.sent`, une requête partie ou
- * un réglage changé, sans effort quand il n'est pas connu), sinon l'effort relevé ; inconnu avant sa première réponse.
- */
-const sessionEffort = async ($: any): Promise<string | undefined> => {
-  const lane = ((await read($, registryAtom)) as SessionRegistry | null)?.main
-  return lane?.sent ? lane.sent.session.effort : lane?.effort
-}
-
-/**
- * Les fenêtres de quota de la discussion (`$.session.usage().rateLimits`) ; vide quand le moteur n'en donne pas
- * (hors abonnement, avant la première réponse) ou que la lecture échoue : rien ne s'affiche ni ne se cite alors.
- */
-const quotaWindows = async ($: any): Promise<readonly QuotaWindow[]> => {
-  let limits: unknown
-  await quietly(async () => {
-    limits = (await $.session.usage())?.rateLimits
-  })
-  return Array.isArray(limits) ? (limits as QuotaWindow[]) : []
-}
-
-/** Comment le manager suit un worker : `claude logs` rend une sortie de terminal illisible. */
-const FOLLOW = (isRepo: boolean): string =>
-  `pour savoir où en est une session, lire ${isRepo ? "l'état git de son worktree (git -C <worktree> log --oneline et git -C <worktree> status)" : 'les fichiers modifiés dans ce dossier'}, le tracker (statuts des tickets) et ListAgents (la session est-elle encore là), jamais claude logs (illisible)`
-
-/**
- * La fusion d'un groupe : toujours en avance rapide, le geste de fin du worker (`procedure-groupe-fin.md`) ayant amené
- * la branche de travail dans celle du groupe et passé la suite dans son worktree. Une fusion faite ici restait en cours
- * dans le clone principal pendant que la suite tournait (une autre mission demandait si une fusion était en cours).
- */
-const MERGE_MOVED =
-  "seulement en avance rapide, dans le clone principal : git merge --ff-only <branche du groupe> ; refusée (la branche de travail a bougé depuis le geste de fin du worker), refaire ce geste dans le worktree du groupe, encore là avant sa fermeture, tel que le dit la procédure d'un worker (son « Geste de fin », dans procedure-groupe-fin.md : la branche de travail amenée par une fusion, ou par un rebase quand elle a été réécrite depuis, par un /project:sync par exemple, jamais fusionnée alors ; la suite complète passée là), puis recommencer l'avance rapide : jamais une fusion laissée en cours dans le clone principal pendant qu'une suite tourne"
-
-/** Ce qui sert de note de fin au manager, selon que la session a été lancée par l'app ou par le CLI. */
-const atEnd = (whose: string): string => `À la note de fin de ${whose} (dans le CLI : son message reçu par SendMessage)`
-
-/** Une faille corrigée après le retour d'un groupe : sans nouvel envoi, le tableau de bord gardait « 0 corrigé ». */
-const fixedLater = (isAuto: boolean): string =>
-  `une faille corrigée après coup${isAuto ? '' : ' (avec mon accord)'} se renvoie aussi, avec "fixed" mis à jour, sinon le tableau de bord garde « 0 corrigé » ; une faille laissée, sur ma confirmation, par "dismissed" (le total, à jour avec "findings" et "fixed")`
-const FIXED_LATER = fixedLater(false)
-
-/** La même consigne en mode auto, où une faille se corrige d'office, sans accord à demander. */
-const FIXED_LATER_AUTO = fixedLater(true)
-
-const LINKED_NO_GIT_GROUP_POINT =
-  "point fixe : pour chaque fichier, la plus ancienne copie parmi les tickets du groupe (un fichier touché seulement par un ticket suivant n'a pas de copie du premier), comparée au fichier actuel, les fichiers nouveaux en entier ; lui donner la liste des copies et des fichiers"
-
-/**
- * Une demande que le mod ne construit pas : une valeur relue du fichier de mission partagée (que tout
- * processus de la session peut réécrire) n'a pas sa forme. Invariant : un texte que le mod soumet ou
- * rend à Claude n'insère jamais une valeur relue du fichier partagé sans l'avoir contrôlée (forme d'id,
- * de branche) ou échappée. `unsafe` : ce qui est hors forme, en mots, sans la valeur elle-même.
- */
-type Unsafe = { unsafe: string }
-
-const isUnsafe = (x: unknown): x is Unsafe => x !== null && typeof x === 'object' && 'unsafe' in x
-
-/** Le toast d'un bouton dont la demande ne s'écrit pas : la valeur hors forme n'y est pas recopiée. */
-const unsafeToast = (u: Unsafe): string => `Rien n’est mis dans le prompt : ${u.unsafe} est hors forme dans le fichier de mission (relu, peut-être retouché).`
-
-/**
- * Écrit le brief d'un groupe dans le dossier temporaire du système (`dir`, déjà résolu), à un nom
- * neuf : rend son chemin, ou null quand il ne s'écrit pas (nom hors forme, un fichier ou un lien déjà
- * à ce nom, écriture refusée, relecture différente). Un fichier ou un lien déjà là au contrôle n'est
- * pas réécrit ; `$.fs.write` n'a pas de création exclusive : un lien posé entre le contrôle et
- * l'écriture, par un processus du même compte (le dossier temporaire de macOS et de Windows est propre
- * au compte), serait suivi, et seule la relecture le voit (repli, rien de supprimé).
- */
-const writeBrief = async ($: any, dir: string, runId: string, groupId: string, at: number, text: string, isFable = false): Promise<string | null> => {
-  const name = briefFileName(runId, groupId, at, isFable)
-  if (!name) return null
-  const path = `${dir}/${name}`
-  try {
-    if ((await $.fs.exists(path)) !== false) return null
-  } catch {
-    return null
-  }
-  // Un lien qui ne mène nulle part n'« existe » pas : `stat` le voit encore, et rien ne s'écrit à travers lui.
-  let isTaken = true
-  try {
-    await $.fs.stat(path)
-  } catch {
-    isTaken = false
-  }
-  if (isTaken) return null
-  try {
-    await $.fs.write(path, text)
-    // Relu après l'écriture : un vrai fichier (pas un lien posé entre-temps), à ce nom sous le dossier
-    // résolu, et le texte écrit ; sinon la demande d'avant (rien n'est supprimé).
-    const own = await $.fs.stat(path, { resolve: true })
-    const real = typeof own?.realPath === 'string' ? own.realPath.replace(/\\/g, '/') : ''
-    if (own?.kind !== 'file' || own.isLink === true || real !== path) return null
-    return String(await $.fs.read(path)) === text ? path : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * Écrit le brief de chaque groupe lancé (`briefText`), un par groupe (`o.variants` : le Fable sous « ↗ Fable »,
- * l'Opus sinon) : rend leurs chemins, ou la raison, en mots, pour laquelle l'un d'eux ne s'est pas écrit (sans
- * la valeur hors forme) ; la demande d'avant revient alors, pour tous.
- */
-const writeBriefs = async ($: any, run: Run, views: readonly GroupView[], o: BriefParts): Promise<{ paths: { group: string; path: string; isFable: boolean }[]; why?: undefined } | { paths: null; why: string }> => {
-  const dir = await systemTempDir($)
-  if (!dir) return { paths: null, why: 'dossier temporaire du système introuvable ou hors forme' }
-  let hasRules = false
-  if (o.root) {
-    await quietly(async () => {
-      hasRules = (await $.fs.exists(`${normRoot(o.root)}/config/rules`)) === true
-    })
-  }
-  const at = await $.clock.now()
-  const paths: { group: string; path: string; isFable: boolean }[] = []
-  for (const view of views) {
-    for (const isFable of o.variants(view)) {
-      const path = await writeBrief($, dir, run.id, view.group.id, at, briefText(run, view, views, hasRules, o, isFable), isFable)
-      if (!path) return { paths: null, why: `écriture du brief${isFable ? ' Fable' : ''} du groupe ${shownGroupId(view.group.id)} refusée dans le dossier temporaire` }
-      paths.push({ group: view.group.id, path, isFable })
-    }
-  }
-  return { paths }
-}
 
 /**
  * La demande à Claude pour confier des groupes à des workers, une par groupe. La mission
@@ -13383,7 +10948,7 @@ const delegationText = async ($: any, run: Run, views: readonly GroupView[], dec
     )
   }
   const head =
-    `${many ? 'Confie chacun de ces groupes à son worker, en parallèle,' : 'Confie ce groupe à un worker,'} pour la mission « ${neutralInPrompt(run.title)} » : ${groups}. ` +
+    `${many ? 'Confie chacun de ces groupes à son worker, en parallèle,' : 'Confie ce groupe à un worker,'} pour la mission « ${neutralInPrompt(run.title)} » : ${groups}. ${heldWaveText(run, views.map(v => v.group.id), holdMapOf(holdsHere((await read($, boardAtom)) as Board | null)))}` +
     (isAuto
       ? `Avant de lancer : ce dont ${many ? 'une session aura' : 'la session aura'} besoin de ma part (une décision, un accès, un geste qui m'est réservé), déclare-le en question bloquante sur son groupe ("waiting") et ne lance ce groupe qu'une fois ma réponse donnée${many ? ' ; lance les autres tout de suite' : ''}. `
       : `Avant de lancer : repère ce dont ${many ? 'les sessions auront' : 'la session aura'} besoin de ma part (une décision, un accès, un geste qui m'est réservé) et règle-le d'abord avec moi ici, sinon ${many ? 'elles y buteront' : 'elle y butera'}. `) +
@@ -13417,7 +10982,7 @@ const delegationText = async ($: any, run: Run, views: readonly GroupView[], dec
     `Ici : garder la mission (pas de nouvelle mission) et suivre ${many ? 'les sessions sans les ' : "la session sans l'"}attendre activement : ${FOLLOW(isRepo)}. ` +
     `Le compte rendu complet d'une session est dans le relais, son message n'en porte qu'une ligne. ` +
     `Si l'app ou cette discussion redémarre, la mission reste à cette discussion et lui revient seule (flow-board redemande alors ta référence du moment, que les workers relisent par leur outil flow) ; si le tableau de bord la dit suivie dans une autre discussion, ne pas la reprendre : me le dire. Puis rendre les statuts des tickets faits pendant l'arrêt d'après le suivi des tickets. ` +
-    `${atEnd(many ? 'chacune' : 'la session')}, vérifier son travail ; avant d'appliquer ici un correctif que son compte rendu propose, lire ${isRepo ? 'sa branche (git log et git diff de son worktree)' : 'ses fichiers'} : elle l'a peut-être déjà fait ; une question de son compte rendu se tranche ici, et la session n'applique rien d'autre sans un message d'ici ; vérifier aussi, dans son compte rendu, que la revue du groupe a tourné (sinon, la lui demander par SendMessage avant tout ; pas de revue du groupe pour un groupe d'un seul ticket ; ni revue du groupe ni revue de sécurité sans logique ni zone sensible)${isRepo ? `, fusionner sa branche (${MERGE_MOVED})` : ''}, puis envoyer à l'outil flow les statuts de ses tickets dans "set"${isAuto ? " (un ticket dont les contrôles ont échoué reste à faire, en todo : l'auto renvoie le groupe une fois)" : ''}, avec {"returned": ["<id du groupe>"]} et, si son compte rendu dit que la revue du groupe a tourné, {"reviewed": ["<id du groupe>"]} (le tableau de bord ne la voit pas toujours : sans cela, il la proposerait encore), ` +
+    `${atEnd(many ? 'chacune' : 'la session')}, vérifier son travail ; avant d'appliquer ici un correctif que son compte rendu propose, lire ${isRepo ? 'sa branche (git log et git diff de son worktree)' : 'ses fichiers'} : elle l'a peut-être déjà fait ; une question de son compte rendu se tranche ici, et la session n'applique rien d'autre sans un message d'ici ; vérifier aussi, dans son compte rendu, que la revue du groupe a tourné (sinon, la lui demander par SendMessage avant tout ; pas de revue du groupe pour un groupe d'un seul ticket ; ni revue du groupe ni revue de sécurité sans logique ni zone sensible)${isRepo ? `, fusionner sa branche (${mergeMovedText()})` : ''}, puis envoyer à l'outil flow les statuts de ses tickets dans "set"${isAuto ? " (un ticket dont les contrôles ont échoué reste à faire, en todo : l'auto renvoie le groupe une fois)" : ''}, avec {"returned": ["<id du groupe>"]} et, si son compte rendu dit que la revue du groupe a tourné, {"reviewed": ["<id du groupe>"]} (le tableau de bord ne la voit pas toujours : sans cela, il la proposerait encore), ` +
     `et, d'après son compte rendu, {"security": {"group": "<id du groupe>", "advised": true|false, "why": "<raison>"}}, avec "findings" et "fixed" si la revue de sécurité a tourné ; ${isAuto ? AUTO_FINDINGS_FR : 'me dire les failles trouvées : je décide de leur correction'} ; ${isAuto ? FIXED_LATER_AUTO : FIXED_LATER}. ` +
     `Enfin, un groupe clos (« Close now » dans la réponse de l’outil) se ferme selon sa procédure, puis {"closed": [...]}.`
   if (briefs.paths) {
@@ -13476,48 +11041,6 @@ async function commitRun($: any, runId: string, change: (board: Board) => Outcom
   })
   return isWritten ? written.run : null
 }
-
-/**
- * Les vues d'avant la note réduites aux groupes que cette note a liés, chacune avec son groupe tel qu'elle l'a écrit
- * (son lien, son nom noté) : un groupe qu'elle n'a pas lié (lié avant elle par un autre envoi, ou plus délégable) ne
- * part pas dans le brief, où il aurait un autre nom que celui noté à son envoi en cours, et une seconde session.
- */
-export const withNotedGroups = (views: readonly GroupView[], run: Run, now: number): GroupView[] =>
-  views.flatMap(v => {
-    const g = run.groups?.find(x => x.id === v.group.id)
-    return g && g.linked?.at === now ? [{ ...v, group: g }] : []
-  })
-
-/**
- * Un groupe confié de nouveau a son worktree à lui, numéroté (`-2`, `-3`…) : la branche gardée d'un
- * envoi précédent porte le nom sans numéro : le nom noté à cet envoi (`linked.worktreeName`) quand il est en forme,
- * sinon le nom calculé depuis le titre, comme avant. Rien pour un premier envoi.
- */
-export const resentWorktrees = (run: Run, views: readonly GroupView[]): string =>
-  views
-    .map(v => ({ id: v.group.id, seq: groupSendSeq(v.group), noted: v.group.linked?.worktreeName }))
-    // Un id hors forme n'a pas de nom de worktree (`groupWorktree` rend null) : rien ne se lance pour lui.
-    .filter(x => x.seq > 1 && isGroupId(x.id))
-    // Le nom noté à cet envoi, celui que la fermeture cherchera, quand il est en forme ; sinon le nom calculé, comme avant.
-    .map(x => `Worktree et branche de cet envoi : ${isNotedWorktree(x.noted, x.id, x.seq) ? x.noted : (groupWorktree(run, x.id, x.seq) ?? '')} (${x.seq}e envoi du groupe ${x.id} : les noms des envois précédents restent pris), à la place de ${groupWorktree(run, x.id) ?? ''} ; titre : « ${linkedPrefix(run)}${groupTitle(x.id, x.seq)}<thème> », qui le distingue de la session précédente. `)
-    .join('')
-
-/**
- * En mode auto, un groupe renvoyé (deuxième envoi, revenu avec des tickets ouverts) repart avec ce que
- * la session précédente a trouvé. Rien pour un premier envoi.
- */
-const resentFindings = (views: readonly GroupView[]): string =>
-  views
-    .filter(v => v.group.delegated !== undefined)
-    .map(v => `Le groupe ${v.group.id} repart après un envoi revenu avec des tickets ouverts : donne à sa session ce que la précédente a trouvé (son compte rendu au relais, sa branche), pour qu'elle reprenne là où elle s'est arrêtée. `)
-    .join('')
-
-/** Le refus de lancer un groupe à l'id hors forme : ce qu'il faut faire pour le lancer. */
-export const unsafeGroupToast = (ids: readonly string[]): string =>
-  `Pas de worker pour ${ids.map(id => `« ${neutralInPrompt(String(id))} »`).join(', ')} : un id de groupe n’a que des ${GROUP_ID_FORM_FR}, sinon sa session ne se fermerait jamais d’office. Renomme le groupe dans le plan (demande à Claude de renvoyer les groupes avec un id en forme), puis lance-le.`
-
-/** Les efforts sous xhigh : relevée à l'un d'eux, une discussion de l'app plafonne la session xhigh qu'elle lance. */
-const BELOW_XHIGH: readonly string[] = ['low', 'medium', 'high']
 
 /**
  * Confie des groupes prêts à des workers : ils passent « worker à lancer », la demande
@@ -13593,13 +11116,6 @@ const delegateGroups = async ($: any, ids0: readonly string[], imposed?: Imposed
 }
 
 /**
- * Ce qu'une demande de revue dit des failles en mode auto : la règle de l'auto (toutes corrigées d'office),
- * à la place de « je décide de leur correction ».
- */
-const AUTO_FINDINGS_FR =
-  "la mission est en mode auto : corrige d'office chaque faille gardée (applique, teste, commite, puis renvoie \"fixed\") ; seule la décision d'en laisser une sans correctif me revient, en question bloquante sur son groupe"
-
-/**
  * La demande de revue d'un groupe rendu par son worker sans revue : ici, sa branche est fusionnée
  * et `/code-review` n'aurait rien à lire ; Claude la fait faire à la session, sur les commits du groupe
  * lus sur le code actuel, puis marque le groupe relu. Null quand le groupe n'a pas été rendu par une
@@ -13633,7 +11149,7 @@ const linkedReviewText = async ($: any, run: Run, groupId: string, isAuto = true
     `4) juger si une revue de sécurité vaut la peine (les changements du groupe touchent : ${SECURITY_AREAS}) et, si oui, ${(await securityReviewNow($)) === 'off' ? LINKED_SECURITY_OFF_FR : linkedSecurityReview(isRepo ? 'les commits du groupe' : `les changements du groupe (${LINKED_NO_GIT_GROUP_POINT})`)} ; ` +
     `5) envoyer son compte rendu par SendMessage : constats et corrigés, commits, contrôles, avis et failles de sécurité. ` +
     `Si la session n'existe plus ou si l'outil Skill refuse la revue, ${isAuto ? 'déclare-le en question bloquante sur le groupe ("waiting")' : 'dis-le-moi'} : je la lancerai moi-même. ` +
-    `Au compte rendu : vérifier son travail${isRepo ? `, fusionner sa branche (${MERGE_MOVED})` : ''}, puis envoyer à l'outil flow {"reviewed": [${asciiJson(group.id)}]} et {"security": {"group": ${asciiJson(group.id)}, "advised": true|false, "why": "<raison>"}}, avec "findings" et "fixed" si la revue de sécurité a tourné ; ${isAuto ? AUTO_FINDINGS_FR : 'me dire les failles trouvées : je décide de leur correction'} ; ${isAuto ? FIXED_LATER_AUTO : FIXED_LATER}.`
+    `Au compte rendu : vérifier son travail${isRepo ? `, fusionner sa branche (${mergeMovedText()})` : ''}, puis envoyer à l'outil flow {"reviewed": [${asciiJson(group.id)}]} et {"security": {"group": ${asciiJson(group.id)}, "advised": true|false, "why": "<raison>"}}, avec "findings" et "fixed" si la revue de sécurité a tourné ; ${isAuto ? AUTO_FINDINGS_FR : 'me dire les failles trouvées : je décide de leur correction'} ; ${isAuto ? FIXED_LATER_AUTO : FIXED_LATER}.`
   )
 }
 
@@ -13655,39 +11171,6 @@ const reviewLinkedGroup = async ($: any, groupId: string) => {
   })
   await quietly(() =>
     $.ui.toast(isFilled ? `Revue de ${groupId} par son worker : la demande est dans le prompt, Entrée pour la lancer` : `Demande à taper : fais relire ${groupId} par son worker`),
-  )
-}
-
-/**
- * La demande de revue de sécurité d'un groupe relu (ou du lot sans groupes, `id` « lot ») : Claude la
- * lance d'ordinaire lui-même après la revue ; le bouton, ou le mode auto pour une revue conseillée, la
- * lui demande. Jamais `/security-review`, qui relit la branche face à la branche par défaut. Null pour
- * un groupe inconnu. `isAuto` : envoyée par le mode auto. L'id du groupe, relu du fichier partagé,
- * hors forme : la demande ne s'écrit pas (`Unsafe`).
- */
-const securityReviewText = async ($: any, run: Run, id: string, isAuto = true): Promise<string | null | Unsafe> => {
-  const group = id === 'lot' ? undefined : run.groups?.find(g => g.id === id)
-  if (id !== 'lot' && !group) return null
-  if (group && !isGroupId(group.id)) return { unsafe: 'l’id du groupe' }
-  const isRepo = await measureRepo($)
-  const scope = !group
-    ? 'les changements que la revue de cette mission a relus'
-    : !isRepo
-      ? `les changements du groupe ${group.id} (pour chaque fichier, la différence entre la plus ancienne copie prise avant ses tickets, dans le dossier temporaire de la session qui les a faits, et le fichier actuel ; les fichiers nouveaux en entier)`
-      : group.delegated
-        ? `les commits du groupe ${group.id}, lus sur le code actuel`
-        : `git diff <base>..<lancement> (<base> : le commit d'avant le premier ticket du groupe ${group.id} ; <lancement> : le hash de HEAD au lancement, écrit en clair dans ses consignes, pour que les correctifs de la revue du groupe se commitent pendant qu'elle tourne sans changer son périmètre)`
-  const what = group ? `du groupe ${group.id} (${neutralInPrompt(group.name)})` : 'de cette mission'
-  const send = group ? `{"security": {"group": ${asciiJson(group.id)}, "findings": <failles gardées>, "fixed": <corrigées>}}` : '{"security": {"findings": <failles gardées>, "fixed": <corrigées>}}'
-  // Le lot : l'avis du passage d'abord, au lancement, seul envoi qui ouvre le passage en cours quand l'avis
-  // enregistré est d'avant la dernière fin de ticket ou la dernière revue ; les comptes suivent sans lui, et des comptes arrivés
-  // après une nouvelle fin de ticket restent sur l'avis d'avant, sans rien trancher.
-  const advise = group || run.tickets.length === 0 ? '' : 'Avant de la lancer, envoie à l\'outil flow {"security": {"advised": true, "why": "<raison>"}} : l\'avis de ce passage. '
-  noteReferences($)
-  const decide = isAuto ? ` ; ${AUTO_FINDINGS_FR}.` : ', je décide de leur correction ; une réponse comme « corrige F1 et F3 » suffit : applique-les, teste-les, commite-les.'
-  return (
-    `${advise}Lance la revue de sécurité ${what} : confie-la à un spécialiste relecteur (outil Agent, type general-purpose, modèle opus, effort high, en une seule passe : il cherche et vérifie lui-même, sans lancer d'agent), en lecture seule, avec pour seul périmètre ${scope}, pour critères ${SECURITY_AREAS} et pour méthode ${securityMethodFr().replace('le fichier de méthode', 'le chemin du fichier de méthode')}, ${INSTRUCTIONS_IN_PROMPT_FR} ; ` +
-    `pas /security-review, qui relit la branche face à la branche par défaut, donc aussi les autres groupes. Le spécialiste ne corrige rien : chaque faille gardée arrive numérotée (F1, F2…) avec un correctif prêt (ce qu'il change, le choix qu'il implique s'il y en a un)${decide} Puis envoie à l'outil flow ${send} (les failles gardées seulement, pas la liste « à surveiller ») ; ${isAuto ? FIXED_LATER_AUTO : FIXED_LATER}.`
   )
 }
 
@@ -13795,14 +11278,6 @@ const cancelGroupLinked = async ($: any, groupId: string) => {
   await commit($, b => cancelLinkedGroup(b, groupId, now))
 }
 
-/** Le lot n° `at` du plan : 0 pour le lot principal, puis les autres lots. */
-const lotAt = (run: Run, at: number, outside?: ReadonlyMap<string, readonly OutsideHold[]>): string[] => {
-  // Le lot affiché : calculé avec les retenues entre missions, comme le panneau et la carte.
-  const plan = groupPlan(run, outside)
-  if (!plan) return []
-  return at === 0 ? plan.parallelBatch : (plan.otherBatches[at - 1] ?? [])
-}
-
 /** « ⇉ … en parallèle · workers » : un worker par groupe du lot. */
 const launchParallelLinked = async ($: any, at = 0) => {
   const board: Board | null = await read($, boardAtom)
@@ -13811,13 +11286,6 @@ const launchParallelLinked = async ($: any, at = 0) => {
   if (lot.length < 2) return
   await delegateGroups($, lot)
 }
-
-/**
- * L'effort d'une session de diagnostic de bug : high, un bug difficile demandant du raisonnement
- * sans choix de conception ; xhigh pour une deuxième tentative sur le même bug ; pas de troisième.
- */
-const BUG_EFFORT =
-  "Effort de la session (<effort>) : high pour une première tentative ; xhigh pour une deuxième, quand une session de bug de cette mission a déjà essayé de corriger ce même bug et qu'il est toujours là : son brief donne alors ce que la première a trouvé et essayé. Pas de troisième session après un second échec : on replanifie ensemble ici. Dis-moi en une ligne l'effort choisi et pourquoi."
 
 /**
  * Fait diagnostiquer un bug par un worker, en détour de la phase de code ou de revue en
@@ -13850,35 +11318,6 @@ const launchBugLinked = async ($: any) => {
   await quietly(() => $.ui.toast(isFilled ? 'Bug dans un worker : décris-le après « Bug : », puis Entrée' : 'Demande à taper : lance un diagnostic de bug dans un worker'))
 }
 
-/** Comment rendre chaque élément confié à la note de fin de sa session. */
-const ITEM_VERDICTS = "done si elle est faite et vérifiée ; todo si elle n'a pas été faite (elle revient à mon choix, sans être écartée) ; dropped seulement si je décide de l'abandonner"
-
-/**
- * La demande à Claude pour lancer un worker sur des éléments de la phase (les pistes d'une
- * rétro). Les éléments ne portent qu'un libellé : c'est la discussion d'ici, qui connaît la session
- * étudiée, qui rédige le brief.
- */
-const itemsRequest = async ($: any, run: Run, phase: FlowPhase, ids: readonly string[]): Promise<string> => {
-  const def = SKILLS[phase.skill]!
-  const label = def.items!.label.toLowerCase()
-  const list = itemList(phase.items.filter(i => ids.includes(i.id)))
-  // Sans git, pas de worktree possible : la session travaille dans ce dossier.
-  const isRepo = await measureRepo($)
-  return (
-    `Traite ces ${label} de la phase ${def.label} de la mission « ${neutralInPrompt(run.title)} » dans un worker : ${list}. ` +
-    `Avant de la lancer : repère les ${label} qui ont besoin d'une information ou d'une décision de ma part (un accès, un choix entre options) et règle-les d'abord avec moi ici, sinon la session y butera. ` +
-    `Puis lance la session, avec un titre qui commence par « ${linkedPrefix(run)}${def.items!.label} · ». ` +
-    launchHow({ many: false, isRepo, ownFolder: true, title: `${linkedPrefix(run)}${def.items!.label} · <sujet>`, worktree: itemsWorktree(run, label, phase.linked?.seq), isOpus: true }) +
-    `Si tu ne peux pas la lancer (outil absent, refus, erreur), dis-le-moi avec la raison et n'envoie rien sur ces ${label} à l'outil flow : le tableau de bord les garde à lancer, avec « Redemander » et « Annuler ». ` +
-    `Seules les ${label} de ce dépôt vont à la session : une ${def.items!.label.toLowerCase().replace(/s$/, '')} qui touche un autre dépôt (plugins, config commune, autre projet) ne s'applique pas d'ici : ne la mets pas dans le prompt de la session, donne-la-moi dans une liste de corrections prête à confier à un agent de ce dépôt (le constat, puis la correction attendue), et, une fois la session lancée (son id relevé), rends-la à l'outil flow en todo : elle quitte l'envoi et revient à mon choix. Si aucune de ces ${label} n'est de ce dépôt, ne lance pas de session : donne-moi la liste et dis-moi d'utiliser « Annuler » au tableau de bord. ` +
-    `Rédige toi-même le background, sans y reprendre le texte des règles : les règles de travail (écritures permises, gestes qui me sont réservés, dépôt public, contraintes du projet) sont dans le document du projet pour les sessions déléguées s'il en a un (son CLAUDE.md le nomme), sinon dans son CLAUDE.md, et dans mes règles communes ; la session les charge d'elle-même, le background les cite par leur chemin. Il ne garde que ce qui varie : le projet en une phrase, la session étudiée par la rétro, la ressource unique à ne pas partager (une appli ouverte), les décisions déjà prises par renvoi au fichier de décisions du projet. ` +
-    `Rédige le prompt avec une section par piste : le problème constaté (une phrase), la correction attendue, les fichiers touchés et un critère de fin vérifiable. ` +
-    `Consignes du prompt : travailler en séquence, en regroupant les pistes qui touchent les mêmes fichiers, sans spécialistes qui écrivent (des spécialistes en parallèle seulement pour des recherches en lecture seule et indépendantes) ; suivre le CLAUDE.md du projet et lancer à la fin les contrôles qu'il déclare ; ne pas utiliser l'outil flow de flow-board ni reprendre cette mission, qui reste dans le manager ; finir par un compte rendu avec une ligne par piste (faite, ou pas faite et pourquoi), les fichiers modifiés${isRepo ? ', sa branche' : ''}, les contrôles lancés et leur résultat, et ce qui m'attend. ` +
-    `Ici : garder la mission (pas de resume ni de nouvelle mission) et suivre la session sans l'attendre activement : ${FOLLOW(isRepo)}. ` +
-    `${atEnd('la session')}, vérifier son travail (diff, commits, contrôles${isRepo ? ', fusion de sa branche' : ''}), puis envoyer à l'outil flow la liste complète des items avec le statut de chacun : ${ITEM_VERDICTS}, puis, si la session est close (la réponse de l’outil la liste « Close now »), la fermer selon la procédure qu’elle donne et envoyer {"closed": [...]}, et enfin {"complete": true} si aucune n'est revenue à todo : la rétro ne se clôt qu'une fois la fermeture de la session tentée.`
-  )
-}
-
 /**
  * Valide le compte rendu de la mission portée ici, comme « ✓ Valider le rapport » : la phase close, les choix
  * relus, puis le message de validation à son Claude (nettoyage des branches des workers compris).
@@ -13902,28 +11341,127 @@ const validateHere = async ($: any, isAllowed: (run: Run) => boolean = () => tru
   if (!fx) return false
   // Le clic vaut réponse : sans message, Claude attendait sans savoir que le rapport était validé.
   // Il part au nom du mod (jamais `asUser`), et ne retient pas le bouton pendant le tour qu'il ouvre.
-  const { text, branches } = reportValidated(run, isRepo, root)
-  const runId = run?.id
-  void quietly(async () => {
-    const result = await $.prompt.submit({ text })
-    // Le message entré dans la session (ni refusé, ni retiré : `drop` absent ou `undefined`, que le type
-    // permet à un message entré), chaque fermeture visée se marque (série 24) : un envoi raté ne marque
-    // rien. L'heure se relit : l'envoi a pu attendre.
-    const isEntered = result !== null && typeof result === 'object' && typeof result.text === 'string' && result.drop === undefined
-    if (!isEntered || runId === undefined || branches.length === 0) return
-    const at = await $.clock.now()
-    await commit($, board => markCleanupSent(board, runId, branches, at))
-  })
+  const { text, branches, held } = reportValidated(run, isRepo, root, run ? busyBranches(run.id) : new Set())
+  // Une fermeture laissée de côté parce qu'un envoi en cours tient sa branche : sa consigne attend la fin du tour.
+  if (run) pendLateCleanup(run.id, held)
+  void quietly(() => sendCleanup($, run?.id, text, branches))
   return true
 }
 
-/** Met une demande dans le prompt ; le toast dit si elle y est ou s'il faut la taper. */
-const fillRequest = async ($: any, text: string, filled: string, typed: string) => {
-  let isFilled = false
-  await quietly(async () => {
-    isFilled = (await $.prompt.fill({ text, mode: 'replace' })).isFilled === true
-  })
-  await quietly(() => $.ui.toast(isFilled ? filled : typed))
+/**
+ * Les branches d'une consigne de suppression en cours d'envoi, par mission, chacune avec le nombre d'envois qui la
+ * tiennent (en mémoire, perdues au rechargement, où rien ne repart seul) : ni la validation ni la consigne d'une
+ * fermeture notée après elle n'en visent une (`busyBranches`).
+ */
+const cleanupInFlight = new Map<string, Map<string, number>>()
+
+/** Les branches de la mission `runId` qu'un envoi en cours tient encore. */
+const busyBranches = (runId: string): Set<string> => new Set([...(cleanupInFlight.get(runId) ?? new Map<string, number>())].filter(([, n]) => n > 0).map(([b]) => b))
+
+/**
+ * Envoie à Claude un message qui porte une consigne de suppression des branches (`branches`, vide : aucune), sans
+ * l'attendre là où on l'appelle ; chaque branche reste tenue (`cleanupInFlight`, un compte par envoi) jusqu'à la fin de
+ * cet envoi, réussi ou non. Le message entré dans la session (ni refusé, ni retiré : `drop` absent ou `undefined`, que le
+ * type permet à un message entré), chaque fermeture visée se marque (série 24) : un envoi raté ne marque rien. L'heure se
+ * relit : l'envoi a pu attendre (mis en file derrière un tour ouvert). Rend vrai quand le message est entré.
+ */
+const sendCleanup = async ($: any, runId: string | undefined, text: string, branches: readonly string[]): Promise<boolean> => {
+  const counts = runId !== undefined && branches.length > 0 ? (cleanupInFlight.get(runId) ?? new Map<string, number>()) : undefined
+  if (counts && runId !== undefined) {
+    for (const b of branches) counts.set(b, (counts.get(b) ?? 0) + 1)
+    cleanupInFlight.set(runId, counts)
+  }
+  try {
+    const result = await $.prompt.submit({ text })
+    const isEntered = result !== null && typeof result === 'object' && typeof result.text === 'string' && result.drop === undefined
+    if (!isEntered || runId === undefined || branches.length === 0) return isEntered
+    const at = await $.clock.now()
+    await commit($, board => markCleanupSent(board, runId, branches, at))
+    return true
+  } finally {
+    if (counts && runId !== undefined) {
+      for (const b of branches) {
+        const n = (counts.get(b) ?? 1) - 1
+        if (n > 0) counts.set(b, n)
+        else counts.delete(b)
+      }
+      if (counts.size === 0) cleanupInFlight.delete(runId)
+    }
+  }
+}
+
+/**
+ * Les fermetures notées « closed » par un appel de l'outil, en attente de la fin du tour (`lateCleanupKeys`), par mission
+ * (en mémoire : perdues au rechargement, où rien ne repart seul ; un `closed` renvoyé les note de nouveau).
+ */
+const lateCleanupPending = new Map<string, Map<string, string>>()
+
+/** Ajoute des clés à attendre pour la mission `runId`, chacune avec la branche notée quand elle a été prise. */
+const pendLateCleanup = (runId: string, keys: ReadonlyMap<string, string>): void => {
+  const all = new Map([...(lateCleanupPending.get(runId) ?? []), ...keys])
+  if (all.size > 0) lateCleanupPending.set(runId, all)
+}
+
+/**
+ * Les fermetures dont le seul bilan (aucune branche à supprimer) est déjà parti, par mission, clé et branche notée : un
+ * `closed` renvoyé ne le redit pas (en mémoire, perdu au rechargement).
+ */
+const lateSummarized = new Map<string, Set<string>>()
+
+/** Après l'écriture d'un appel qui a noté des fermetures, le rapport déjà validé : leurs clés, gardées pour la fin du tour ; jamais chez un worker. */
+const noteLateCleanup = (before: Board, after: Board, at: number): void => {
+  if (after.delegate) return
+  const run = activeRun(after)
+  // Le rapport pas encore validé quand la fermeture se note : rien (la validation le fera).
+  if (!run || !isReportValidated(run)) return
+  pendLateCleanup(run.id, lateCleanupKeys({ run, before: before.runs.find(r => r.id === run.id), at }))
+}
+
+/**
+ * À la fin d'un tour répondu du fil principal : pour chaque mission dont un appel a noté des fermetures, la consigne de
+ * suppression de leurs seules branches, relue sur la mission du moment (`lateBranchCleanup`, closing.ts) : le rapport
+ * validé, chaque fermeture encore « closed » et pas encore marquée ; celles dont la branche est tenue par un envoi en
+ * cours attendent le tour suivant. Une consigne qui ne s'écrit pas (un tableau de bord mal formé) le dit, sans rien
+ * supprimer, et ne retient pas les autres missions.
+ */
+const sendLateCleanups = async ($: any): Promise<void> => {
+  if (lateCleanupPending.size === 0) return
+  const pending = [...lateCleanupPending]
+  // Les clés ne se retirent qu'une fois la mission et le dépôt relus : une lecture ratée les garde pour le tour suivant.
+  let board: Board | null
+  let isRepo: boolean
+  try {
+    board = (await read($, boardAtom)) as Board | null
+    isRepo = await measureRepo($)
+  } catch {
+    return
+  }
+  if (!board || board.delegate) return
+  lateCleanupPending.clear()
+  for (const [runId, keys] of pending) {
+    const run = board.runs.find(r => r.id === runId)
+    if (!run) continue
+    let late: ReturnType<typeof lateBranchCleanup>
+    try {
+      late = lateBranchCleanup({ run, isRepo, root: board.root, keys, isValidated: isReportValidated(run), busy: busyBranches(runId) })
+    } catch {
+      void quietly(() => $.prompt.submit({ text: 'La consigne de suppression de la branche d’une fermeture notée après la validation du compte rendu n’a pas pu s’écrire : aucune branche n’est supprimée ; dis-le-moi.' }))
+      continue
+    }
+    pendLateCleanup(runId, late.held)
+    const cleanup = late.cleanup
+    if (!cleanup) continue
+    // Un bilan seul (aucune branche à supprimer) ne se redit pas pour les mêmes fermetures, une fois entré.
+    const marks = [...late.used].map(([key, branch]) => `${key} ${branch}`)
+    const seen = lateSummarized.get(runId) ?? new Set<string>()
+    if (cleanup.branches.length === 0 && marks.every(m => seen.has(m))) continue
+    void quietly(async () => {
+      const isEntered = await sendCleanup($, runId, cleanup.text, cleanup.branches)
+      if (!isEntered || cleanup.branches.length > 0) return
+      for (const m of marks) seen.add(m)
+      lateSummarized.set(runId, seen)
+    })
+  }
 }
 
 /**
@@ -13959,43 +11497,10 @@ const relaunchLinked = async ($: any) => {
   const label = def.items.label.toLowerCase()
   // Une session a pu partir sans que son id soit relevé : la vérifier avant d'en lancer une seconde.
   const check =
-    `D'abord, vérifie qu'aucune session n'a déjà été lancée pour ces ${label} : dans cette discussion (un appel de lancement), puis par ListAgents ou claude agents (un titre qui commence par « ${linkedPrefix(run)}${def.items.label} · »). ` +
+    `D'abord, vérifie qu'aucune session n'a déjà été lancée pour ces ${label} : dans cette discussion (un appel de lancement), puis par ListAgents ou claude agents --json --all (seule forme qui répond hors d'un terminal interactif ; un titre qui commence par « ${linkedPrefix(run)}${def.items.label} · »). ` +
     `Si tu en trouves une, ne lance rien : dis-le-moi, avec son id, et suis-la comme ci-dessous. Sinon : `
   const text = check + (await itemsRequest($, run, phase, ids))
   await fillRequest($, text, `Worker redemandé pour ${ids.length} ${label} : Entrée pour l'envoyer à Claude`, `Demande à taper : traite les ${label} confiées dans un worker`)
-}
-
-/**
- * « Reprendre les pistes » : les éléments confiés sont restés en cours ou à lancer (session arrêtée
- * sans note de fin, ou jamais lancée). La demande va dans le prompt pour que Claude retrouve la
- * session, ou constate qu'il n'y en a pas, et rende les éléments sans en abandonner aucun à tort.
- */
-const recoverLinked = async ($: any) => {
-  const run = activeRun(await read($, boardAtom))
-  const phase = run ? currentPhase(run) : null
-  const linked = phase?.linked
-  if (!run || !phase || !linked) return
-  const def = SKILLS[phase.skill]
-  const label = (def?.items?.label ?? 'éléments').toLowerCase()
-  const list = itemList(linkedInFlight(phase))
-  const title = neutralInPrompt(run.title)
-  // Lire une session : l'outil de l'app Desktop, le CLI ou son transcript, qui marche partout.
-  const howToRead =
-    "avec tes outils de session de l'app Desktop si tu les as, sinon par ListAgents (est-elle encore là), l'état git de son worktree ou de ce dossier (commits, fichiers modifiés), le tracker, et au besoin son transcript, le fichier .jsonl sous ~/.claude/projects/ (pas claude logs, dont la sortie de terminal est illisible)"
-  // L'id relevé vient du tableau de bord (un fichier partagé) : recopié seulement en forme, sinon la session se cherche par son titre.
-  const session = isSafeId(linked.session) ? linked.session : undefined
-  const opening =
-    linked.session === undefined
-      ? `Aucune session n'a été relevée pour les ${label} de la mission « ${title} » : ${list}.`
-      : `L'id de session relevé pour les ${label} de la mission « ${title} » n'a pas une forme sûre : il n'est pas recopié ici. ${list}.`
-  const text =
-    session !== undefined
-      ? `Vérifie l'état du worker (${session}) qui traite les ${label} de la mission « ${title} » : ${list}. Lis-le ${howToRead}. ` +
-        `Si elle travaille encore, dis-le-moi et n'envoie rien. Sinon, contrôle son travail (diff, commits, contrôles), puis envoie à l'outil flow la liste complète des items avec le statut de chacun : ${ITEM_VERDICTS} ; enfin {"complete": true} seulement si aucune n'est revenue à todo.`
-      : `${opening} Cherche d'abord si une session a été lancée pour elles : un titre qui commence par « ${linkedPrefix(run)}${def?.items?.label ?? ''} · », ${howToRead}, et cette discussion (un appel de lancement, une erreur). ` +
-        `Si tu n'en trouves aucune, le lancement n'a pas eu lieu : n'envoie aucun statut à l'outil flow et ne clos pas la phase ; dis-moi ce qui l'a empêché si tu le vois, je choisis dans le tableau de bord entre « Redemander » et « Annuler » (les ${label} reviennent à mon choix). ` +
-        `Si tu en trouves une : contrôle son travail (diff, commits, contrôles), envoie à l'outil flow la liste complète des items, les ${label} faites et vérifiées en done et les autres en todo, sans en clore la phase, et dis-moi celles qui restent : je les rends à mon choix par « Annuler ».`
-  await fillRequest($, text, `Reprise des ${label} : la demande est dans le prompt, Entrée pour l'envoyer`, `Demande à taper : vérifie le worker et rends les ${label}`)
 }
 
 /**
@@ -14272,248 +11777,7 @@ const actionsFor = ($: any): Actions => ({
   toggleArchiveConsent: () => toggleArchiveConsent($),
 })
 
-/** Copie un texte dans le presse-papiers de la surface pressée et le dit ; sans copie, le toast donne le texte à recopier. */
-const copyWithToast = async ($: any, text: string, copied: string, uncopied: string, surface?: string, timeoutMs?: number) => {
-  let done: { isCopied?: boolean } | null = null
-  try {
-    done = await $.ui.copy({ text, ...(surface ? { surface } : {}) })
-  } catch {
-    // Le toast donne alors le texte à recopier.
-  }
-  await quietly(() => $.ui.toast(done?.isCopied ? copied : uncopied, ...(timeoutMs !== undefined ? [{ timeoutMs }] : [])))
-}
-
-/** Le toast de « ↺ Rouvrir » dit ce qu'il reste à faire (désarchiver dans l'app, avec le titre) : 30 s pour le lire. */
-const REOPEN_TOAST_MS = 30_000
-
-/** Un fichier de code du projet (pas la doc ni les notes de planification du workflow). */
-const isCodeFile = (path: string, root: string): boolean => {
-  const norm = path.replace(/\\/g, '/').toLowerCase()
-  const base = normRoot(root).toLowerCase()
-  if (base === '' || !norm.startsWith(`${base}/`)) return false
-  const rel = norm.slice(base.length + 1)
-  if (/\.(?:md|mdx|txt|rst)$/.test(rel)) return false
-  if (/(?:^|\/)(?:\.scratch|docs\/adr|learning-records|lessons)\//.test(rel)) return false
-  return true
-}
-
 // ─── Retard sur le distant ────────────────────────────────────────────────
-
-/** git dans le dossier du projet, sans invite d'identifiants ; une erreur devient un code de sortie. */
-const runGit = async ($: any, cwd: string, args: string[], timeoutMs = 20_000): Promise<{ exitCode: number; stdout: string }> => {
-  try {
-    const res = await $.process.run(['git', '--no-optional-locks', '-c', 'core.quotepath=off', ...args], {
-      cwd,
-      timeoutMs,
-      env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
-    })
-    return { exitCode: res.exitCode, stdout: String(res.stdout ?? '').trim() }
-  } catch {
-    return { exitCode: -1, stdout: '' }
-  }
-}
-
-let isChecking = false
-
-const samePath = (a: string, b: string): boolean => normRoot(a).toLowerCase() === normRoot(b).toLowerCase()
-
-/** La racine du worktree git qui contient `dir`, ou null hors d'un dépôt (ou dossier absent). */
-const toplevel = async ($: any, dir: string): Promise<string | null> => {
-  const res = await runGit($, dir, ['rev-parse', '--show-toplevel'], 5000)
-  return res.exitCode === 0 && res.stdout !== '' ? normRoot(res.stdout) : null
-}
-
-/** Le dossier d'un fichier, sans le nom du fichier. */
-const parentOf = (path: string): string => normRoot(path).replace(/\/[^/]*$/, '')
-
-/**
- * Le worktree d'un fichier du projet : `git rev-parse --show-toplevel` depuis son dossier, en
- * remontant jusqu'au premier dossier qui existe (un Write peut créer un dossier) sans sortir de `root`.
- */
-const worktreeOfFile = async ($: any, root: string, path: string): Promise<string | null> => {
-  const base = normRoot(root).toLowerCase()
-  for (let dir = parentOf(path); dir.length >= base.length && dir.toLowerCase().startsWith(base); dir = parentOf(dir)) {
-    const top = await toplevel($, dir)
-    if (top !== null) return top
-    if (dir.toLowerCase() === base) break
-  }
-  return null
-}
-
-/** Le nom et la version qu'un manifeste déclare (JSON ou TOML), lus dans son texte ; null sans version. */
-const manifestFields = (text: string): { name: string | null; version: string } | null => {
-  const version = /"version"\s*:\s*"([^"]+)"/.exec(text)?.[1] ?? /^version\s*=\s*"([^"]+)"/m.exec(text)?.[1]
-  if (version === undefined) return null
-  const name = /"name"\s*:\s*"([^"]+)"/.exec(text)?.[1] ?? /^name\s*=\s*"([^"]+)"/m.exec(text)?.[1] ?? null
-  return { name, version }
-}
-
-/** Le motif (`git log -G`) d'une ligne de version d'un manifeste : `"version":` en JSON, `version =` en TOML. */
-const versionLinePattern = (manifest: string): string => (manifest.endsWith('.json') ? '"version"[[:space:]]*:' : '^version[[:space:]]*=')
-
-/**
- * Ce que l'aperçu de version dit d'un manifeste changé (Mathis, V2 de la rétro de la mission xhigh) :
- * sa version, et soit celle d'où il part quand elle a déjà changé depuis `fork` (le point où la
- * branche quitte le distant), soit les commits faits depuis son dernier changement de version, hors
- * fusions (le « Merge branch » de chaque groupe ne compte pas). Null s'il ne se lit pas.
- */
-const measureUnit = async ($: any, dir: string, fork: string, manifest: string, isBumped: boolean): Promise<VersionUnit | null> => {
-  const now = await runGit($, dir, ['show', `HEAD:${manifest}`], 5000)
-  const fields = now.exitCode === 0 ? manifestFields(now.stdout) : null
-  if (!fields) return null
-  const folder = manifest.endsWith('.claude-plugin/plugin.json') ? manifest.slice(0, -'/.claude-plugin/plugin.json'.length) : manifest.replace(/\/?[^/]*$/, '')
-  const name = fields.name ?? (folder.split('/').pop() || 'projet')
-  if (isBumped) {
-    const before = await runGit($, dir, ['show', `${fork}:${manifest}`], 5000)
-    const from = before.exitCode === 0 ? manifestFields(before.stdout)?.version : undefined
-    return from !== undefined && from !== fields.version ? { name, version: fields.version, from } : { name, version: fields.version }
-  }
-  const last = await runGit($, dir, ['log', '-1', '--format=%H', '-G', versionLinePattern(manifest), '--', manifest], 10_000)
-  const range = last.exitCode === 0 && last.stdout !== '' ? [`${last.stdout}..HEAD`] : ['HEAD']
-  const log = await runGit($, dir, ['log', '--no-merges', '--max-count=500', '--format=%x1e%s%x1f%b', ...range, '--', folder === '' ? '.' : folder], 10_000)
-  if (log.exitCode !== 0) return null
-  const commits = log.stdout
-    .split('\x1e')
-    .filter(c => c.trim() !== '')
-    .map(c => {
-      const [subject = '', body = ''] = c.split('\x1f')
-      return { subject: subject.trim(), isBreaking: /^BREAKING[ -]CHANGE:/m.test(body) }
-    })
-  return { name, version: fields.version, commits }
-}
-
-/**
- * Les versions déjà posées face au distant (`base` : la branche suivie, sinon origin/main) : les
- * fichiers changés depuis, les manifestes de version du dépôt (ceux que liste la marketplace quand le
- * dépôt en a une : un plugin d'essai non publié ne compte pas) et ceux dont la ligne de version a changé ;
- * puis, pour l'aperçu, chaque manifeste changé (`measureUnit`).
- */
-const measureVersions = async ($: any, dir: string, base: string): Promise<{ isVersionSet: boolean | null; versionUnits: VersionUnit[] | null }> => {
-  const unknown = { isVersionSet: null, versionUnits: null }
-  const changed = await runGit($, dir, ['diff', '--name-only', `${base}...HEAD`], 10_000)
-  if (changed.exitCode !== 0) return unknown
-  const listed = await runGit($, dir, ['ls-files', ...VERSION_MANIFESTS.flatMap(m => [m, `*/${m}`])], 10_000)
-  if (listed.exitCode !== 0) return unknown
-  let manifests = listed.stdout.split('\n').filter(Boolean)
-  const market = await runGit($, dir, ['show', 'HEAD:.claude-plugin/marketplace.json'], 5000)
-  if (market.exitCode === 0) {
-    try {
-      const sources = (JSON.parse(market.stdout).plugins ?? []).map((p: any) => String(p?.source ?? '').replace(/^\.\//, '').replace(/\/+$/, ''))
-      manifests = manifests.filter(m => sources.some((s: string) => m === `${s}/.claude-plugin/plugin.json`))
-    } catch {
-      // Marketplace illisible : tous les manifestes comptent.
-    }
-  }
-  const files = changed.stdout.split('\n').filter(Boolean)
-  const bumped: string[] = []
-  for (const m of manifests) {
-    if (!files.includes(m)) continue
-    const diff = await runGit($, dir, ['diff', '-U0', `${base}...HEAD`, '--', m], 5000)
-    if (/^\+\s*("version"\s*:|version\s*=)/m.test(diff.stdout)) bumped.push(m)
-  }
-  const isVersionSet = versionSet(files, manifests, bumped)
-  const fork = (await runGit($, dir, ['merge-base', base, 'HEAD'], 5000)).stdout
-  const versionUnits: VersionUnit[] = []
-  for (const m of touchedManifests(files, manifests)) {
-    const unit = fork ? await measureUnit($, dir, fork, m, bumped.includes(m)) : null
-    if (unit) versionUnits.push(unit)
-  }
-  return { isVersionSet, versionUnits }
-}
-
-/**
- * Le retard d'un dossier (racine de son worktree) sur le distant, d'après les références déjà
- * rapportées par le dernier fetch (communes à tous les worktrees du dépôt) : rien de lent ici, sinon
- * quelques `git diff` locaux pour les versions.
- */
-const measureIn = async ($: any, dir: string, main: string): Promise<Pick<SyncState, 'behindMain' | 'behindUpstream' | 'aheadMain' | 'branch' | 'isOnMain' | 'remoteKey' | 'dir' | 'isVersionSet' | 'versionUnits'>> => {
-  const branch = (await runGit($, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], 5000)).stdout || null
-  const count = async (range: string): Promise<number | null> => {
-    const res = await runGit($, dir, ['rev-list', '--count', range], 5000)
-    const n = Number(res.stdout)
-    return res.exitCode === 0 && res.stdout !== '' && Number.isFinite(n) ? n : null
-  }
-  const behindMain = main ? await count(`HEAD..origin/${main}`) : null
-  const aheadMain = main ? await count(`origin/${main}..HEAD`) : null
-  const upstream = await runGit($, dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], 5000)
-  const behindUpstream = upstream.exitCode === 0 && upstream.stdout ? await count('HEAD..@{u}') : null
-  const mainSha = main ? (await runGit($, dir, ['rev-parse', `origin/${main}`], 5000)).stdout : ''
-  const upSha = upstream.exitCode === 0 ? (await runGit($, dir, ['rev-parse', '@{u}'], 5000)).stdout : ''
-  const base = upstream.exitCode === 0 && upstream.stdout ? '@{u}' : main ? `origin/${main}` : ''
-  const { isVersionSet, versionUnits } = base ? await measureVersions($, dir, base) : { isVersionSet: null, versionUnits: null }
-  return {
-    isVersionSet,
-    versionUnits,
-    behindMain,
-    behindUpstream,
-    aheadMain,
-    branch,
-    isOnMain: branch !== null && branch === main,
-    remoteKey: mainSha || upSha ? `${mainSha}|${upSha}` : null,
-    dir,
-  }
-}
-
-/**
- * Mesure le retard sur le distant : `git fetch` d'abord (sans toucher aux fichiers ni aux branches
- * locales), puis les commits de origin/main et de la branche suivie absents du dossier où l'on code.
- * Ce dossier est le worktree de la session quand elle travaille dans un autre worktree du dépôt que
- * la racine du board (dossier principal resté sur main pour un service, code sur `dev` dans
- * `.claude/worktrees/dev`) ; sinon la racine du board.
- * Toujours lancé hors d'un hook d'outil (minuterie) : le fetch peut prendre quelques secondes.
- */
-const checkRemote = async ($: any, isFetching: boolean) => {
-  if (isChecking) return
-  isChecking = true
-  try {
-    const board = await read($, boardAtom)
-    const root = board?.root ?? ''
-    if (root === '') return
-    const inside = await runGit($, root, ['rev-parse', '--is-inside-work-tree'], 5000)
-    if (inside.exitCode !== 0 || inside.stdout !== 'true') return
-    // Sans distant `origin`, il n'y a rien à mesurer : surtout pas un « À jour avec le distant ».
-    const origin = await runGit($, root, ['remote', 'get-url', 'origin'], 5000)
-    if (origin.exitCode !== 0 || origin.stdout === '') {
-      await update($, syncAtom, s => ({ ...s, behindMain: null, behindUpstream: null, remoteKey: null, checkedAt: null, hasRemote: false, isGitHub: false }))
-      return
-    }
-    const isGitHub = /github\.com[:/]/i.test(origin.stdout)
-    if (isFetching) await runGit($, root, ['fetch', '--quiet', '--prune', 'origin'])
-    const head = await runGit($, root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], 5000)
-    let main = head.exitCode === 0 && head.stdout.startsWith('origin/') ? head.stdout.slice('origin/'.length) : ''
-    if (main === '') {
-      for (const name of ['main', 'master']) {
-        if ((await runGit($, root, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`], 5000)).exitCode === 0) {
-          main = name
-          break
-        }
-      }
-    }
-    let cwd = ''
-    await quietly(async () => {
-      cwd = String((await $.session.cwd()) ?? '')
-    })
-    const here = cwd !== '' ? await toplevel($, cwd) : null
-    const dir = here !== null && !samePath(here, root) ? here : normRoot(root)
-    const measured = await measureIn($, dir, main)
-    const now = await $.clock.now()
-    await update($, syncAtom, s => ({
-      ...s,
-      ...measured,
-      main: main || null,
-      checkedAt: now,
-      hasRemote: true,
-      isGitHub,
-    }))
-  } finally {
-    isChecking = false
-  }
-}
-
-/** Relance la mesure à la prochaine occasion, hors du hook en cours. */
-const scheduleCheck = ($: any, isFetching: boolean) => {
-  $.clock.after(0, () => void checkRemote($, isFetching))
-}
 
 /** /project:sync chargé : la mesure est refaite à la fin du tour, une fois le sync fait. */
 let isRecheckAfterTurn = false
@@ -14610,27 +11874,6 @@ const cooView = async ($: any, board: Board): Promise<CooStatement | null> => {
   return { ...cooStatement(board, { now, ...(await numbersCtx($)), ...(await cooReportedOf($, board)), ...(roadmapNowCache ? { roadmap: roadmapNowCache } : {}), ...(coordNow ? { coordination: coordNow } : {}), forces: id => forcesFor(coordLive, id), deadSince: deadSinceNow, liveness: livenessOf, agents: cooAgentInfoOf, plans: id => planWaitsOf(coordLive, id), plan: cooPlanOf(board), wave: cooWaveOf(board, now), ...(await cardsCtx($)), archiveHeld: await archiveHeldOf($, board), archiveOpen: await archiveOpenOf($, board), relays: relaysLive(), entries: coordLive, reports: cooReportsOf(board, now), delivery: await cooDeliveryOf($, board), decisions: cooDecisionsOf(board), retroPicks: cooRetroPicksOf(board), outside: cooOutsideOf(board), ...(cooWaitlistOf() ? { waitlist: cooWaitlistOf(), pistesTicks } : {}) }), ...withTidyUp(tidyUpShown(await tidyUpLive($, board), boxesNowAt)), ...(quota ? { quota } : {}), ...(cooAutoAsk !== null && board.runs.some(r => r.id === cooAutoAsk) ? { autoAsk: cooAutoAsk } : {}), ...(night ? { night } : nightAsk ? { nightAsk: true as const } : {}), ...(whereAsk ? { whereAsk: true as const } : {}), autonomy: await autonomyView($) }
 }
 
-
-/** La clé de la dernière surveillance dont le résumé a été donné, par projet. */
-const morningKey = (root: string): string => `coo-night-morning:${normRoot(root)}`
-
-/**
- * Le résumé de la dernière surveillance arrêtée, s'il n'a pas encore été donné (puis noté donné) : ses lignes du
- * journal, ou le journal illisible ; null sans surveillance arrêtée, ou déjà résumée.
- */
-const morningDue = async ($: any, root: string): Promise<NightMorning | null> => {
-  const got = await readNight($, root)
-  if (got.state !== 'off') return null
-  let shown: unknown
-  await quietly(async () => {
-    shown = await $.store.get(morningKey(root))
-  })
-  if (shown === got.last.id) return null
-  const lines = await nightLogLinesOf($, root, got.last.id)
-  await quietly(() => $.store.set(morningKey(root), got.last.id))
-  const base = { watch: got.last.id, at: got.last.at, why: got.last.why }
-  return lines === null ? { ...base, unread: true } : { ...base, lines }
-}
 
 /**
  * Le relevé d'état que lit le Claude du COO, recalculé à chaque tour : la tâche de rangement due en tête (`headedNow`,
@@ -14741,7 +11984,7 @@ const tick = async ($: any) => {
     await pullRelay($, (await read($, boardAtom)) ?? board)
     // Hors du retour anticipé de pullRelay (relais inchangé) : un envoi peut attendre sa session alors que le relais ne bouge plus.
     await quietly(() => noteRelaySessions($))
-    await quietly(() => watchSilentWorkers($))
+    await quietly(() => watchSilentWorkers($, isRead))
     await quietly(async () => watchAwaited($, (await read($, boardAtom)) ?? board))
     await quietly(() => loadArchiveConsent($))
     await quietly(() => refreshLinked($))
@@ -14764,63 +12007,6 @@ const tick = async ($: any) => {
   // Durées vivantes : toutes les 5 s pendant le travail, toutes les 30 s au repos.
   const isBusy = live.mode === 'working' || hasAgentsAtWork
   if (ticks % (isBusy ? 5 : 30) === 0) $.ui.invalidate('ui.render')
-}
-
-/**
- * Les origines d'un `/flow archive on` reçues comme un geste de la personne : Entrée au prompt
- * (`composer`), un message par Remote Control (`bridge`), le message que l'app Desktop fait entrer (`sdk`).
- */
-const CONSENT_ORIGINS: ReadonlySet<string> = new Set(['composer', 'bridge', 'sdk'])
-
-/** La clé de `$.store` de l'accord d'archivage d'office (`{ at }`), commune aux projets de ce poste. */
-const ARCHIVE_CONSENT_KEY = 'archive-consent'
-
-/** Relit l'accord d'archivage d'office : une valeur sans date lisible vaut « pas d'accord ». */
-const loadArchiveConsent = async ($: any) => {
-  archiveConsent.at = consentAt(await $.store.get(ARCHIVE_CONSENT_KEY), await $.clock.now())
-}
-
-/**
- * `/flow archive on|off` : l'accord, donné d'avance, d'archiver les sessions de l'app que la fermeture
- * a vérifiées (décision de Mathis du 02/11/2026 : un réglage d'accord, donné une fois).
- * `on` ne vient que d'un geste de la personne (liste blanche `CONSENT_ORIGINS` ; origine absente, plugin,
- * tâche programmée, autre session : refusé) ; `off`, qui ne fait que retirer l'accord, de partout. Sans
- * argument : l'état.
- */
-export const runArchiveConsent = async ($: any, value: string | undefined, origin: string | undefined, now: number) => {
-  await quietly(() => loadArchiveConsent($))
-  if (value === undefined) return { text: archiveStateText() }
-  if (value === 'on' && (origin === undefined || !CONSENT_ORIGINS.has(origin))) return { text: 'Refusé : seul ton propre geste donne l’accord d’archivage (tape /flow archive on).' }
-  return { text: await writeArchiveConsent($, value === 'on', now) }
-}
-
-/** L'état de l'accord d'archivage d'office, en une phrase (réponse de `/flow archive`, toast de l'interrupteur). */
-const archiveStateText = (): string =>
-  archiveConsent.at !== null
-    ? `Archivage d’office allumé depuis le ${consentDay(archiveConsent.at)} : Claude archive sans redemander les sessions de l’app que la fermeture d’un groupe ou des pistes a vérifiées (/flow archive off pour l’éteindre).`
-    : 'Archivage d’office éteint : Claude te demande ton accord avant d’archiver une session de l’app (/flow archive on pour le donner d’avance).'
-
-/** Écrit (`isOn`) ou retire l'accord, puis rend l'état ; une écriture ratée ne change rien. */
-const writeArchiveConsent = async ($: any, isOn: boolean, now: number): Promise<string> => {
-  try {
-    if (isOn) await $.store.set(ARCHIVE_CONSENT_KEY, { at: now })
-    else await $.store.delete(ARCHIVE_CONSENT_KEY)
-  } catch {
-    return 'L’accord n’a pas pu s’écrire : rien n’a changé.'
-  }
-  archiveConsent.at = isOn ? now : null
-  return archiveStateText()
-}
-
-/**
- * L'interrupteur de l'onglet Commandes : un clic dans le panneau, ton geste comme `/flow archive` tapé
- * (ni Claude ni un plugin ne cliquent), allume ou éteint l'accord d'après l'état relu juste avant.
- */
-const toggleArchiveConsent = async ($: any) => {
-  await quietly(() => loadArchiveConsent($))
-  const text = await writeArchiveConsent($, archiveConsent.at === null, await $.clock.now())
-  await quietly(() => $.ui.toast(text))
-  $.ui.invalidate('ui.render')
 }
 
 // `/flow` n'existe qu'après le démarrage du mod ; `/flow-board:flow`, déclaré par
@@ -14893,8 +12079,12 @@ const hideFlow = async ($: any, e: any, next: any) => ({ ...(await next(e)), isH
  * le chargement que fait cet appel, qui peut l'ouvrir) et, rempli ici, si sa délégation s'est écrite (`isWritten`).
  */
 const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMainLoop: boolean, fable: { isClaimed: boolean; isWritten: boolean }): Promise<{ result: string }> => {
+  // Un appel que le moteur n'a pas pu lire : rien n'en est appliqué, et la réponse ne dit que cela.
+  const unparsed = unparsedCallText(e as unknown as Readonly<Record<string, unknown>>)
+  if (unparsed !== '') return { result: unparsed }
   const now = await $.clock.now()
-  // Les clés que le schéma ne connaît pas : dites à la fin de chaque réponse, après le reste de l'appel lu comme avant.
+  // Les clés que le schéma ne connaît pas : dites à la fin de chaque réponse (sauf l'appel illisible, rendu juste
+  // au-dessus), après le reste de l'appel lu comme avant.
   const unknownTail = await unknownFieldsText($, e as unknown as Readonly<Record<string, unknown>>)
   // Un appel qui déclare une délégation vient d'un worker : il garde le fichier de son worktree.
   if (!(await ensureBoard($, typeof (e as { delegate?: unknown }).delegate === 'string'))) return { result: `${mainUnread ? MAIN_UNREAD : 'Dashboard unavailable.'}${unknownTail}` }
@@ -14947,10 +12137,13 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
     return { result: `${found}${found === '' ? '' : ' '}${await coordinateCall($, input.coordinate, e.agentId !== undefined)}${ignored}${unknownTail}` }
   }
 
-  // Un compte rendu donné par son chemin (`reportPath`), dans le fil principal d'un worker : lu une fois, il suit
-  // ensuite le chemin de `report` (fichier du relais, extrait, avis au manager). Refusé, ou envoyé avec `report`
+  // Un compte rendu donné par son chemin (`reportPath`), dans le fil principal d'un worker (ou celui du manager, pour le
+  // rapport de la mission pendant le compte rendu) : lu une fois, il suit ensuite le chemin de `report` (fichier du
+  // relais, extrait, avis au manager ; `keepMissionReport` pour le rapport de la mission). Refusé, ou envoyé avec `report`
   // (partout : worker, spécialiste, manager), rien du compte rendu ne part.
   let reportPathText = ''
+  // Le rapport de la mission refusé dans cet appel (chemin refusé, envoyé avec `report`) : `{"step": "validate"}` n'y avance pas.
+  let isMissionReportRefused = false
   // Le dépôt du compte rendu d'un groupe par le manager (`reportPath` avec `group`), lu et gardé avant l'écriture du board ;
   // un seul à la fois dans ce processus (deux appels parallèles écriraient le même fichier).
   let deposit: Deposit | undefined
@@ -14963,6 +12156,7 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
       const { report: _report, ...others } = rest
       input = others
       reportPathText = ' · "report" and "reportPath" came together: neither was read, nothing of your report was relayed; send one of them.'
+      isMissionReportRefused = true
     } else if (!isWorker && e.agentId === undefined && input.group !== undefined && input.group !== null) {
       const { group: _group, ...others } = rest
       input = others
@@ -14976,10 +12170,21 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
         deposit = outcome.deposit
         reportPathText = outcome.text
       }
+    } else if (!isWorker && e.agentId === undefined && isAtReportHere(cutBoard)) {
+      // Le rapport de la mission, déjà écrit dans un fichier du dossier temporaire du manager : lu une fois, il suit le
+      // chemin de `report` (`keepMissionReport`) ; refusé, rien n'est gardé. Limite : la phase se lit sur la mission d'avant
+      // l'appel ; un appel qui ouvre lui-même le compte rendu n'y lit pas son chemin (le refus hors de la phase le dit).
+      const outcome = await readManagerReportPath($, _path)
+      input = 'text' in outcome ? { ...rest, report: outcome.text } : rest
+      // Sans racine admise ici, un autre chemin serait refusé de même : seul `report` reste à proposer.
+      if ('why' in outcome) {
+        reportPathText = ` · "reportPath" refused: ${neutralInPrompt(outcome.why)}; nothing of your report was kept: send it again, ${outcome.isRootless ? 'by "report" (no path can be read here for the report of the mission)' : 'by "report" or by "reportPath" (a .md or .txt file under your temporary folder, CLAUDE_JOB_DIR)'}.`
+        isMissionReportRefused = true
+      }
     } else if (!isWorker || e.agentId !== undefined) {
       // Hors du fil principal d'un worker, le chemin n'est jamais lu ; le reste de l'appel suit son cours.
       input = rest
-      reportPathText = ` · "reportPath" not read: ${!isWorker ? 'only the worker of a group gives its final report by a path (here, a path is read only with "group": the report of a worker that lacks the flow tool, deposited for its group); your own report goes by "report"' : 'a subagent does not send the final report: the worker does'}.`
+      reportPathText = ` · "reportPath" not read: ${!isWorker ? 'only the worker of a group gives its final report by a path (here, a path is read only with "group": the report of a worker that lacks the flow tool, deposited for its group); your own report goes by "report" (by a path too, but only once the mission is at « Compte rendu »)' : 'a subagent does not send the final report: the worker does'}.`
     } else {
       const outcome = await readReportPath($, input.reportPath)
       if ('text' in outcome) input = { ...rest, report: outcome.text }
@@ -14988,6 +12193,17 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
         reportPathText = ` · "reportPath" refused: ${neutralInPrompt(outcome.why)}; nothing of your report was relayed: send it again, by "report" or by "reportPath" (a .md or .txt file under your worktree or your temporary folder, CLAUDE_JOB_DIR).`
       }
     }
+  }
+  // Le rapport de la mission que `keepMissionReport` refusera (trop long : signes ou lignes) l'est d'avance ici : refusé,
+  // `{"step": "validate"}` n'avance pas, sans quoi l'auto s'arrêterait sur « rapport prêt » sans rapport gardé.
+  if (!(Boolean(cutBoard?.delegate) || typeof input.delegate === 'string') && e.agentId === undefined && typeof input.report === 'string') {
+    const text = input.report.trim()
+    if (text.length > MISSION_REPORT_MAX || reportTooLongText(text) !== null) isMissionReportRefused = true
+  }
+  if (isMissionReportRefused && input.step === 'validate') {
+    const { step: _refusedStep, ...withoutStep } = input
+    input = withoutStep
+    reportPathText += ' · "step": "validate" not applied: the report was not kept; give it again, then the step.'
   }
 
   // Avant une reprise, l'état d'ici rattrape ce que l'autre discussion a enregistré ; de même avant une question
@@ -15039,6 +12255,9 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
   const relayRun = board0?.delegate ? '' : typeof input.resume === 'string' && input.resume.trim() !== '' ? input.resume.trim() : (activeRun(board0)?.id ?? '')
   const relayGaps = { count: 0 }
   const relay = relayRun !== '' ? await readRelay($, relayRun, relayGaps) : undefined
+  // `{"step": "facts"}` pendant le compte rendu (redemandé après une compaction) : ce que les faits lisent hors de l'appel.
+  const factsRun = !board0?.delegate && input.step === 'facts' ? activeRun(board0) : undefined
+  const facts = factsRun && currentPhase(factsRun).skill === 'compte-rendu' ? { failedAgents: await failedOfRun($, factsRun), decidedFile: await writeDecidedFile($, board0), relay: factsRelayOf(relay, relayGaps.count, factsRun.id) } : null
   // Le signal de vie des workers dont la réponse donne l'adresse gardée (`workerRefsText`) ; une lecture qui lève : rien de prouvé.
   let workerVerdicts: ReadonlyMap<string, Liveness> | undefined
   if (relay) await quietly(async () => { workerVerdicts = await workerRefVerdicts($, claudeHome($), workerRefSessions(board0?.runs, relay), now) })
@@ -15067,9 +12286,13 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
   // À la reprise, les comptes rendus déposés se citent de nouveau en entier ; une reprise refusée les garde vus (plus bas).
   const unseen = relayRun !== '' && typeof input.resume === 'string' && input.resume.trim() !== '' ? [...seenReports].filter(key => key.startsWith(`${relayRun}:`)) : []
   for (const key of unseen) seenReports.delete(key)
+  // De même ses blocs de fermeture, oubliés avant la réponse de la reprise (refusée, ils reviennent entiers une fois : le cas prudent).
+  if (relayRun !== '' && typeof input.resume === 'string' && input.resume.trim() !== '') forgetClosings(input.resume.trim())
   // Comment l'écriture a fini : écrite, rien à écrire (l'appel ne change rien, ou il est refusé), l'état parti, ou
   // l'état qui bougeait encore au cinquième essai.
   let fate: 'written' | 'same' | 'gone' | 'conflict' = 'conflict'
+  // Les blocs « Close now » que porte la réponse rendue (celle du dernier essai), notés après la boucle.
+  let closingShown: ReadonlyMap<string, string> | undefined
   for (let attempt = 0; attempt < 5; attempt++) {
     const { value, version } = await $.state.get(BOARD_REF)
     if (!value) {
@@ -15083,8 +12306,9 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
     const autonomy = hasSettingChoice(input) ? await autonomyCasesNow($) : null
     // La marque du dépôt posée avant le reste de l'appel : la fermeture que la réponse décrit la compte déjà.
     const deposited = deposit ? withDeposit(value, deposit, now) : null
-    const out = applyReport(deposited ?? value, input, now, { hasPullRequests: (await read($, syncAtom)).isGitHub !== false, isVersionSet: (await read($, syncAtom)).isVersionSet, delegateTitle, fableFirst, relay, seenReports, isRepo, security, autonomy, isNamed, isRelayWhole: relayGaps.count === 0, managerReach, workerVerdicts, ...relayDirOpt($) })
+    const out = applyReport(deposited ?? value, input, now, { hasPullRequests: (await read($, syncAtom)).isGitHub !== false, isVersionSet: (await read($, syncAtom)).isVersionSet, delegateTitle, fableFirst, relay, seenReports, seenClosings, isRepo, security, autonomy, isNamed, isRelayWhole: relayGaps.count === 0, managerReach, workerVerdicts, holds: { list: b => holdsHere(b), isPlanUnread: isPlanUnreadHere(deposited ?? value) }, relayDir: relayDirOpt($).relayDir ?? null, facts })
     text = out.text
+    closingShown = out.closingShown
     const shown = activeRun(out.board)
     if (shown && !out.board.delegate && relay !== null && typeof relay === 'object' && (relay as Relay).run === shown.id) for (const key of relayedReportKeys(shown, relay as Relay)) seenReports.add(key)
     if (out.board === value) {
@@ -15108,10 +12332,16 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
       await quietly(() => recordOwnTraces($, value, out.board))
       await afterAuto($, value, out.board)
       await quietly(() => wakeWaiting($, value, out.board))
+      // Une fermeture notée après la validation du compte rendu : la consigne de sa seule branche part à la fin du tour
+      // (rien sans "closed" ; l'outil ne peut pas envoyer de message pendant son appel).
+      if (input.closed !== undefined) await quietly(() => noteLateCleanup(value, out.board, now))
       break
     }
   }
 
+  // Seul le fil principal de la discussion note les blocs donnés, ceux de la réponse qu'il reçoit (jamais un spécialiste,
+  // qui ne les lui transmet pas) : le suivant, sans changement, se réduit à une ligne.
+  if (e.agentId === undefined) for (const [key, mark] of closingShown ?? []) seenClosings.set(key, mark)
   if (deposit) reportPathText = await depositOutcome($, deposit, isDepositWritten)
   if (depositToken !== null && depositBusy === depositToken) depositBusy = null
   // Un appel `delegate` dont rien ne s'est écrit (l'état a bougé à chaque essai, ou n'est plus là) et sans délégation
@@ -15356,6 +12586,8 @@ export const register: Register = on => {
     // La demande entière de lancement reçue plus haut n'est plus sûre d'être dans la conversation : elle revient.
     launchOffered = null
     launchReceived = null
+    // Les blocs de fermeture déjà donnés ne sont plus dans la conversation : ils reviennent entiers.
+    forgetClosings()
     // Une écriture restée en suspens (une lecture du moteur qui ne rend jamais la main) ne bloque pas les suivantes.
     mainRefChain = Promise.resolve()
     isAfterClear = false
@@ -15429,6 +12661,13 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
     const entry = { skill: String(e.skill ?? ''), agentId: e.agentId, args: typeof e.args === 'string' ? e.args : undefined }
     pendingSkills.push(entry)
+    // Un skill lancé par le fil principal d'un worker (une revue `/code-review`, qu'il lance par l'outil Skill) : un signal
+    // au relais dès l'appel, comme le lancement d'un spécialiste (`trackAgentCall`).
+    if (e.agentId === undefined)
+      void quietly(async () => {
+        const board: Board | null = await read($, boardAtom)
+        if (board?.delegate) await relaySignal($, { kind: 'agent' })
+      })
     try {
       return await next(e)
     } finally {
@@ -15879,8 +13118,10 @@ export const register: Register = on => {
     // rangement n'envoie rien pendant elle ; l'heure de début est précisée une fois l'horloge relue.
     const isCompaction = e.trigger !== 'precompute'
     if (isCompaction) compactionStarted(Number.MAX_SAFE_INTEGER)
-    // Une compaction (même rejetée, dans le doute) : la demande entière de lancement reçue plus haut revient.
+    // Une compaction (même rejetée, dans le doute) : la demande entière de lancement reçue plus haut revient, et les
+    // blocs de fermeture déjà donnés aussi.
     launchReceived = null
+    forgetClosings()
     // Chaque lecture à part : un registre illisible ne retire que le chemin du transcript.
     let board: Board | null = null
     let reg: SessionRegistry | null = null
@@ -15996,6 +13237,12 @@ export const register: Register = on => {
     // La tâche en tête du dernier relevé bien relu, copiée à l'entrée pour la même raison : jugée après le tour (fil principal seul).
     const headTask = e.agentId === undefined ? headSnapshot() : null
     // Fermé à l'entrée, pour la même raison : le `turn.start` d'un tour suivant, pendant ce traitement, le rouvre.
+    // Une vague différée par ce tour, fini interrompu ou en erreur (l'auto ne décide pas après lui) : prise ici, dans le
+    // même bloc que la fermeture du tour, pour qu'aucune évaluation lancée pendant ce traitement ne l'envoie, et que
+    // l'annulation plus bas ne vise jamais une vague différée par un tour suivant.
+    if (e.agentId === undefined && (e.isAborted || e.reason !== 'answer')) abortedTurns += 1
+    const abortedWave = e.agentId === undefined && (e.isAborted || e.reason !== 'answer') ? deferredWave : null
+    if (abortedWave !== null) deferredWave = null
     if (e.agentId === undefined) {
       isTurnOpen = false
       noteTurnEnded()
@@ -16076,8 +13323,17 @@ export const register: Register = on => {
     // la décision de fin de tour la couvre ; en erreur : l'auto ne décide pas) ; seul un tour interrompu la garde.
     if (!e.isAborted) liftedPending = null
     if (!e.isAborted && e.reason === 'answer') scheduleAutoTurn($)
-    // Un worker dont un ticket vient de se clore au-delà du seuil : sa compaction, au repos.
-    if (!e.isAborted && e.reason === 'answer') scheduleWorkerCompact($)
+    // Une fermeture notée après la validation du compte rendu pendant ce tour : la consigne de sa branche, maintenant.
+    if (!e.isAborted && e.reason === 'answer') await quietly(() => sendLateCleanups($))
+    // La vague différée par ce tour, fini interrompu ou en erreur, prise à l'entrée : annulée comme avant, numéro gardé,
+    // plutôt que laissée à la question « envoi resté sans suite ».
+    if (abortedWave !== null) await quietly(async () => cancelDeferredHere($, abortedWave, await $.clock.now()))
+    // Un worker dont un ticket vient de se clore au-delà du seuil : sa compaction, au repos ; sinon, avec un ticket
+    // encore ouvert et rien qui le retienne, sa relance.
+    if (!e.isAborted && e.reason === 'answer') {
+      scheduleWorkerNudge($, answerAwaitsPerson(e.answer))
+      scheduleWorkerCompact($)
+    }
     return result
   })
 

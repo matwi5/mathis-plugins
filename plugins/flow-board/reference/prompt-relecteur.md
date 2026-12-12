@@ -20,7 +20,7 @@ Rapport, sous deux titres `## Standards` et `## Spec`, sans fusionner ni reclass
 
 ## Variante « axe Spec seul » (ticket sensible ou très sensible)
 
-Même usage : copier le texte sous la ligne, remplir chaque `<…>`, retirer les lignes entre crochets qui ne s'appliquent pas. Nom du spécialiste : « Spec · <ticket> ».
+Même usage : copier le texte sous la ligne, remplir chaque `<…>`, retirer les lignes entre crochets qui ne s'appliquent pas. Description du spécialiste (le paramètre `description` de l'outil Agent, que montre l'onglet Agents) : « Spec · <ticket> » ; son paramètre `name`, s'il est donné, n'a que des lettres, des chiffres, `_` et `-` (l'outil refuse l'espace et le point médian).
 
 ---
 

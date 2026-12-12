@@ -84,7 +84,7 @@ class RereadListTest(unittest.TestCase):
     def quick(self):
         """`quick_check` avec ses étapes lourdes simulées, puis le relevé qu'il garde : sa sortie."""
         out = io.StringIO()
-        with mock.patch.object(check, "static_checks", lambda plugin: []), \
+        with mock.patch.object(check, "static_checks", lambda plugin, **_: []), \
                 mock.patch.object(check, "typecheck", lambda plugin: None), \
                 mock.patch.object(check, "node_tests", lambda plugin: None), \
                 mock.patch.object(check, "single_test", lambda plugin, names: None), \
@@ -98,7 +98,7 @@ class RereadListTest(unittest.TestCase):
         self.write(".claude-plugin/plugin.json", '{"name": "essai", "version": "0.1.0"}\n')
         out = io.StringIO()
         code = None
-        with mock.patch.object(check, "static_checks", lambda plugin: []), \
+        with mock.patch.object(check, "static_checks", lambda plugin, **_: []), \
                 mock.patch.object(check, "typecheck", lambda plugin: None), \
                 mock.patch.object(check, "node_tests", lambda plugin: None), \
                 mock.patch.object(check, "single_test", single_test), \

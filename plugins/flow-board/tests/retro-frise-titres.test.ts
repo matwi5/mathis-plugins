@@ -79,7 +79,8 @@ test('sans CODING_STANDARDS.md, aucun relecteur ne le cherche', async ($, on) =>
 
 test('critères cochés avant le commit, critères des tickets faits du groupe dans les consignes de la revue', async ($, on) => {
   const { implement } = await texts($, on, false)
-  expect(implement).toContain('commit (before the commit, tick each criterion of the ticket file (- [x]) and name next to it the test that covers it (or why none can); commit on the current branch')
+  expect(implement).toContain('commit (before the commit, tick each criterion of the ticket file (- [x]) and name next to it the test that covers it (or why none can) and its proof of red: ')
+  expect(implement).toContain('or the named mutation that turns it red (the code line changed, the test seen red, the line put back); a test that cannot be proven red says so, with the reason, instead of being cited as a proof; commit on the current branch')
   expect(implement).toContain("The instructions file of the two axes also quotes the done criteria of the group's tickets already done that touch the same files")
 })
 

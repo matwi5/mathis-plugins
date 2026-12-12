@@ -29,6 +29,12 @@ declare module "claude-code" {
       responseTimer: ResponseTimer;
       generationSpeed: GenerationSpeed;
       backgroundTasks: BackgroundTasks;
+      // Vrai quand la ligne « Infos » du bandeau desktop est masquée (sa croix, `/infos hide`),
+      // le temps de la session.
+      isBandHidden: boolean;
+      // Vrai quand le bouton « Bandeaux » a caché tous les bandeaux au-dessus du prompt, le temps
+      // de la session.
+      areBandsHidden: boolean;
     };
   }
 }

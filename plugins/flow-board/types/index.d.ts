@@ -167,6 +167,23 @@ export type GroupLink = {
    * plus ancien des deux (`keepManagerReports`) ; effacé seulement avec le lien ou la mission.
    */
   managerReport?: ManagerReport
+  /**
+   * Groupe rendu : quand le manager l'a renvoyé chez le même worker appliquer des réponses ou des correctifs (« reparti
+   * le », `{"reopened": [...]}` de l'outil, `reopenGroups`). Le groupe est reparti tant que cette date est plus récente
+   * que `backAgainAt` (`reopenStateOf`) : montré en cours, ni fini, ni fermé, ni relancé par l'auto. Écrit par la
+   * discussion qui tient la mission seule, sur le lien rendu seul (jamais recopié dans `earlier`), toujours après la
+   * valeur absolue de chaque date du lien (`writtenReopen`). Datée au-delà de la tolérance dans le futur, gardée en
+   * négatif à la lecture (`clampFuture`), puis repassée en positif une fois dans la tolérance : elle se compare par sa
+   * valeur absolue (`reopenDateOf`). À la fusion, la plus grande valeur absolue des deux copies du même envoi
+   * (`keepReopened`), la copie gardée à égalité ; une valeur abîmée (pas un nombre de date : un doute) de l'autre copie
+   * n'est jamais reprise, celle de la copie gardée cède à une date de l'autre copie.
+   */
+  reopenedAt?: number
+  /**
+   * Groupe reparti : quand il est revenu de nouveau (« rendu de nouveau le » : le `returned` de ce groupe, ou un nouvel
+   * envoi), sans compter un retour de plus. Mêmes règles que `reopenedAt`.
+   */
+  backAgainAt?: number
 }
 
 /** Le dépôt d'un compte rendu par le manager (`GroupLink.managerReport`) : sa date et la longueur du texte. */
@@ -187,8 +204,9 @@ export type Closing = {
   worktree?: string
   /**
    * Quand la consigne de suppression des branches, qui visait la branche notée, est partie (après
-   * l'envoi réussi du message de « ✓ Valider le rapport », série 24) : « ↺ Rouvrir » disparaît. Ne
-   * recule jamais (la fusion garde la fermeture marquée) ; part si la branche notée change.
+   * l'envoi réussi du message de « ✓ Valider le rapport », série 24, ou de la consigne d'une fermeture
+   * notée après la validation, à la fin du tour) : « ↺ Rouvrir » disparaît. Ne recule jamais (la fusion
+   * garde la fermeture marquée) ; part si la branche notée change.
    */
   cleanupAt?: number
   /**

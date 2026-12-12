@@ -4,6 +4,18 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.26.0 — 2026-12-10
+
+### Ajouté
+- **Ligne « Infos »** (app desktop) : la ligne du chrono, des tokens/s et du cache, au-dessus du prompt, commence par une barre grise et le titre « Infos », comme les bandeaux des autres mods, et finit par une croix qui la masque le temps de la session.
+- **`/infos hide` et `/infos show`** (ou `/session-tools:infos`, connue dès le premier message) : masque ou remet la ligne « Infos ».
+- **Bouton « Bandeaux »** (app desktop) : dans le pied, à côté de « Réécrire », il cache d'un clic tous les bandeaux au-dessus du prompt, ceux des autres mods compris, et les remet au clic suivant, le temps de la session. Un bandeau masqué par sa propre croix reste masqué, et se remet par sa commande.
+
+### Modifié
+- **Bouton « Effort auto »** : retiré du pied de l'app desktop ; il reste au terminal.
+
+---
+
 ## 0.25.0 — 2026-11-13
 
 ### Modifié

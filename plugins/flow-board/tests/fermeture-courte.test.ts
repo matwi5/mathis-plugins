@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { closingProcedure, closingScript, isKeptForReport, isScriptPath } from '../hooks/closing.ts'
-import { closingText, newRun } from '../hooks/model.ts'
-import type { Run } from '../types'
+import { closingProcedure, closingScript, isKeptForReport, isScriptPath, mergeMovedText, mergeScriptPath } from '../hooks/closing.ts'
+import { applyReport, closingText, emptyBoard, newRun, openQuestions } from '../hooks/model.ts'
+import type { Board, Run } from '../types'
 
 // La réponse de l'outil pour un groupe clos cite la commande du script de vérification et les gestes à faire
 // sur son verdict, au lieu des 11 000 caractères de la procédure entière, que la discussion de la mission
@@ -15,10 +15,12 @@ const SCRIPT = '/opt/poste/.claude/plugins/cache/m/flow-board/1.0.0/scripts/ferm
  * puis à 2 600 quand les points 2 et 3 ont renvoyé à la ligne « en une fois » du script, avec le repli de claude rm sur
  * un DÉJÀ RETIRÉ constaté (une ligne arrêtée après le retrait) et la session gardée quand la ligne le retient, puis à
  * 2 800 quand le point 0 a dit qu'une question ouverte du compte rendu reste au manager, posée à part, sans retenir
- * seule la fermeture (la fermeture complète, `claude rm` compris, retenue par la personne) : le texte reste quatre
- * fois plus court.
+ * seule la fermeture (la fermeture complète, `claude rm` compris, retenue par la personne), puis à 2 900 quand le
+ * point 1 a donné, sous --avec-rm, le délai qui couvre l'attente du repos de la session, puis à 3 600 quand il a dit
+ * l'exception d'une session figée (claude stop sur l'accord de la personne seule, une question bloquante en auto, sa forme entière) : le
+ * texte reste trois fois plus court.
  */
-const SHORT_MAX = 2_800
+const SHORT_MAX = 3_600
 /** Celui d'une session de l'app, qui ajoute le geste d'archivage et son accord (relevé de 2 600 à 3 000, puis à 3 200, de même). */
 const SHORT_APP_MAX = 3_200
 
@@ -45,7 +47,19 @@ test('avec le script, la fermeture tient en quelques lignes : la commande, puis 
   expect(text).toContain('sans verdict en première ligne (node ou le script introuvable) : rien n’est sûr, envoie "state": "stopped" avec sa sortie')
   // La ligne « en une fois » du script : le retrait, son constat et claude rm, celui-ci seulement sous --avec-rm.
   expect(text).toContain(" --session 'abc12345' --avec-rm")
-  expect(text).toContain('2) après l’arrêt fait sur SÛR, la même commande avec --apres-arret : seulement sur SÛR, la ligne « en une fois » qu’il imprime, telle quelle (le retrait, puis son constat, puis claude rm ; sans elle, sa commande de retrait) ; sur ATTENDRE, la relancer comme le dit sa dernière ligne ; la branche reste : ne la supprime pas')
+  // Sous --avec-rm, le script peut attendre jusqu'à 60 s le repos de la session : la commande part avec un délai qui le couvre.
+  expect(text).toContain("1) dans ce dossier (timeout de l’outil Bash : 300000 ; il peut attendre 60 s le repos de la session), lance node ")
+  expect(text).toContain(" --session 'abc12345' --avec-rm : sa première ligne est le verdict")
+  // Sans compte rendu au relais, pas de --avec-rm, donc pas d'attente ni de délai.
+  const noReport = withScript(SCRIPT, () => closingProcedure({ run: run(), target: group, isRepo: true, session: 'abc12345', hasReport: false }))
+  expect(noReport).not.toContain('--avec-rm')
+  expect(noReport).not.toContain('timeout')
+  // Sous --avec-rm seulement, la session figée : la seule exception à « rien d'arrêté sans SÛR », sur l'accord de la
+  // personne seule, et une question bloquante sur le groupe en mode auto, jamais un geste pris seul.
+  expect(text).toContain('sur ATTENDRE dont la « suite » propose claude stop (session figée), le seul ATTENDRE où une session s’arrête : jamais sans mon accord, de moi seul, jamais tranché par ta recommandation ; en mode auto, pose-moi la question en texte et, dans le même message, déclare-la à l’outil flow en question bloquante sur ce groupe, {"waiting": [{"id": "fige-A-<n>", "group": "A"')
+  expect(noReport).not.toContain('session figée')
+  expect(noReport).toContain('2) après l’arrêt fait sur SÛR, la même commande')
+  expect(text).toContain('2) après l’arrêt fait sur SÛR (ou sur mon accord pour une session figée), la même commande avec --apres-arret : seulement sur SÛR, la ligne « en une fois » qu’il imprime, telle quelle (le retrait, puis son constat, puis claude rm ; sans elle, sa commande de retrait) ; sur ATTENDRE, la relancer comme le dit sa dernière ligne ; la branche reste : ne la supprime pas')
   // claude rm au bout de la ligne, ou, sans lui dans la ligne ou la ligne arrêtée après le retrait, sur DÉJÀ RETIRÉ : jamais sauté sans un mot.
   expect(text).toContain("3) claude rm 'abc12345', sans aucune option, seulement après le retrait constaté : au bout de la ligne qui le porte ; une telle ligne arrêtée après le retrait : seulement quand la même commande relancée avec --apres-arret rend DÉJÀ RETIRÉ, sa ligne « session : » la disant arrêtée ; « claude rm : pas dans la ligne », ou pas de ligne : pas de claude rm, rapporte \"state\": \"stopped\" sans \"worktree\" (session gardée)")
   // Le chemin normal : un DÉJÀ RETIRÉ au premier lancement (rien vu retiré ici) ne mène pas à claude rm ; un
@@ -125,4 +139,46 @@ test('une session de l’app archivée : la réponse renvoie au point 2 du texte
   expect(text).toContain('To archive in the app')
   expect(text).toContain('by its step 2 (the same script with --apres-arret, removal only on SÛR)')
   expect(text).not.toContain('from its point 8 on')
+})
+
+test('la consigne de fusion d’un groupe cite le script de fusion à côté du script de fermeture, sinon le geste à la main ; la série de décisions se commite après la fusion ou avant', () => {
+  expect(mergeScriptPath(SCRIPT)).toBe('/opt/poste/.claude/plugins/cache/m/flow-board/1.0.0/scripts/fusion-groupe.mjs')
+  // Un chemin que le script des vérifications refuserait ne donne aucun script de fusion.
+  for (const bad of [null, 'relatif/fermeture.mjs', '/a b/fermeture.mjs', '/x/../fermeture.mjs', '/x/autre.mjs']) expect(mergeScriptPath(bad)).toBeNull()
+  const text = withScript(SCRIPT, () => mergeMovedText())
+  expect(text).toContain("par le script de fusion, depuis le clone principal, timeout Bash à 600000 (au-delà : arrière-plan et Monitor) : node '/opt/poste/.claude/plugins/cache/m/flow-board/1.0.0/scripts/fusion-groupe.mjs' --worktree '<nom du worktree du groupe>' --travail '<branche de travail>', valeurs citées et en forme (sinon ne lance rien, dis-le-moi) ; ")
+  expect(text).toContain('rend en dernière ligne son verdict (FUSIONNÉ, ARRÊT, ÉCHEC) et son bilan, à suivre tel quel')
+  expect(text).not.toContain('--no-ff')
+  // Sans script connu, le geste à la main d'avant, toujours en avance rapide.
+  const manual = withScript(null, () => mergeMovedText())
+  expect(manual).toContain('seulement en avance rapide, dans le clone principal : git merge --ff-only <branche du groupe> ; ')
+  expect(manual).not.toContain('fusion-groupe.mjs')
+  for (const t of [text, manual]) expect(t).toContain('une série de décisions se commite après la fusion ou avant, jamais pendant (elle casserait l’avance rapide)')
+})
+
+// L'appel que dicte l'exception d'une session figée, rejoué contre le modèle : la question bloquante sur le groupe, sous
+// la forme entière que le texte donne, s'ouvre ; renvoyée sous le même id, elle reste une seule ; répondue, elle se retire.
+test('la question bloquante d’une session figée, telle que la consigne la dicte, s’enregistre, ne se double pas, se retire, et se repose sous l’id suivant', () => {
+  const procedure = withScript(SCRIPT, () => closingProcedure({ run: run(), target: group, isRepo: true, session: 'abc12345', hasReport: true }))
+  const form = /\{"waiting": \[\{.*?\}\]\}/.exec(procedure)?.[0]
+  expect(form).toBeDefined()
+  // L'appel tel que la consigne le dicte, <n> rempli comme elle le dit.
+  const call = (n: number) => JSON.parse(form!.replaceAll('<n>', String(n))) as { waiting: { id: string; group: string; text: string }[] }
+  expect(call(1).waiting[0]).toEqual({ id: 'fige-A-1', group: 'A', text: 'Session du groupe A figée, 1e fois : l’arrêter par claude stop ?' })
+  const run0: Run = { ...newRun('implement', 1_000, 'Boutique'), owner: 'sa' } as Run
+  const board: Board = { ...emptyBoard('', 'p'), session: 'sa', deleted: [], runs: [run0], activeId: run0.id }
+  const lot = applyReport(board, { tickets: [{ id: 't1', name: 'Un' }, { id: 't2', name: 'Deux' }], groups: [{ id: 'A', name: 'Code', tickets: ['t1'] }, { id: 'B', name: 'Doc', tickets: ['t2'] }] }, 1_001).board
+  const asked = applyReport(lot, call(1), 1_002)
+  expect(openQuestions(asked.board.runs[0]!).map(q => q.id)).toEqual(['fige-A-1'])
+  expect(asked.board.runs[0]!.waiting!.find(q => q.id === 'fige-A-1')).toMatchObject({ blocks: { kind: 'group', id: 'A' } })
+  // Renvoyée sous le même id avant la réponse : une seule question.
+  const again = applyReport(asked.board, call(1), 1_003)
+  expect(openQuestions(again.board.runs[0]!).map(q => q.id)).toEqual(['fige-A-1'])
+  const answered = applyReport(again.board, { waiting: [{ id: 'fige-A-1', answered: true }] }, 1_004)
+  expect(openQuestions(answered.board.runs[0]!)).toEqual([])
+  // Une nouvelle session figée du même groupe : l'id répondu est refusé, l'id suivant (et sa phrase de tête) passe.
+  const reused = applyReport(answered.board, call(1), 1_005)
+  expect(openQuestions(reused.board.runs[0]!)).toEqual([])
+  const second = applyReport(answered.board, call(2), 1_006)
+  expect(openQuestions(second.board.runs[0]!).map(q => q.id)).toEqual(['fige-A-2'])
 })

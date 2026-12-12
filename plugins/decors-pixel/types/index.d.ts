@@ -14,6 +14,9 @@ export type Dressing = {
 
 declare module 'claude-code' {
   interface PluginState {
+    // Lue seulement : seul session-tools l'écrit. Vrai quand son bouton « Bandeaux » a caché
+    // tous les bandeaux au-dessus de la saisie ; absente sans session-tools.
+    'session-tools': { areBandsHidden: boolean }
     'decors-pixel': { dressing: Shaped<Dressing> }
   }
 }

@@ -501,7 +501,8 @@ class StatusVocabularyTest(TicketRepo):
 
     def test_la_ligne_du_relais_est_lue_par_le_meme_motif(self):
         source = (Path(__file__).resolve().parents[2] / "plugins/flow-board/hooks/relay.ts").read_text(encoding="utf-8")
-        self.assertIn(f"/{check.RELAY_STATUS_LINE.pattern}/im.exec(text)", source)
+        # Le motif de relay.ts (sa constante `STATUS_LINE`, que lisent le relais et la comparaison avant et après un outil).
+        self.assertIn(f"const STATUS_LINE = /{check.RELAY_STATUS_LINE.pattern}/im", source)
 
     def test_a_la_fusion_une_valeur_deja_portee_par_la_branche_fusionnee_passe(self):
         git(self.repo, "checkout", "-q", "-b", "groupe")

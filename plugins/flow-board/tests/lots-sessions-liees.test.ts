@@ -644,7 +644,14 @@ test('le worker relaie aussi les statuts de ses tickets en fichiers locaux (Edit
     if (!hit) throw new Error(`ENOENT ${e.path}`)
     return { value: hit[1] } as any
   })
-  for (const tool of ['Edit', 'Write', 'Bash']) on('tool.call', { tool: tool as any }, () => ({ result: { text: 'ok', stdout: '' } }))
+  // Les faux outils écrivent le fichier comme le vrai (`write`) : seul un changement de sa ligne de statut se relaie.
+  const write: { next?: [string, string] } = {}
+  for (const tool of ['Edit', 'Write', 'Bash'])
+    on('tool.call', { tool: tool as any }, () => {
+      if (write.next) files[write.next[0]] = write.next[1]
+      write.next = undefined
+      return { result: { text: 'ok', stdout: '' } }
+    })
   const main = boardWith({ title: 'Boutique', ...VENTES }, 'session-B')
   mem[KEY] = main
   const runId = activeRun(main)!.id
@@ -655,19 +662,21 @@ test('le worker relaie aussi les statuts de ses tickets en fichiers locaux (Edit
   await $.skill.prompt({ skill: 'code-review', text: 'x' })
   expect(entry().reviewedAt).toBeDefined()
   // ... ne compte plus dès qu'un ticket passe « en cours » : le groupe n'était pas relu.
-  files['travail/lot/issues/01-banc.md'] = '# 01: Banc\n\n**Status:** en cours\n\n- [ ] Critère\n'
+  files['travail/lot/issues/01-banc.md'] = '# 01: Banc\n\n**Status:** ready-for-agent\n\n- [ ] Critère\n'
+  write.next = ['travail/lot/issues/01-banc.md', '# 01: Banc\n\n**Status:** en cours\n\n- [ ] Critère\n']
   await $.tool.call({ tool: 'Edit', file_path: '/w/travail/lot/issues/01-banc.md', old_string: 'ready-for-agent', new_string: 'en cours' } as any)
   expect(entry().tickets['01'].status).toBe('doing')
   expect(entry().reviewedAt).toBeUndefined()
   // Un `sed` sur le fichier du ticket compte aussi.
-  files['travail/lot/issues/01-banc.md'] = '# 01: Banc\n\n**Status:** fait (1a2b3c4)\n'
+  write.next = ['travail/lot/issues/01-banc.md', '# 01: Banc\n\n**Status:** fait (1a2b3c4)\n']
   await $.tool.call({ tool: 'Bash', command: "sed -i '' 's/en cours/fait (1a2b3c4)/' travail/lot/issues/01-banc.md" } as any)
   expect(entry().tickets['01'].status).toBe('done')
   // Write, et la ligne à la française ; « en attente (porteur) » reste « en cours ».
   await $.tool.call({ tool: 'Write', file_path: '/w/travail/lot/issues/02-export.md', content: '# 02: Export\n\nStatut : en attente (porteur)\n' } as any)
   expect(entry().tickets['02'].status).toBe('doing')
   // Un fichier hors d'un dossier de tickets n'est pas un ticket.
-  files['README.md'] = '**Status:** fait\n'
+  files['README.md'] = '**Status:** à faire\n'
+  write.next = ['README.md', '**Status:** fait\n']
   await $.tool.call({ tool: 'Edit', file_path: '/w/README.md', old_string: 'a', new_string: 'b' } as any)
   expect(Object.keys(entry().tickets).sort()).toEqual(['01', '02'])
 })
@@ -848,7 +857,8 @@ test('un groupe rendu sans revue : « Revue du groupe · worker » la demande à
   expect(text).toContain('1) remettre sa branche au niveau de la branche principale par une avance rapide, pour que les correctifs portent sur le code actuel ;')
   // Aucune branche principale dans une commande ; seule la fusion du manager, en avance rapide, nomme la branche du groupe.
   expect(text).not.toMatch(/git merge --ff-only (?!<branche du groupe>)/)
-  expect(text).toContain('Au compte rendu : vérifier son travail, fusionner sa branche (seulement en avance rapide, dans le clone principal : git merge --ff-only <branche du groupe> ; refusée')
+  // La fusion passe par le script de fusion du plugin installé, que le mod chargé connaît (`mergeMovedText` de closing.ts).
+  expect(text).toContain("Au compte rendu : vérifier son travail, fusionner sa branche (par le script de fusion, depuis le clone principal, timeout Bash à 600000 (au-delà : arrière-plan et Monitor) : node '")
   // e1 ne dit pas s'il touche une zone sensible : dans le doute, le groupe est sensible, sa revue part sans --fix.
   expect(text).toContain('2) lancer elle-même la revue, par l\'outil Skill, sans spécialiste qui l\'enveloppe : /code-review tourne en exécution dérivée de celui qui la lance, à l\'effort de son niveau (seule une session qui ne tourne pas sur Opus la confie à un spécialiste relecteur de modèle opus, qui la lance lui-même ; règle des revues, config/rules/agents.md et son détail config/reference/revues.md, une fois installés) ; la revue est /code-review high (outil Skill « code-review », arguments « high <plage> consignes : <chemin> ») sur les seuls commits du groupe')
   expect(text).not.toContain('high --fix')
@@ -1062,10 +1072,11 @@ test('le brief des sessions de groupe : plus de renommage à la main, background
   // Le suivi passe par le worktree, le tracker et ListAgents.
   expect(first).toContain("l'état git de son worktree (git -C <worktree> log --oneline et git -C <worktree> status), le tracker (statuts des tickets) et ListAgents")
   expect(first).toContain('jamais claude logs')
-  // La fusion d'un groupe, toujours en avance rapide dans le clone principal (le geste de fin du worker a amené la
-  // branche de travail dans la sienne) ; refusée, le geste se refait dans le worktree du groupe, jamais une fusion en cours ici.
-  expect(first).toContain('fusionner sa branche (seulement en avance rapide, dans le clone principal : git merge --ff-only <branche du groupe> ; ')
-  expect(first).toContain("refusée (la branche de travail a bougé depuis le geste de fin du worker), refaire ce geste dans le worktree du groupe, encore là avant sa fermeture, tel que le dit la procédure d'un worker (son « Geste de fin », dans procedure-groupe-fin.md : la branche de travail amenée par une fusion, ou par un rebase quand elle a été réécrite depuis, par un /project:sync par exemple, jamais fusionnée alors ; la suite complète passée là), puis recommencer l'avance rapide : jamais une fusion laissée en cours dans le clone principal pendant qu'une suite tourne)")
+  // La fusion d'un groupe, par le script de fusion (`mergeMovedText` de closing.ts) : l'avance rapide dans le clone
+  // principal, refusée, la branche de travail amenée dans le worktree du groupe et une avance rapide de plus ; jamais une
+  // fusion en cours ici ; une série de décisions commitée après la fusion ou avant.
+  expect(first).toContain("fusionner sa branche (par le script de fusion, depuis le clone principal, timeout Bash à 600000 (au-delà : arrière-plan et Monitor) : node '")
+  expect(first).toContain("/scripts/fusion-groupe.mjs' --worktree '<nom du worktree du groupe>' --travail '<branche de travail>', valeurs citées et en forme (sinon ne lance rien, dis-le-moi) ; il fait l’avance rapide, amène au besoin la branche de travail dans le worktree, et rend en dernière ligne son verdict (FUSIONNÉ, ARRÊT, ÉCHEC) et son bilan, à suivre tel quel ; une série de décisions se commite après la fusion ou avant, jamais pendant (elle casserait l’avance rapide))")
   expect(first).not.toContain('--no-ff')
   // Un groupe déjà confié : la discussion a déjà son nom, pas de nouvelle demande.
   await ui.press({ key: 'launch-linked-A' })

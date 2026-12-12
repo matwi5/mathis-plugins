@@ -213,6 +213,21 @@ test('Un choix remis en vigueur sous le texte d’un choix retiré reste en vigu
   for (const merged of [mergeBoards(back, board), mergeBoards(board, back), mergeBoards(back, back)]) expect(inForce(merged)).toEqual(['X'])
 })
 
+
+test('En auto, la question répondue et le choix qu’elle remplace se retirent dans le même appel, comme le dit la consigne', () => {
+  const asked = applyReport(switchOnAuto(lot(), 'sa', T0 + 2)!.board, { decided: [{ what: 'Cache en mémoire', origin: 'recommendation' }], waiting: [{ id: 'q1', ticket: 't2', text: 'Quel cache ?' }] }, T0 + 3).board
+  // L'appel que dicte la phrase d'une question répondue (`autoNote`) : la question et le choix remplacé, ensemble.
+  const out = applyReport(asked, { waiting: [{ id: 'q1', answered: true }], withdrawn: [{ what: 'Cache en mémoire', why: 'réponse à q1 : cache sur disque (série 4)' }] }, T0 + 4)
+  expect((runOf(out.board).waiting ?? []).map(q => q.id)).not.toContain('q1')
+  // Sans replacedBy, la réponse de l'utilisateur ne devient pas un choix « Décidé sans toi ».
+  expect(runOf(out.board).decided!.filter(d => d.withdrawnAt === undefined)).toEqual([])
+  expect(runOf(out.board).decided!.find(d => d.what === 'Cache en mémoire')!.withdrawnWhy).toBe('réponse à q1 : cache sur disque (série 4)')
+  // Cas limite : un retrait dont le texte ne correspond à aucun choix en vigueur est dit, la question retirée quand même.
+  const miss = applyReport(asked, { waiting: [{ id: 'q1', answered: true }], withdrawn: [{ what: 'Cache en memoire', why: 'réponse à q1' }] }, T0 + 4)
+  expect((runOf(miss.board).waiting ?? []).map(q => q.id)).not.toContain('q1')
+  expect(miss.text).toContain('"withdrawn": no choice in force reads "Cache en memoire"')
+  expect(runOf(miss.board).decided!.filter(d => d.withdrawnAt === undefined).map(d => d.what)).toEqual(['Cache en mémoire'])
+})
 test('Un retrait dont le remplaçant a le même texte que le choix retiré le remplace bien', () => {
   const board = applyReport(switchOnAuto(lot(), 'sa', T0 + 2)!.board, { decided: [{ what: 'Cache en mémoire', why: 'ancienne raison' }] }, T0 + 3).board
   const out = applyReport(board, { withdrawn: [{ what: 'Cache en mémoire', why: 'nouvelle raison', replacedBy: 'Cache en mémoire' }] }, T0 + 4).board
@@ -406,6 +421,9 @@ test('Dans un worker, le rappel dit d’envoyer la question au manager par SendM
   const line = experienceChoiceNotice([{ what: 'Layout of the Missions page kept' }, { what: 'Emplacement de l’alerte : page « À faire »' }, { what: 'Un module à part' }], true)
   expect(line).toContain('read like an experience choice')
   expect(line).toContain('SendMessage')
+  // Regroupée avec les autres questions d'expérience, le ticket commité avec la recommandation : douze questions une par une avaient fait recopier la liste huit fois.
+  expect(line).toContain('grouped with your other experience questions in one message at the end of the ticket, or in your report when it blocks nothing')
+  expect(line).toContain('and commit the ticket: only what the question blocks waits')
   expect(line).not.toContain('"waiting"')
   expect(line).toContain('"Layout of the Missions page kept", "Emplacement de l’alerte : page « À faire »"')
   expect(line).not.toContain('Un module à part')

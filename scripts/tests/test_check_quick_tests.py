@@ -134,7 +134,7 @@ class NamedTestsTest(unittest.TestCase):
         """`quick_check` avec ses étapes lourdes simulées : les fichiers passés à `single_test` et sa sortie."""
         calls = []
         out = io.StringIO()
-        with mock.patch.object(check, "static_checks", lambda plugin: []), \
+        with mock.patch.object(check, "static_checks", lambda plugin, **_: []), \
                 mock.patch.object(check, "typecheck", lambda plugin: None), \
                 mock.patch.object(check, "node_tests", lambda plugin: None), \
                 mock.patch.object(check, "single_test", lambda plugin, names: calls.append(list(names))), \

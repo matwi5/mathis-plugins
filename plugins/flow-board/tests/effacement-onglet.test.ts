@@ -2,10 +2,10 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { MISSION_FAMILIES, WORKER_FAMILIES, missionFamilyKey, missionFamilyPath, workerFamilyKey, workerFamilyPath } from '../hooks/erase-run.ts'
 import { emptyBoard, newRun } from '../hooks/model.ts'
-import { missionReportKey } from '../hooks/register.tsx'
 import { emptyRegistry, parseRegistry, startCall } from '../hooks/registry.ts'
 import type { Board, Run, SessionRegistry } from '../types'
 import { settle } from './horloge.ts'
+import { missionReportKey } from '../hooks/missions-coo.ts'
 
 const PLUGIN = 'flow-board'
 const BOARD_KEY = 'board:/p'
@@ -436,7 +436,7 @@ test('supprimer une mission efface chaque famille de clés et de fichiers rangé
     if (path) seededFiles.push(path)
   }
   // Les familles connues, d'une source à part de la liste : chacune y est (clés toujours, fichiers quand ~/.claude est connu).
-  for (const prefix of [`relay:${run.id}`, `relay-main:${run.id}`, `coo-report:${run.id}`, `coo-applied:${run.id}`, `relay:${run.id}:${worker}`]) expect(seededKeys).toContain(prefix)
+  for (const prefix of [`relay:${run.id}`, `relay-main:${run.id}`, `coo-report:${run.id}`, `coo-applied:${run.id}`, `silence-alert:${run.id}`, `relay:${run.id}:${worker}`]) expect(seededKeys).toContain(prefix)
   expect(seededKeys.some(k => k.endsWith(':rebuilt'))).toBe(true)
   if (home) for (const end of ['.report.md', '.entry.json', '/choix/', '/rapports/', '.rebuilt.json', '.main.json']) expect(seededFiles.some(p => p.includes(end)), end).toBe(true)
   await settle(clock, 6)

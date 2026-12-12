@@ -6,13 +6,13 @@
 // neutralisé, entre guillemets, et le relevé le dit.
 
 import type { Board, Liveness, Relay, Run, TicketGroup, WaitsUser } from '../types'
-import { currentPhase, shownGroupId } from './basics.ts'
+import { currentPhase, shownGroupId, mayBeReopened } from './basics.ts'
 import { C, SKILLS } from './catalog.ts'
 import { COO_EFFORT, effortSent } from './effort.ts'
 import { asciiJson, consentDay, isGroupId, isOwnBranch, isSafeId, neutralInPrompt, neutralLine, shellQuote } from './closing.ts'
 import { isClosedLink } from './link.ts'
 import { withRelay } from './relay.ts'
-import { workerLabel } from './worker-label.ts'
+import { WORKING_LABEL, workerLabel } from './worker-label.ts'
 import type { CooAgentInfo } from './coo-agents.ts'
 import { LOT_KEY, OPPOSITION_PREFIX, RELAUNCH_PREFIX, STALE_PREFIX, attachedIdsOf, linkedGroupProgress, AUTO_STOPS, autoPauseLabel, autoPauseWhy, autoResumedAt, autoResumedLabel, blockingQuestions, isAutoPauseStored, isEndedPause, isGroupDone, isRelaunchPause, stopLabel, awaitingArchivePrint, isArchivable, isAwaitingArchive, crossZones, crossedLaunches, holdMapOf, isAutoOn, isStoredPause, nextLaunchFor, openQuestions, outsideHolds, planHolds, questionPrint, soundWaitsUser, type ForcedPair, type OutsideHold, type QuestionGesture } from './model.ts'
 import { RELAY_PENDING_MS, instructOpenSince, instructState, soundInstructed, type CoordAnswer, type CoordEntry, type CoordGesture } from './coordination.ts'
@@ -368,34 +368,45 @@ export type CooRetroPicks = {
   isSent?: boolean
 }
 
-/** Les pistes présentées par des rétros (pas encore découpées ni marquées), et ce que les autres missions ont déjà pris. */
+/**
+ * Les pistes présentées par des rétros (pas encore découpées ni marquées), et ce que les autres missions ont déjà pris. Une
+ * liste coupée au plafond (`PISTES_MAX`) porte son total (`itemsTotal`, `ticketsTotal`, `chosenTotal`), que le relevé dit
+ * (« N shown of M ») ; une liste entière n'en a pas.
+ */
 export type CooPistes = {
-  retros: { id: string; title: string; items: { id: string; label: string }[] }[]
-  others: { id: string; title: string; tickets: { id: string; name: string }[]; chosen: { id: string; label: string }[] }[]
+  retros: { id: string; title: string; items: { id: string; label: string }[]; itemsTotal?: number }[]
+  others: { id: string; title: string; tickets: { id: string; name: string }[]; chosen: { id: string; label: string }[]; ticketsTotal?: number; chosenTotal?: number }[]
 }
 
 /** Au plus, par mission, ce que le relevé cite (les premières pistes présentées ; les derniers tickets et pistes choisies). */
 const PISTES_MAX = 30
 
+/** Le total d'une liste coupée au plafond (`PISTES_MAX`), sous la clé `key` ; rien pour une liste entière. */
+const cutTotal = <K extends string>(key: K, total: number): Partial<Record<K, number>> => (total > PISTES_MAX ? ({ [key]: total } as Record<K, number>) : {})
+
 /** Les pistes des rétros en cours de présentation (phase rétro courante, pistes ni faites, ni écartées, ni déjà marquées), et ce qu'ont pris les autres missions. */
 const retroPistes = (runs: readonly Run[], taken?: (runId: string) => ReadonlySet<string>): CooPistes | null => {
   const retros = runs
     .filter(r => r.status !== 'done' && currentPhase(r).skill === 'retro')
-    .map(r => ({ id: r.id, title: r.title, items: currentPhase(r).items.filter(i => i.status === 'todo' && !taken?.(r.id).has(i.id)).slice(0, PISTES_MAX).map(i => ({ id: i.id, label: i.label })) }))
+    .map(r => {
+      const all = currentPhase(r).items.filter(i => i.status === 'todo' && !taken?.(r.id).has(i.id))
+      return { id: r.id, title: r.title, items: all.slice(0, PISTES_MAX).map(i => ({ id: i.id, label: i.label })), ...cutTotal('itemsTotal', all.length) }
+    })
     .filter(r => r.items.length > 0)
   if (retros.length === 0) return null
   // Toutes les missions non archivées, rétros comprises : une rétro qui présente encore des pistes a peut-être déjà découpé les autres.
   const others = runs
-    .map(r => ({
-      id: r.id,
-      title: r.title,
-      tickets: r.tickets.slice(-PISTES_MAX).map(t => ({ id: t.id, name: t.name })),
-      chosen: r.phases
-        .filter(p => p.skill === 'retro')
-        .flatMap(p => p.items.filter(i => i.status === 'doing' || i.status === 'done'))
-        .slice(-PISTES_MAX)
-        .map(i => ({ id: i.id, label: i.label })),
-    }))
+    .map(r => {
+      const chosen = r.phases.filter(p => p.skill === 'retro').flatMap(p => p.items.filter(i => i.status === 'doing' || i.status === 'done'))
+      return {
+        id: r.id,
+        title: r.title,
+        tickets: r.tickets.slice(-PISTES_MAX).map(t => ({ id: t.id, name: t.name })),
+        chosen: chosen.slice(-PISTES_MAX).map(i => ({ id: i.id, label: i.label })),
+        ...cutTotal('ticketsTotal', r.tickets.length),
+        ...cutTotal('chosenTotal', chosen.length),
+      }
+    })
     .filter(o => o.tickets.length + o.chosen.length > 0)
   return { retros, others }
 }
@@ -625,14 +636,15 @@ const doneOf = (run: Run, ids: readonly string[]): number => ids.filter(id => ru
 const WORKER_RENDERED = { text: 'rendu', color: C.blue }
 
 /**
- * Les workers d'une mission : un groupe confié en cours (`reported` quand son compte rendu final est au relais,
+ * Les workers d'une mission : un groupe confié en cours, ou reparti chez le worker qui l'avait rendu (au travail, `mayBeReopened`) (`reported` quand son compte rendu final est au relais,
  * `reported` : ses ids), ou rendu sans être fermé. `relay` : le relais de la mission tel que relu (null s'il ne se lit
  * pas) ; il ne donne que le compteur relayé d'un groupe confié et le libellé de son worker, jamais son état
  * (`state`) ni ses statuts. `now` : pour « worker terminé il y a … ».
  */
 const workersOf = (run: Run, reported: readonly string[] = [], relay: Relay | null = null, now = 0): CooWorker[] =>
   (run.groups ?? []).flatMap(g => {
-    const state = g.linked !== undefined ? (reported.includes(g.id) ? 'reported' : 'working') : g.delegated !== undefined && !isClosedLink(g.delegated) ? 'returned' : null
+    // Reparti chez le worker qui l'avait rendu (doute compris) : au travail, comme un groupe confié.
+    const state = g.linked !== undefined ? (reported.includes(g.id) ? 'reported' : 'working') : mayBeReopened(g) ? 'working' : g.delegated !== undefined && !isClosedLink(g.delegated) ? 'returned' : null
     if (state === null) return []
     const ids = groupIds(run, g)
     // Le compteur et la session du groupe au relais, comme la page Mission ; sans relais lisible, la mission et l'envoi seuls.
@@ -647,7 +659,7 @@ const workersOf = (run: Run, reported: readonly string[] = [], relay: Relay | nu
         total: ids.length,
         ...(relayed ? { relayed: { done: relayed.done, total: relayed.total } } : {}),
         state,
-        shown: label ? { text: label.list, color: label.color } : WORKER_RENDERED,
+        shown: label ? { text: label.list, color: label.color } : state === 'working' && g.linked === undefined ? { text: WORKING_LABEL.list, color: WORKING_LABEL.color } : WORKER_RENDERED,
         ...(label?.isWorking ? { isWorking: true as const } : {}),
       },
     ]
@@ -1245,8 +1257,9 @@ const archiveLine = (at: number | null | undefined): string => {
 }
 
 /**
- * Le plafond du relevé, en signes : la moitié du seuil d'environ 100 000 signes au-delà duquel le moteur n'affiche plus
- * un contexte joint (mesure indirecte du 20/11/2026 : un relevé de 109 Ko dont le COO ne voyait que 2 Ko).
+ * Le plafond du relevé, en signes : la moitié du seuil de 100 000 signes au-delà duquel le moteur ne montre plus
+ * un contexte joint qu'en aperçu d'environ 2 000 signes (mesuré à la sonde le 25/11/2026 : section « Seuil d'affichage d'un
+ * contexte joint » de docs/evenements-moteur.md).
  */
 export const STATEMENT_CAP = 50_000
 
@@ -1742,17 +1755,25 @@ const isLaunchedCardListed = (r: CooRoadmap | undefined, card: Pick<LaunchCard, 
 }
 
 /**
+ * Le total d'une liste coupée, dit dans le relevé : « (N shown of M, the <first|last> ones) » ; rien pour une liste entière
+ * (sans total, ou un total qui ne dépasse pas ce qui est montré).
+ */
+const shownOf = (shown: number, total: number | undefined, which: 'first' | 'last'): string =>
+  total === undefined || total <= shown ? '' : ` (${shown} shown of ${total}, the ${which} ones)`
+
+/**
  * Les pistes d'une rétro à comparer, avant son découpage : le Claude du COO juge sur le texte. Recoupement
  * net : une marque par le champ `coordinate`. Partiel : une question à la personne. Apport nouveau : « À
- * reprendre », « à décider », son texte nommant la mission et le ticket. Jamais appliqué en silence.
+ * reprendre », « à décider », son texte nommant la mission et le ticket. Jamais appliqué en silence. Une liste
+ * coupée au plafond dit son total (`shownOf`).
  */
 const pistesLines = (p: CooPistes): string[] => {
   const lines = [
     `Retro pistes to compare before they are cut into tickets (judge on the text, a piste is named by its mission and its id; compare each retro with the other missions, never with itself). A clear overlap with what another mission already chose or put in a ticket: tell the user and send {"coordinate": {"taken": [{"mission": "<retro mission id>", "item": "<piste id>", "by": {"mission": "<other mission id>", "ticket": "<its ticket id>"}}]}}. A partial overlap: ask the user, and mark only on their answer. Something new in it: add it to « À reprendre » with the status « à décider », its text naming that mission and its ticket (the user decides where it goes). Never mark in silence.`,
   ]
-  for (const r of p.retros) lines.push(`- retro ${neutralQuoted(r.title, 80)} (mission id ${neutralQuoted(r.id, 40)}): ${r.items.map(i => `${neutralQuoted(i.id, 12)} ${neutralQuoted(i.label, 160)}`).join('; ')}.`)
+  for (const r of p.retros) lines.push(`- retro ${neutralQuoted(r.title, 80)} (mission id ${neutralQuoted(r.id, 40)})${shownOf(r.items.length, r.itemsTotal, 'first')}: ${r.items.map(i => `${neutralQuoted(i.id, 12)} ${neutralQuoted(i.label, 160)}`).join('; ')}.`)
   for (const o of p.others) {
-    const parts = [...(o.tickets.length > 0 ? [`tickets ${o.tickets.map(t => `${neutralQuoted(t.id, 40)} ${neutralQuoted(t.name, 100)}`).join('; ')}`] : []), ...(o.chosen.length > 0 ? [`chosen pistes ${o.chosen.map(i => `${neutralQuoted(i.id, 12)} ${neutralQuoted(i.label, 120)}`).join('; ')}`] : [])]
+    const parts = [...(o.tickets.length > 0 ? [`tickets${shownOf(o.tickets.length, o.ticketsTotal, 'last')} ${o.tickets.map(t => `${neutralQuoted(t.id, 40)} ${neutralQuoted(t.name, 100)}`).join('; ')}`] : []), ...(o.chosen.length > 0 ? [`chosen pistes${shownOf(o.chosen.length, o.chosenTotal, 'last')} ${o.chosen.map(i => `${neutralQuoted(i.id, 12)} ${neutralQuoted(i.label, 120)}`).join('; ')}`] : [])]
     lines.push(`- already in mission ${neutralQuoted(o.title, 80)} (mission id ${neutralQuoted(o.id, 40)}): ${parts.join('; ')}.`)
   }
   return lines

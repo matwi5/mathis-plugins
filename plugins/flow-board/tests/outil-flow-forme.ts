@@ -724,6 +724,12 @@ export const TOOL_SHAPE: unknown = {
       },
       "type": "array"
     },
+    "reopened": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "report": {
       "type": "string"
     },

@@ -10,8 +10,8 @@ import { erasedRuns, readTraces } from './erase-run.ts'
 import { applyTraces } from './erase.ts'
 import { delegatedTitle } from './model.ts'
 import { activeRun } from './basics.ts'
-import { claudeHome, quietly, sessionId, sessionRoot } from './register.tsx'
 import { PARTS_MAX, emptyRegistry, joinRegistry, mergeRegistry, noteCarried, parseOwnRegistry, parsePart, registrySlug, splitRegistry, withHeader } from './registry.ts'
+import { claudeHome, quietly, sessionId, sessionRoot } from './socle-session.ts'
 
 /** Les atomes lus ou mis à jour ici : le moteur veut leur déclaration dans le fichier qui les lit. */
 const boardAtom = atom({ plugin: 'flow-board', key: 'board' } as const, null)

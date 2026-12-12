@@ -191,7 +191,7 @@ Le fichier qui garde toute l'histoire d'une discussion ou d'un spécialiste, mes
 _Avoid_: log, journal, historique
 
 **Compaction** :
-Le remplacement de l'histoire d'une discussion, dans son contexte, par un résumé ; tapée (`/compact`), lancée par le plugin à un moment choisi (après le découpage, à la clôture d'un ticket), automatique au seuil, ou calculée à l'avance. Le transcript, lui, garde tout.
+Le remplacement de l'histoire d'une discussion, dans son contexte, par un résumé ; tapée (`/compact`), lancée par le plugin à un moment choisi (après le découpage, à la clôture d'un ticket), automatique au seuil, ou calculée à l'avance. Le transcript, lui, garde tout, et chaque genre y laisse sa trace : une entrée `compact_boundary` dont `compactMetadata.trigger` vaut `auto` pour l'automatique, `manual` suivie juste après le résumé de l'entrée de la commande `/compact` pour une compaction tapée ou envoyée par le plugin à un manager ou au COO (`$.command.run`), et `manual` sans entrée de commande pour une compaction lancée par le plugin chez un worker (`$.session.compact`) (mesures : section « Compaction » de `docs/evenements-moteur.md` ; lecture : `isCompactCommand` de `plugins/stats-board/skills/recap/recap.mjs`).
 _Avoid_: compactage, résumé, compression
 
 **Consignes de compaction** :

@@ -5,10 +5,10 @@ import { GLEAN_FORM, GLEAN_POSTPONED_FORM, cooStatement, statementText, type Coo
 import { emptyBoard, newRun } from '../hooks/model.ts'
 import { withDueHead } from '../hooks/rangement.ts'
 import { parseRoadmap } from '../hooks/roadmap.ts'
-import { reportRoundOf, validatedRoundOf } from '../hooks/register.tsx'
 import type { Board, Run } from '../types'
 import { relayFileSlug } from '../hooks/closing.ts'
 import { settle } from './horloge.ts'
+import { reportRoundOf, validatedRoundOf } from '../hooks/missions-coo.ts'
 
 // La boîte « À reprendre ». Invariants :
 // - « Une chose mise de côté par une mission ne sort de la liste que par ta décision ; elle ne disparaît

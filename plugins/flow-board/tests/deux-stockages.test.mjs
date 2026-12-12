@@ -51,8 +51,8 @@ test('un test qui n’importe que l’horloge (horloge.ts) n’est pas des deux 
   assert.deepEqual(unmarked([['b.test.ts', `// ${MARK}.\n${withWorld}`]]), [])
 })
 
-test('tests/stockage.ts et scripts/check.py reprennent la règle de claudeHome (register.tsx) : « /.claude/ » dans le dossier du plugin, sans casse', () => {
-  const hook = readFileSync(new URL('../hooks/register.tsx', import.meta.url), 'utf8')
+test('tests/stockage.ts et scripts/check.py reprennent la règle de claudeHome (socle-session.ts) : « /.claude/ » dans le dossier du plugin, sans casse', () => {
+  const hook = readFileSync(new URL('../hooks/socle-session.ts', import.meta.url), 'utf8')
   const helper = readFileSync(new URL('stockage.ts', DIR), 'utf8')
   assert.match(hook, /export function claudeHome\(\$: any\): string \| null \{\n {2}try \{\n {4}const root = String\(\$\.plugin\.root \?\? ''\)\.replace\(\/\\\\\/g, '\/'\)\n {4}const at = root\.toLowerCase\(\)\.indexOf\('\/\.claude\/'\)/)
   assert.match(helper, /root\.replace\(\/\\\\\/g, '\/'\)\.toLowerCase\(\)\.includes\('\/\.claude\/'\)/)

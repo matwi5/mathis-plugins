@@ -15,10 +15,15 @@ import { carriedRunAt, runFileId, runWindow, runsCarriedBy } from './history.ts'
 import { isSameProject, isSureLink, linkedSessions } from './linked.ts'
 import { EMPTY_UI, dropRun } from './model.ts'
 import { autoOnKey } from './launch.ts'
-import { type HistoryShown, appliedKey, resumeKey, buildShown, commit, decidedPath, delegateKey, historyHeads, historyShown, clearHistoryShown, mainRefKey, mainRefPath, missionReportKey, missionReportPath, otherHeads, otherRegistries, quietly, readAllHeads, readRelay, rebuiltIds, refreshHistory, registryFiles, relayEntryFilesOf, relayEntryKey, relayEntryKeysOf, relayEntryPath, relayKey, relayPath, reportPath } from './register.tsx'
+import { type HistoryShown, resumeKey, buildShown, commit, historyHeads, historyShown, clearHistoryShown, otherHeads, otherRegistries, readAllHeads, rebuiltIds, refreshHistory, registryFiles } from './register.tsx'
 import { commitRegistry, readRegistry, registryDir, registryKey, registryPath, writeRegistry } from './registry-file.ts'
 import { relayFileSlug } from './closing.ts'
 import { managerReportSessions } from './depot-manager.ts'
+import { delegateKey, quietly } from './socle-session.ts'
+import { decidedPath, mainRefKey, mainRefPath, readRelay, relayEntryFilesOf, relayEntryKey, relayEntryKeysOf, relayEntryPath, relayKey, relayPath, reportPath } from './relais-choix.ts'
+import { appliedKey } from './siege-coo.ts'
+import { missionReportKey, missionReportPath } from './missions-coo.ts'
+import { silenceKey } from './silence.ts'
 
 /** Les atomes lus ou mis à jour ici : le moteur veut leur déclaration dans le fichier qui les lit. */
 const boardAtom = atom({ plugin: 'flow-board', key: 'board' } as const, null)
@@ -372,7 +377,7 @@ async function missedAgentsOf($: any, run: Run, runs: readonly Run[], carriers: 
  * (`tests/familles-effacees.test.mjs`). Des `switch` plutôt qu'une table de fonctions : le moteur refuse
  * `$` passé à une fonction lue dans une table.
  */
-export const MISSION_FAMILIES = ['fichier à part de la mission', 'référence du manager', 'relais', 'choix déclarés', 'rapport du compte rendu', 'consignes du COO appliquées', 'allumage demandé chez le COO', 'reprise d’une pause sans issue'] as const
+export const MISSION_FAMILIES = ['fichier à part de la mission', 'référence du manager', 'relais', 'choix déclarés', 'rapport du compte rendu', 'consignes du COO appliquées', 'allumage demandé chez le COO', 'reprise d’une pause sans issue', 'alerte de silence déjà donnée'] as const
 type MissionFamily = (typeof MISSION_FAMILIES)[number]
 
 /** Les familles de chaque worker de la mission, à côté du relais. */
@@ -396,6 +401,8 @@ export const missionFamilyKey = (family: MissionFamily, runId: string): string |
       return autoOnKey(runId)
     case 'reprise d’une pause sans issue':
       return resumeKey(runId)
+    case 'alerte de silence déjà donnée':
+      return silenceKey(runId)
     case 'choix déclarés':
       return null
   }
@@ -417,6 +424,7 @@ export function missionFamilyPath($: any, family: MissionFamily, runId: string):
     case 'consignes du COO appliquées':
     case 'allumage demandé chez le COO':
     case 'reprise d’une pause sans issue':
+    case 'alerte de silence déjà donnée':
       return null
   }
 }
@@ -546,7 +554,7 @@ async function eraseRunNow($: any, run: Run): Promise<boolean> {
   for (const path of await relayEntryFilesOf($, run.id)) await eraseFile($, path)
   for (const key of await relayEntryKeysOf($, run.id)) await eraseKey($, key)
   // Ce que la mission garde elle-même : son fichier à part, la référence du manager, son relais, ses
-  // choix, le rapport de son compte rendu gardé pour le COO, les consignes du COO appliquées, l'allumage demandé chez le COO, la trace d'une pause qui peut reprendre.
+  // choix, le rapport de son compte rendu gardé pour le COO, les consignes du COO appliquées, l'allumage demandé chez le COO, la trace d'une pause qui peut reprendre, la trace des alertes de silence déjà données.
   for (const f of MISSION_FAMILIES) {
     await eraseFile($, missionFamilyPath($, f, run.id))
     const key = missionFamilyKey(f, run.id)

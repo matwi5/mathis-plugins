@@ -148,6 +148,14 @@ class PatchTest(unittest.TestCase):
         self.assertEqual(lot.read_text(encoding="utf-8"), text)
         self.assertIn("trois", self.file.read_text(encoding="utf-8"))
 
+    def test_le_refus_d_un_fichier_de_paires_renvoie_aussi_a_l_outil_edit(self):
+        lot = self.root / "lot.txt"
+        lot.write_text("::: fichier doc.md\n::: ancien\ntrois\n::: nouveau\n3\n::: fin\n", encoding="utf-8")
+        out = run(str(lot), "trois", "3")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn(f"python3 scripts/patch.py --lot {lot} applique ses paires ; pour corriger ce fichier "
+                      "lui-même, passer par l'outil Edit", out.stderr)
+
     def test_fichier_absent_et_mauvais_nombre_d_arguments(self):
         self.assertEqual(run(str(self.root / "absent.md"), "a", "b").returncode, 1)
         self.assertEqual(run(str(self.file), "@" + str(self.root / "absent"), "b").returncode, 1)
@@ -263,6 +271,35 @@ class BatchTest(unittest.TestCase):
             self.assertEqual(out.returncode, 1, text)
             self.assertIn("ÉCHEC", out.stderr)
         self.assertEqual(self.a.read_bytes(), before)
+
+    def test_un_fichier_suivant_clot_la_paire_dont_le_fin_est_oublie(self):
+        out = self.batch(
+            f"::: fichier {self.a}\n::: ancien\ntitre\n::: nouveau\nTitre\n"
+            f"::: fichier {self.b}\n::: ancien\nconst y = 2\n::: nouveau\nconst y = 3\n::: fin\n")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        # Le nouveau texte s'arrête avant le marqueur, sans sa fin de ligne, comme devant « ::: fin ».
+        self.assertEqual(self.a.read_text(encoding="utf-8"), "Titre\nun paragraphe\navec « git » dedans\nfin\n")
+        self.assertEqual(self.b.read_text(encoding="utf-8"), "const x = 1\nconst y = 3\n")
+        self.assertIn("2 remplacements dans 2 fichiers", out.stdout)
+
+    def test_un_fichier_suivant_apres_une_ligne_vide_reste_refuse(self):
+        # La ligne vide est-elle du nouveau texte ou l'écart entre deux paires ? Le lot est refusé, rien d'écrit.
+        before = (self.a.read_bytes(), self.b.read_bytes())
+        out = self.batch(
+            f"::: fichier {self.a}\n::: ancien\ntitre\n::: nouveau\nTitre\n\n"
+            f"::: fichier {self.b}\n::: ancien\nconst y = 2\n::: nouveau\nconst y = 3\n::: fin\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("« ::: fin » attendu dans la paire ouverte ligne 2", out.stderr)
+        self.assertEqual((self.a.read_bytes(), self.b.read_bytes()), before)
+
+    def test_un_fichier_suivant_dans_un_ancien_texte_ouvert_reste_refuse_sans_rien_ecrire(self):
+        before = (self.a.read_bytes(), self.b.read_bytes())
+        out = self.batch(
+            f"::: fichier {self.a}\n::: ancien\ntitre\n"
+            f"::: fichier {self.b}\n::: ancien\nconst y = 2\n::: nouveau\nconst y = 3\n::: fin\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("« ::: nouveau » attendu dans la paire ouverte ligne 2", out.stderr)
+        self.assertEqual((self.a.read_bytes(), self.b.read_bytes()), before)
 
     def test_un_lot_mal_forme_montre_une_paire_complete_sur_ses_six_lignes(self):
         example = ("::: fichier <chemin>\n::: ancien\n<ancien texte, sur autant de lignes qu'il faut>\n"

@@ -321,12 +321,14 @@ export const jalonsProven = (entries: readonly RoadmapEntry[], seen: RoadmapSeen
 /**
  * La tâche due telle que le pas à pas l'envoie : des fermetures, les discussions des missions archivées le plus
  * récemment d'abord (celles d'un clic d'archivage passent devant celles qui attendaient), `TO_CLOSE_MAX` au plus, comme
- * le texte de la tête ; les suivantes viennent dans la tâche d'après, une fois celles-ci fermées.
+ * le texte de la tête ; les suivantes viennent dans la tâche d'après, une fois celles-ci fermées, et une liste coupée
+ * porte son total (`total`), que la tâche dit.
  */
 export const stepDue = (t: DueTask): DueTask => {
   if (t.kind !== 'close') return t
   const latest = (d: (typeof t.list)[number]) => d.runs.reduce((m, r) => (r.at > m ? r.at : m), 0)
-  return { ...t, list: [...t.list].sort((a, b) => latest(b) - latest(a)).slice(0, TO_CLOSE_MAX) }
+  const total = Math.max(t.list.length, t.total ?? 0)
+  return { ...t, list: [...t.list].sort((a, b) => latest(b) - latest(a)).slice(0, TO_CLOSE_MAX), ...(total > TO_CLOSE_MAX ? { total } : {}) }
 }
 
 /** Ce que donne une tâche due, par ids, telle que son texte la donne (le premier lot de déclarations). */

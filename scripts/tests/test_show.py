@@ -112,6 +112,84 @@ class ListeTest(unittest.TestCase):
         self.assertIn("<motif> [+N]", run(str(self.file)).stderr)
 
 
+class PhraseTest(unittest.TestCase):
+    """`show.py --phrase <fichier> <motif>` : la phrase entière qui porte le motif, avec son numéro de ligne,
+    même au milieu d'une ligne de plusieurs milliers de signes."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.file = Path(self.dir.name) / "README.md"
+        self.long = ("Une première phrase de tête. Remplissage " + "a " * 1500 + "fin du remplissage. "
+                     "La phrase visée porte le motif rare, puis `scripts/show.py --liste` et cf. la suite ; "
+                     "Une autre phrase vient ensuite ! " + "b " * 1500 + "encore. Dernière phrase avec le motif rare")
+        self.file.write_text(f"# Titre\nle motif rare est court\n{self.long}\nfin\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_la_phrase_au_milieu_en_debut_et_en_fin_de_ligne(self):
+        out = run("--phrase", str(self.file), "motif rare")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines(), [
+            "2\tle motif rare est court",
+            "3\tLa phrase visée porte le motif rare, puis `scripts/show.py --liste` et cf. la suite ;",
+            "3\tDernière phrase avec le motif rare",
+        ])
+
+    def test_la_phrase_de_tete_de_ligne(self):
+        out = run("--phrase", str(self.file), "première phrase")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, "3\tUne première phrase de tête.\n")
+
+    def test_un_point_entre_accents_graves_un_nombre_ou_une_abreviation_ne_finit_pas_la_phrase(self):
+        self.file.write_text("Avant. Lancer `a. b` puis la version 0.91.0 du plugin, p. ex. avec le motif ici. Après.\n",
+                             encoding="utf-8")
+        out = run("--phrase", str(self.file), "motif ici")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, "1\tLancer `a. b` puis la version 0.91.0 du plugin, p. ex. avec le motif ici.\n")
+
+    def test_une_ponctuation_entre_guillemets_ne_finit_pas_la_phrase(self):
+        self.file.write_text("Avant. Une ligne « needs input », ou un « ? » puis « fin ; suite » avec le motif ici. Après.\n",
+                             encoding="utf-8")
+        out = run("--phrase", str(self.file), "motif ici")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, "1\tUne ligne « needs input », ou un « ? » puis « fin ; suite » avec le motif ici.\n")
+
+    def test_les_textes_qui_decrivent_la_regle_suivent_ses_constantes(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import show
+        limit = f"{show.PHRASE_MAX:,}".replace(",", " ")
+        claude = (SCRIPT.parent.parent / "CLAUDE.md").read_text(encoding="utf-8")
+        line = next(row for row in claude.splitlines() if row.startswith("python3 scripts/show.py --phrase"))
+        self.assertIn(f"au-delà de {limit} signes", line)
+        self.assertIn(f"plus\nde {limit} signes", SCRIPT.read_text(encoding="utf-8"))
+        self.assertEqual(show.PHRASE_END.pattern, r"[.?!;](?=\s|$)", "la ligne de CLAUDE.md et l'en-tête nomment « . ? ! ; »")
+        self.assertIn("« . », « ? », « ! » ou « ; »", line)
+
+    def test_une_phrase_trop_longue_est_coupee_autour_du_motif_et_le_dit(self):
+        self.file.write_text("x " * 3000 + "le motif rare " + "y " * 3000 + ".\n", encoding="utf-8")
+        out = run("--phrase", str(self.file), "motif rare")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        row = out.stdout.splitlines()[0]
+        self.assertTrue(row.startswith("1\t…"), row[:40])
+        self.assertIn("le motif rare", row)
+        self.assertIn("(phrase coupée : 12015 signes)", row)
+        self.assertLess(len(row), 2100)
+
+    def test_un_motif_absent_le_dit_en_code_0(self):
+        out = run("--phrase", str(self.file), "absent du texte")
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("aucune phrase ne porte « absent du texte »", out.stdout)
+
+    def test_l_en_tete_nomme_la_forme_et_les_arguments_invalides(self):
+        self.assertIn("python3 scripts/show.py --phrase <fichier> <motif>", SCRIPT.read_text(encoding="utf-8"))
+        out = run("--phrase", str(self.file))
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("--phrase <fichier> <motif>", out.stderr)
+        self.assertEqual(run("--phrase", str(self.file), "").returncode, 2)
+        self.assertEqual(run("--phrase", str(Path(self.dir.name) / "absent.md"), "x").returncode, 1)
+
+
 MODULE = """import { x } from './x'
 
 /** Une fonction. */

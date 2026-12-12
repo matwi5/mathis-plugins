@@ -77,6 +77,24 @@ test('Le refus dit l’id refusé, l’id et la date de la réponse, la part res
   )
 })
 
+test('La fusion que dicte la consigne du manager (« Question d’un worker ») : le même id et sa cible, son texte complété, met à jour la question ouverte ; sans sa cible, refusée', () => {
+  const asked = ask(lot(), [{ id: 'q1', ticket: '03', text: 'Quel libellé pour le bouton « Lancer » ?' }], T0 + 2).board
+  const merged = ask(asked, [{ id: 'q1', ticket: '03', text: 'Quel libellé pour le bouton « Lancer » ? Et pour celui de « Relancer » ?' }], T0 + 3)
+  expect(openIds(merged.board)).toEqual(['q1'])
+  expect(runOf(merged.board).waiting!.find(q => q.id === 'q1')).toMatchObject({ text: 'Quel libellé pour le bouton « Lancer » ? Et pour celui de « Relancer » ?', blocks: { kind: 'ticket', id: '03' } })
+  const bare = ask(asked, [{ id: 'q1', text: 'Quel libellé pour le bouton « Lancer » ? Et pour celui de « Relancer » ?' }], T0 + 3)
+  expect(bare.text).toContain('give exactly one of "phase", "group" or "ticket"')
+  expect(runOf(bare.board).waiting!.find(q => q.id === 'q1')).toMatchObject({ text: 'Quel libellé pour le bouton « Lancer » ?' })
+  // Un texte fondu au-delà de 300 signes est coupé sans le dire (la consigne le dit : les options entières vont dans le message).
+  const long = `Quel libellé pour le bouton « Lancer » ? ${'Et pour un autre bouton ? '.repeat(20)}`
+  const clipped = ask(asked, [{ id: 'q1', ticket: '03', text: long }], T0 + 4)
+  const kept = runOf(clipped.board).waiting!.find(q => q.id === 'q1')!.text
+  expect(openIds(clipped.board)).toEqual(['q1'])
+  expect(kept.length).toBe(300)
+  expect(kept.endsWith('…')).toBe(true)
+  expect(clipped.text).not.toContain('waiting refused')
+})
+
 test('Une phrase de tête différente passe ; une question ouverte se met à jour sur place ; une question longue répondue reposée sous un id neuf est refusée', () => {
   const asked = ask(lot(), [{ id: 'q1', ticket: '03', text: LONG_B }, { id: 'q2', group: 'A', text: LONG_C }], T0 + 2).board
   const answered = ask(asked, [{ id: 'q1', answered: true }], T0 + 3).board
@@ -267,7 +285,8 @@ const shuffles = <T,>(list: readonly T[], count: number): T[][] => {
   })
 }
 
-test('Propriété : aucune question ouverte, réponse ni trace n’est perdue par la garde, et aucune question neuve ou changée ne garde la phrase d’une autre répondue, dans tous les ordres d’un appel mêlé', () => {
+// Délai relevé à 30 s (`timeoutMs`, comme `a-tout-moment.test.ts`) : la propriété rejoue tous les ordres d'un appel mêlé et dépassait les 5 s par défaut sous la charge de la suite complète (5,5 à 6,7 s au pre-commit du 12/12/2026), seule en 17 tests verts.
+test('Propriété : aucune question ouverte, réponse ni trace n’est perdue par la garde, et aucune question neuve ou changée ne garde la phrase d’une autre répondue, dans tous les ordres d’un appel mêlé', { timeoutMs: 30000 }, () => {
   const X = 'Combien de groupes lancer en même temps sur ce poste ?'
   // Avant l'appel : p (à retirer), u (à mettre à jour) et v (à mettre à jour puis retirer) ouvertes ; t répondue.
   const before0 = ask(

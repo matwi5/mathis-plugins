@@ -78,7 +78,7 @@ class RefRepo(unittest.TestCase):
                 return 0, "9.9.9 (Claude Code)"
             return real_run(args, timeout, cwd=cwd or self.repo, env=env)
 
-        def fake_step(title, argv, *_):
+        def fake_step(title, argv, *_, **__):
             copy = Path(argv[-1])
             seen.append((title, {p.relative_to(copy).as_posix(): p.read_text(encoding="utf-8")
                                  for p in copy.rglob("*") if p.is_file()}))
@@ -221,6 +221,66 @@ class OutsideTestFileTest(RefRepo):
             self.assertIn("lien symbolique", str(caught.exception))
 
 
+
+
+NOT_LOADED = ("\ntests/essai.test.ts:\n(fail) the file did not load\n"
+              "  Export named 'deliveredClosePending' not found in module '/var/folders/x/T/check-test-ab/.claude/plugins/essai/hooks/model.ts'.\n"
+              "\n 0 pass\n 1 fail\nRan 1 test across 1 file. [0.08s]\n")
+NOT_LOADED_BARE = "\ntests/essai.test.ts:\n(fail) the file did not load\n\n 0 pass\n 1 fail\n"
+ORDINARY = "\ntests/essai.test.ts:\n(fail) un cas > rend 2\n  Expected: 2\n  Received: 1\n\n 0 pass\n 1 fail\n"
+
+
+class NotLoadedTest(RefRepo):
+    """Sous `--contre`, un fichier de test qui ne se charge pas à la référence : la ligne « ÉCHEC » le dit,
+    avec la raison du moteur quand sa sortie la porte, et le conseil de mettre à part les tests qui
+    n'en dépendent pas ; un échec ordinaire garde son message."""
+
+    def failure(self, engine_out, against="v1"):
+        real_run = check.run
+
+        def fake_run(args, timeout, cwd=None, env=None, **kw):
+            if args[0] == "claude" and "--version" in args:
+                return 0, "9.9.9 (Claude Code)"
+            if args[0] == "claude":
+                return 1, engine_out
+            return real_run(args, timeout, cwd=cwd or self.repo, env=env)
+        with mock.patch.object(check, "run", fake_run), mock.patch.object(check, "keep_log", lambda title, out: None), \
+                redirect_stdout(io.StringIO()):
+            with self.assertRaises(check.Failed) as caught:
+                check.single_test(self.plugin, ["tests/essai.test.ts"], against)
+        return str(caught.exception)
+
+    def test_la_raison_du_moteur_et_le_conseil(self):
+        message = self.failure(NOT_LOADED)
+        self.assertIn("tests en échec : (fail) the file did not load", message)
+        self.assertIn(f"tests/essai.test.ts ne s'est pas chargé contre hooks/ à {self.v1[:8]}", message)
+        self.assertIn("Export named 'deliveredClosePending' not found in module 'hooks/model.ts'", message)
+        self.assertIn("mettre les tests qui ne dépendent pas de cet export dans un fichier à part, prouvable par --contre", message)
+        self.assertNotIn("\n", message)
+
+    def test_sans_raison_dans_la_sortie_le_message_n_en_invente_pas(self):
+        message = self.failure(NOT_LOADED_BARE)
+        self.assertIn(f"tests/essai.test.ts ne s'est pas chargé contre hooks/ à {self.v1[:8]}", message)
+        self.assertIn("la sortie du moteur n'en donne pas la raison", message)
+        self.assertNotIn("Export named", message)
+        self.assertIn("dans un fichier à part, prouvable par --contre", message)
+
+    def test_une_autre_raison_ne_parle_pas_d_export(self):
+        message = self.failure(NOT_LOADED.replace("Export named 'deliveredClosePending' not found in module", "SyntaxError: Unexpected token in"))
+        self.assertIn("SyntaxError: Unexpected token in 'hooks/model.ts'", message)
+        self.assertNotIn("cet export", message)
+        self.assertIn("ce qui manque à cette référence", message)
+
+    def test_un_echec_ordinaire_garde_son_message(self):
+        message = self.failure(ORDINARY)
+        self.assertIn("échec (code 1) ; tests en échec : (fail) un cas > rend 2", message)
+        self.assertNotIn("ne s'est pas chargé", message)
+        self.assertNotIn("fichier à part", message)
+
+    def test_sans_contre_rien_n_est_ajoute(self):
+        message = self.failure(NOT_LOADED, against=None)
+        self.assertIn("tests en échec : (fail) the file did not load", message)
+        self.assertNotIn("ne s'est pas chargé", message)
 class OptionTest(unittest.TestCase):
     def test_contre_sans_test_est_refuse(self):
         out = subprocess.run([sys.executable, str(Path(check.__file__)), "--contre", "HEAD", "flow-board"],

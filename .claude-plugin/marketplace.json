@@ -29,20 +29,20 @@
     {
       "name": "session-tools",
       "source": "./plugins/session-tools",
-      "description": "Outils autour du champ de saisie : boutons Fichiers (navigateur files-board) et Diff au terminal, boutons Réécrire (le brouillon réécrit en prompt par Opus, Sonnet ou Haiku au choix, sans envoi) et Effort auto (le niveau d'effort choisi pour le brouillon), chrono de la requête (jusqu'à la fin de ses tâches de fond, avec leur nombre en attendant), vitesse du modèle (tokens/s), cache de prompt et heure dans le pied du prompt (dans un bandeau sur desktop) ; /session-tools:start démarre les mods (et leurs bandeaux) sans solliciter Claude.",
-      "version": "0.25.0"
+      "description": "Outils autour du champ de saisie : boutons Fichiers (navigateur files-board) et Diff au terminal, boutons Réécrire (le brouillon réécrit en prompt par Opus, Sonnet ou Haiku au choix, sans envoi), Effort auto au terminal (le niveau d'effort choisi pour le brouillon) et Bandeaux sur desktop (cache ou remet les bandeaux au-dessus du prompt), chrono de la requête (jusqu'à la fin de ses tâches de fond, avec leur nombre en attendant), vitesse du modèle (tokens/s), cache de prompt et heure dans le pied du prompt (dans un bandeau sur desktop) ; /session-tools:start démarre les mods (et leurs bandeaux) sans solliciter Claude.",
+      "version": "0.26.0"
     },
     {
       "name": "flow-board",
       "source": "./plugins/flow-board",
       "description": "Tableau de bord du workflow mattpocock-skills : une mission adaptée au skill de départ (phases, étapes, tickets, spécialistes, tests, livrables) en panneau et en bandeau ; /flow (onglet Commandes : toutes les commandes).",
-      "version": "0.91.0"
+      "version": "0.92.0"
     },
     {
       "name": "mattpocock-skills",
       "source": "./plugins/mattpocock-skills",
       "description": "Frozen copy of Matt Pocock's mattpocock-skills (MIT): grilling, spec and ticket flows, TDD, code review, domain modelling. Pinned to the version flow-board knows.",
-      "version": "1.3.1-mathis.14",
+      "version": "1.3.1-mathis.15",
       "author": { "name": "Matt Pocock", "url": "https://www.aihero.dev" },
       "license": "MIT"
     },
@@ -73,8 +73,8 @@
     {
       "name": "decors-pixel",
       "source": "./plugins/decors-pixel",
-      "description": "Décors en pixel art animé pour l'app desktop : « Morkie à Paris » (un petit chien sur un quai de Seine, de jour, de nuit ou selon l'heure) et « Frissons 80 » (une nuit des années 80). /decor choisit le décor et règle le voile et le flou.",
-      "version": "0.1.0"
+      "description": "Décors pour l'app desktop : « Morkie à Paris » (un petit chien sur un quai de Seine, en pixel art, de jour, de nuit ou selon l'heure), « Frissons 80 » (une nuit des années 80, en pixel art), et deux thèmes d'app inspirés de WhatsApp et de Teams (couleurs, fond et bulles des messages). /decor choisit le décor et règle le voile et le flou.",
+      "version": "0.3.1"
     }
   ]
 }

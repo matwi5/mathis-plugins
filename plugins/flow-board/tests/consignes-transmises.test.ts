@@ -5,10 +5,11 @@ import { expect, mock, test } from 'claude-code/testing'
 import { cooStatement, statementText } from '../hooks/coo.ts'
 import { instructState, isInstructSent, soundEntry, type CoordEntry, type CoordInstruct } from '../hooks/coordination.ts'
 import { emptyBoard, newRun } from '../hooks/model.ts'
-import { appliedKey, instructMessage } from '../hooks/register.tsx'
 import type { Board, Run } from '../types'
 import { CORPUS } from './corpus.mjs'
 import { TOOL, coordFile, entries, missionOfB, openCoo, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
+import { appliedKey } from '../hooks/siege-coo.ts'
+import { instructMessage } from '../hooks/missions-coo.ts'
 
 // Les consignes transmises du COO à une mission (`coordinate.instruct`). Invariant des consignes transmises :
 // « Une consigne transmise entre au plus une fois chez le manager de sa mission, seulement par un message que compose

@@ -33,7 +33,7 @@ test('bloc de l’Implémentation d’une mission à groupes : case cochée, dé
   const ticked = autoNote('implement', run, { ...OFF, reread: true }).join('\n')
   expect(ticked).toContain(TICKED)
   expect(ticked).toContain('declare {"decided": [{"what": "Réglage : Relecture après la fusion : <the file>"')
-  expect(ticked).toContain('keep each sentence added or removed (from the worker\'s report, or the diff of the merge) for the report, under « Phrases fusionnées sans relecture », for the user to reread before the delivery')
+  expect(ticked).toContain('keep each sentence added or removed (from the worker\'s report, or the diff of the merge) for the report, under « Phrases changées des règles communes » (the file and the group under « Phrases fusionnées sans relecture »), for the user to reread before the delivery')
   expect(ticked).not.toContain(UNTICKED)
   for (const cases of [OFF, null, { ...OFF, experience: true }]) {
     const unticked = autoNote('implement', run, cases).join('\n')

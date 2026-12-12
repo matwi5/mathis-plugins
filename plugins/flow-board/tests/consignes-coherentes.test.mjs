@@ -9,6 +9,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
+import { REGISTER_PARTS } from './sources.mjs'
+
 const at = file => new URL(`../${file}`, import.meta.url)
 const read = file => readFileSync(at(file), 'utf8')
 /** Une règle commune, à la racine du dépôt ; null hors du dépôt (plugin installé seul). */
@@ -37,8 +39,8 @@ const SURFACES = {
   'agents/explorer.md': repoFile('plugins/agents/agents/explorer.md'),
   'agents/README.md': repoFile('plugins/agents/README.md'),
   'README.md': read('README.md'),
-  // Avec les consignes qui en sont sorties (`decoupage.ts`, `auto-consignes.ts`, la demande de lancement de `launch.ts`), lues comme une seule surface.
-  'hooks/register.tsx': ['hooks/register.tsx', 'hooks/decoupage.ts', 'hooks/auto-consignes.ts', 'hooks/launch.ts'].map(read).join('\n'),
+  // Avec les consignes qui en sont sorties (`decoupage.ts`, `auto-consignes.ts`, la demande de lancement de `launch.ts`) et les modules de sa découpe par domaine, lues comme une seule surface.
+  'hooks/register.tsx': ['hooks/register.tsx', 'hooks/decoupage.ts', 'hooks/auto-consignes.ts', 'hooks/launch.ts', ...REGISTER_PARTS].map(read).join('\n'),
   // La description et le schéma de l'outil `flow`, sortis de register.tsx.
   'hooks/tool-schema.ts': read('hooks/tool-schema.ts'),
   'hooks/catalog.ts': read('hooks/catalog.ts'),
@@ -53,6 +55,7 @@ const SURFACES = {
   'to-spec/SKILL.md': repoFile('plugins/mattpocock-skills/skills/engineering/to-spec/SKILL.md'),
   'to-tickets/SKILL.md': repoFile('plugins/mattpocock-skills/skills/engineering/to-tickets/SKILL.md'),
   'implement/SKILL.md': repoFile('plugins/mattpocock-skills/skills/engineering/implement/SKILL.md'),
+  'diagnosing-bugs/SKILL.md': repoFile('plugins/mattpocock-skills/skills/engineering/diagnosing-bugs/SKILL.md'),
   'grilling/SKILL.md': repoFile('plugins/mattpocock-skills/skills/productivity/grilling/SKILL.md'),
   'docs/evenements-moteur.md': repoFile('docs/evenements-moteur.md'),
   'asana-board/suivi-asana/SKILL.md': repoFile('plugins/asana-board/skills/suivi-asana/SKILL.md'),
@@ -837,6 +840,123 @@ const CONSIGNES = [
     keywords: ['says on a line of its own, starting with « Invariant relu : », against which series of recommendations already taken and which criteria its invariant was reread, and when'],
     surfaces: ['to-tickets/SKILL.md', 'hooks/catalog.ts'],
   },
+  {
+    // Des workers avaient attendu des heures une question d'affichage que le cadrage pouvait poser : un critère
+    // « rouge » contre une user story « ambre ». Les deux skills de cadrage et leurs étapes dans catalog.ts.
+    name: 'les critères relus contre la spec et sa maquette',
+    keywords: ['against the user stories and the decisions of the spec it carries out, and against the mockup it cites'],
+    surfaces: ['to-tickets/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    name: 'les états d’un affichage qui dépendent des données',
+    keywords: ['the states that depend on the data (zero, one, several, no data measured, partial measurement, failed read)'],
+    surfaces: ['to-spec/SKILL.md', 'to-tickets/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    name: 'l’inventaire des genres de lignes d’une vue, à la spec',
+    keywords: ['the inventory of the kinds of rows of the current view, read in the code (place, badge, colour, order)', 'a kind absent from the mockup becomes a question'],
+    surfaces: ['to-spec/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    name: 'chaque texte affiché, fixé d’un coup à la spec',
+    keywords: ['each text the spec has displayed (toasts, card details, stop and failure messages)'],
+    surfaces: ['to-spec/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    // Un changement qui donnait un sens neuf à une forme de texte (« <id>: … », « écartée : corrigée par <id> ») avait
+    // manqué trois de ses écrivains (deux skills et une consigne du code). Les surfaces : les deux skills de
+    // cadrage et leur étape explore de catalog.ts.
+    name: 'les écrivains d’une forme de texte cherchés au cadrage',
+    keywords: ['gives a new meaning to an existing text form (a prefix, a status, a fixed word)', 'the texts the code has an agent write', 'cite each writer found, with the search (the command and its result)'],
+    surfaces: ['to-spec/SKILL.md', 'to-tickets/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    // Une spec citait des numéros de ligne faux dès le départ : elle nomme une déclaration, comme un ticket.
+    name: 'une spec nomme une déclaration, pas un numéro de ligne',
+    keywords: ['A spec names a declaration, not a line number', 'with the command the project gives to show a declaration when it has one'],
+    surfaces: ['to-spec/SKILL.md'],
+  },
+  { name: 'une spec nomme une déclaration, dans catalog.ts', keywords: ['with the command the project gives to show a declaration when it has one'], surfaces: ['hooks/catalog.ts'] },
+  {
+    // Un numéro de série cité de mémoire était faux : il ne se cite que lu dans le résultat de la commande qui l'attribue.
+    name: 'un numéro de série cité seulement une fois lu',
+    keywords: ['only as read in the output of the command that assigned it', 'before that, the series is quoted by its title'],
+    surfaces: ['to-spec/SKILL.md', 'to-tickets/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    // Un cadrage avait versé des lectures de plusieurs plages dans son contexte (400 k, 187 requêtes).
+    name: 'les lectures de plusieurs plages confiées à un sous-agent au cadrage',
+    keywords: ['several files, or several ranges of a large file, goes to a read-only subagent that returns a summary'],
+    surfaces: ['to-spec/SKILL.md', 'to-tickets/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    // Un ticket de bug listait quatre causes tirées du code ; le worker avait établi par la trace que la cause 1
+    // n'avait pas joué, puis corrigé la cause 1. Le découpage, la Phase 1 du diagnostic et leurs copies de catalog.ts.
+    name: 'un ticket de bug daté nomme la trace à lire d’abord',
+    keywords: ['bug ticket that has a dated occurrence names the trace to read first', '« drawn from the code » or « seen in the trace »'],
+    surfaces: ['to-tickets/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    name: 'un test rouge sur une hypothèse ne reproduit pas l’occurrence sans sa trace',
+    keywords: ['red test written on a hypothesis does not reproduce the reported occurrence until its trace confirms that hypothesis'],
+    surfaces: ['diagnosing-bugs/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    // Un gros module près du plafond du moteur : chaque ticket qui y ajoute du code dit où va ce code neuf.
+    name: 'un ticket près d’un plafond de taille nomme le module de son code neuf',
+    keywords: ['a module near a size ceiling the project controls names the module where that new code goes', 'the size of these modules is read before writing the tickets'],
+    surfaces: ['to-tickets/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    name: 'une cause réelle hors de la liste du ticket, une question au manager',
+    keywords: ['une cause réelle hors de la liste du ticket', 'devient une question au manager', 'avant de corriger une autre cause'],
+    surfaces: ['reference/procedure-groupe-cas.md'],
+  },
+  {
+    // Un worker autonome ne monte au manager que les décisions qui restent bloquantes en auto : le cas y est nommé.
+    name: 'une cause réelle hors de la liste du ticket, chez un worker autonome',
+    keywords: ["Une cause réelle hors de la liste d'un ticket de bug", 'mission en mode auto comprise, avant de corriger une autre cause'],
+    surfaces: ['reference/procedure-groupe-autonome.md'],
+  },
+  {
+    // La commande qui montre la trace se nomme ; un worker ne lance jamais une ligne recopiée d'un ticket.
+    name: 'la trace lue par la commande du projet, jamais par une ligne recopiée',
+    keywords: ['never a command line copied from a ticket or a report', 'goes in only as the argument that command expects, checked against that form first (a value out of form stops and is said), then passed as one single-quoted argument', 'as the project documents it', 'never a free title'],
+    surfaces: ['to-tickets/SKILL.md', 'diagnosing-bugs/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    name: 'un ticket de bug ne porte aucune ligne de commande à recopier',
+    keywords: ['a command line to copy (the searches it quotes are evidence, not commands to rerun)', 'the session that works the ticket runs the trace command'],
+    surfaces: ['to-tickets/SKILL.md', 'hooks/catalog.ts'],
+  },
+  {
+    name: 'la trace lue par la commande du projet, dans le cas de la cause réelle hors de la liste',
+    keywords: ['jamais par une ligne de commande recopiée d\'un ticket ou d\'un compte rendu', 'passé entre apostrophes en un seul argument', 'sa forme vérifiée d\'abord (une valeur hors forme arrête et se dit)', 'jamais un titre libre', 'ou par la reproduction (sans trace qui la confirme, la question la dit « reproduction de l\'hypothèse »)'],
+    surfaces: ['reference/procedure-groupe-cas.md'],
+  },
+  {
+    // Les critères de la tâche de jugement, sortis d'une ligne de neuf mille signes, sont une liste sous un titre stable :
+    // la règle des lots, la consigne du découpage et le README la nomment par ce titre.
+    name: 'la liste des critères de la tâche de jugement, nommée par son titre',
+    keywords: ['« Critères de la tâche de jugement »'],
+    surfaces: ['config/rules/flow-board.md', 'hooks/register.tsx', 'README.md', 'reference/effort-workers.md'],
+    old: ['les critères de la section 11 de la procédure', 'by the criteria of the judgement task in section 11'],
+  },
+  {
+    // Le paramètre `name` de l'outil Agent refuse l'espace et le point médian : un worker avait buté sur une erreur
+    // de validation en « nommant » son relecteur. « Spec · <ticket> » est sa description.
+    name: 'le relecteur « Spec · <ticket> » désigné par sa description',
+    keywords: ['description « Spec · <ticket> »'],
+    surfaces: ['config/rules/flow-board.md', 'reference/procedure-groupe.md'],
+    old: ['nommé « Spec · <ticket> »', 'Nom du spécialiste : « Spec'],
+  },
+  {
+    name: 'le relecteur « Spec · <ticket> » : sa description, et un `name` sans espace',
+    keywords: ['« Spec · <ticket> »', 'le paramètre `description` de l\'outil Agent', 'son paramètre `name`, s\'il est donné, n\'a que des lettres, des chiffres, `_` et `-`'],
+    surfaces: ['config/rules/flow-board.md', 'reference/prompt-relecteur.md'],
+  },
+  { name: 'le relecteur « Spec · <ticket> », en anglais', keywords: ['"description" parameter; its "name" parameter, when given, takes only letters, digits, "_" and "-"'], surfaces: ['hooks/catalog.ts'] },
+  { name: 'la ligne « Jugement » décidée par la liste de critères que nomme le projet, dans /to-tickets', keywords: ['A « Jugement » line follows the criteria the project names', 'by that list\'s title'], surfaces: ['to-tickets/SKILL.md'] },
 ]
 
 test("la ligne de l'advisor est dans les deux variantes du prompt du relecteur de ticket", () => {

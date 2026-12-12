@@ -1,5 +1,5 @@
 // Le mode de stockage où tourne cette exécution des tests. Le mod le tire de `$.plugin.root`
-// (`claudeHome`, hooks/register.tsx) : sous un dossier `.claude/`, le fichier commun des missions ;
+// (`claudeHome`, hooks/socle-session.ts) : sous un dossier `.claude/`, le fichier commun des missions ;
 // ailleurs, `$.store`. Un test ne peut pas fixer `$.plugin.root` (claude-code/testing n'en a pas
 // l'option, et le module qu'il importe n'est pas celui que charge le moteur) : c'est l'emplacement
 // de la copie du plugin qui le fixe, et scripts/check.py lance chaque fichier qui porte la ligne

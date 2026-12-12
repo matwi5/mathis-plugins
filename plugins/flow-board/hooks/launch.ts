@@ -3,7 +3,7 @@
 // enregistrement de lancement dans son stockage (`$.store`) ; la nouvelle discussion le consomme à son
 // premier appel de l'outil `flow`, et sa mission se rattache à la carte.
 //
-// Module pur, sans import du modèle : `register.tsx` écrit et relit l'enregistrement, ce module dit sa
+// Module pur, sans import du modèle : `register.tsx` écrit l'enregistrement et `missions-coo.ts` le relit (`launchRecords`, `pruneLaunches`), ce module dit sa
 // forme, ce qu'une carte montre et pourquoi une consommation est refusée.
 //
 // Invariant : « Une carte ne lance qu'une mission ; un enregistrement de lancement n'est consommé qu'une

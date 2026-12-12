@@ -26,7 +26,10 @@ test('l’ordre d’usage : comprendre, s’orienter, puis le contexte (alléger
   expect(ANYTIME_GROUPS.flatMap(g => g.tools.map(t => `any-${t.key}`))).toEqual(KEYS)
 })
 
-test('pendant une mission, la barre « À tout moment » est en bas de la page Mission et remplit le prompt', async ($, on) => {
+// Les quatre tests qui montent le panneau ont un délai relevé à 30 s (`timeoutMs`, comme `compaction-worker.test.ts`) :
+// sous charge (une suite complète à côté), celui-ci a dépassé le délai de 5 s du lanceur le 20/11/2026, et les autres
+// prennent plus de la moitié de son temps.
+test('pendant une mission, la barre « À tout moment » est en bas de la page Mission et remplit le prompt', { timeoutMs: 30000 }, async ($, on) => {
   mock.clock(on, { now: 50_000_000 })
   mock.store(on)
   const filled = engine(on)
@@ -58,7 +61,7 @@ test('pendant une mission, la barre « À tout moment » est en bas de la page M
   ])
 })
 
-test('les libellés des boutons ajoutés : Et maintenant ?, Challenger, Préciser un terme', async ($, on) => {
+test('les libellés des boutons ajoutés : Et maintenant ?, Challenger, Préciser un terme', { timeoutMs: 30000 }, async ($, on) => {
   mock.clock(on, { now: 50_500_000 })
   mock.store(on)
   engine(on)
@@ -71,7 +74,7 @@ test('les libellés des boutons ajoutés : Et maintenant ?, Challenger, Précise
   await ui.unmount()
 })
 
-test('sans aucune mission dans le projet, la barre suit le lanceur', async ($, on) => {
+test('sans aucune mission dans le projet, la barre suit le lanceur', { timeoutMs: 30000 }, async ($, on) => {
   mock.clock(on, { now: 51_000_000 })
   mock.store(on)
   const filled = engine(on)
@@ -90,7 +93,7 @@ test('sans aucune mission dans le projet, la barre suit le lanceur', async ($, o
   await ui.unmount()
 })
 
-test('l’onglet Commandes garde chaque skill une seule fois, lanceur compris', async ($, on) => {
+test('l’onglet Commandes garde chaque skill une seule fois, lanceur compris', { timeoutMs: 30000 }, async ($, on) => {
   mock.clock(on, { now: 52_000_000 })
   mock.store(on)
   engine(on)

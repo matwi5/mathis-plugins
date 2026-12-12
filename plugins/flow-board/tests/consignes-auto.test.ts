@@ -128,6 +128,20 @@ test('En auto, la spec, le découpage, l’implémentation et le compte rendu re
   }
 })
 
+
+test('En auto, une décision prise seule cite les règles déjà écrites, et la réponse à une question retire les choix qu’elle remplace', { timeoutMs: 20000 }, async ($, on) => {
+  await opened($, on, 'grill-with-docs', true)
+  const RULES = 'Search the decision file of the mission itself first: quote each rule and each invariant already written there or in the other decision files on the same object, not only the invariants, each with one sentence saying why your decision respects it; a recommendation that would contradict a rule stays a blocking question'
+  const WITHDRAW = 'in the same call, withdraw each declared choice that the answer replaces: {"withdrawn": [{"what": "<the choice as declared>", "why": "<the user\'s answer, and its series in the decision file>"}]}, without "replacedBy" (it would record the user\'s answer as a choice made without them)'
+  // La spec (le cadrage passe par la même phrase) : après la recherche des invariants.
+  const spec = await skill($, 'to-spec')
+  expect(spec).toContain(`you never weaken nor rewrite an invariant you find: a recommendation that would do so stays a blocking question. ${RULES}`)
+  // L'implémentation : dans la ligne d'une question en zone sensible tranchée seule, que porte toute phase.
+  const impl = await skill($, 'implement')
+  expect(impl).toContain(`says a sensitive choice is never declared or is settled with the user. When you write a sensitive decision you settle yourself as a series of the decision file: ${RULES}`)
+  // La phrase d'une question répondue, dans le bloc commun.
+  for (const text of [spec, impl]) expect(text).toContain(`Once the user has answered, withdraw it: {"waiting": [{"id": "<id>", "answered": true}]}; ${WITHDRAW}`)
+})
 test('Hors auto, la consigne de chaque phase est la même qu’avant : aucun bloc du mode auto', { timeoutMs: 20000 }, async ($, on) => {
   await opened($, on, 'to-questionnaire', false)
   for (const name of ['grill-with-docs', ...PHASES.map(([n]) => n)]) {

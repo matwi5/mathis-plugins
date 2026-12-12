@@ -41,7 +41,7 @@ import type {
   RunLaunch,
 } from '../types'
 import { CODE_SKILLS, SECURITY_OFF_DELEGATE, SECURITY_OFF_REPLY, SENSITIVE_AREAS, SKILLS, agree, commandOf, skillIdOf, skillsWith, type PhaseSpec, type SkillDef } from './catalog.ts'
-import { GROUP_ID_FORM, asciiJson, closingScript, isScriptPath, neutralInPrompt, neutralLine, neutralRelayed, closedHint, closingProcedure, hasSendName, sendRefusalEn, isGroupId, isKeptForReport, isQuestionIdForm, isSafeId, sendNumber, type SendName } from './closing.ts'
+import { GROUP_ID_FORM, asciiJson, closingScript, isScriptPath, neutralInPrompt, neutralLine, neutralRelayed, closedHint, closingFingerprint, closingKey, closingOrReminder, closingReminder, closingProcedure, hasSendName, sendRefusalEn, isGroupId, isKeptForReport, isQuestionIdForm, isSafeId, sendNumber, type SendName } from './closing.ts'
 import { maxOf, minOf } from './timeline.ts'
 import { missionDiscussionsLine } from './discussions-recap.ts'
 import { keepManagerReports, managerReportAt } from './depot-manager.ts'
@@ -52,9 +52,9 @@ import { isLotTicketId, isTicketAtAhead, keepTicket, noteTicket, ownFolderOf, wi
 import type { SecurityReview } from './security-setting.ts'
 import { AUTONOMY_CASES, type AutonomyCaseId, type AutonomyCases } from './autonomy-setting.ts'
 import type { PlanUnit, PlanWait } from './plan-projet.ts'
-import { activeRun, isReportValidated, addedCount, asanaChange, asList, AUTO_CHOICES_MAX, formText, choiceRoom, clip, clone, countTickets, currentPhase, type Effects, hasBeenAuto, hasGroupReview, hasUnreadableCounts, isAdvisedUnrun, isAllDone, isJudgmentTicket, isoMinute, isSecurityCount, isSecuritySettled, isSecuritySettledFor, isTime, keepChoices, LIMITS, log, noFx, ORIGIN_LABELS, originOf, type Outcome, parseChanges, recordedGroup, reviewTimeOf, sameTicket, sentGroupOf, setStep, shownGroupId, shownGroupName, type StatusChange, statusLine, str, TEXT_MAX, TICKET_STATUSES, unreadableCounts, BUGS_REFUSED, bugsText, isBugCount, BUGS_MAX } from './basics.ts'
+import { activeRun, isReportValidated, addedCount, asanaChange, asList, AUTO_CHOICES_MAX, formText, choiceRoom, clip, clone, countTickets, currentPhase, type Effects, hasBeenAuto, hasGroupReview, hasUnreadableCounts, isAdvisedUnrun, isAllDone, isJudgmentTicket, isoMinute, isSecurityCount, isSecuritySettled, isSecuritySettledFor, isTime, keepChoices, LIMITS, log, noFx, ORIGIN_LABELS, originOf, type Outcome, parseChanges, recordedGroup, reviewTimeOf, sameTicket, sentGroupOf, setStep, shownGroupId, shownGroupName, type StatusChange, statusLine, str, TEXT_MAX, TICKET_STATUSES, unreadableCounts, BUGS_REFUSED, bugsText, isBugCount, BUGS_MAX, isAwayGroup, isReopened, mayBeReopened, reopenStateOf, workingLink } from './basics.ts'
 import { type GroupRelay, workerRefsText, experienceChoiceNotice, ignoredOrigins, inForce, isRelay, parseMainRef, isSameRelayedChoice, keepDecisions, refusedRelayText, relayForGroup, relayedDecisions, REPORT_MAX, relayedReportsText, relayedSentence, reportedDecisions, reportedWithdrawals, sameChoice } from './relay.ts'
-import { CLOSE_STATES, nextSendOf, sendsOf, closingOf, closingReason, closingWhy, confidedIds, earlierOf, groupSendSeq, hasLaunchedLinked, holdsItemsSession, inFlightWhy, isClosedLink, isHoldingGroup, isItemsCloseCandidate, isKeptGroup, isResentInFlight, isRetried, isRetriedSince, isSentGroup, isAwaitingSession, keepClosings, keepSendNames, keepSessions, linkedInFlight, previousSecurityText, returnGroups, returnedLink, sendGroups, touchedLink, withCloseAsked, withClosing, withEarlierClosing, withItems, withoutLink, keptGroupFields } from './link.ts'
+import { CLOSE_STATES, nextSendOf, sendsOf, closingOf, closingReason, closingWhy, confidedIds, earlierOf, groupSendSeq, hasLaunchedLinked, holdsItemsSession, inFlightWhy, isClosedLink, isHoldingGroup, isItemsCloseCandidate, isKeptGroup, isResentInFlight, isRetried, isRetriedSince, isSentGroup, isAwaitingSession, keepClosings, keepReopened, keepSendNames, keepSessions, linkedInFlight, clampedReopen, reopenGroups, previousSecurityText, returnGroups, returnedLink, sendGroups, touchedLink, withCloseAsked, withClosing, withEarlierClosing, withItems, withoutLink, keptGroupFields } from './link.ts'
 
 export const emptyBoard = (root: string, name: string): Board => ({ v: 1, root, name, runs: [], activeId: null })
 
@@ -172,7 +172,7 @@ export const suggestionsFor = (run: Run, opts: SuggestOpts = {}): Suggestions =>
   // Livrer (ou en rendre compte) avant d'avoir fini les tickets n'a pas de sens : tout attend le dernier.
   const t = countTickets(run.tickets)
   // Un groupe encore confié à un worker n'est pas fini ici, même ses tickets relayés faits (affichage).
-  const isUnfinished = (t.total > t.done || (run.groups ?? []).some(g => g.linked !== undefined)) && SKILLS[phase.skill]?.hasTickets === true
+  const isUnfinished = (t.total > t.done || (run.groups ?? []).some(isAwayGroup)) && SKILLS[phase.skill]?.hasTickets === true
   // Un groupe fini attend sa revue (/code-review) ; la livraison attend qu'elles soient toutes faites.
   const isReviewDue = SKILLS[phase.skill]?.hasTickets === true && needsReview(run)
   // Un compte rendu ouvert attend la validation de la personne : pas de livraison avant.
@@ -272,7 +272,7 @@ export const nextLaunchFor = (run: Run, outside?: ReadonlyMap<string, readonly O
   // Retenus par une autre mission : rien ne part, la suite attend que le groupe attendu soit clos (ou un forçage).
   const retained = declared.filter(g => g.waitsElsewhere.length > 0)
   if (retained.length > 0) return { kind: 'held', groups: retained.map(g => g.group.id), holds: retained.flatMap(g => g.waitsElsewhere) }
-  const unreviewed = (run.groups ?? []).filter(g => g.linked === undefined && awaitsReview(run, g))
+  const unreviewed = (run.groups ?? []).filter(g => !isAwayGroup(g) && awaitsReview(run, g))
   if (unreviewed.length > 0 && run.tickets.every(t => t.status === 'done')) return { kind: 'review', groups: unreviewed.map(g => g.id) }
   return null
 }
@@ -426,6 +426,7 @@ export const flowCallLabel = (input: unknown): string => {
   if (answered > 0) parts.push(counted(answered, 'question répondue', 'questions répondues'))
   if (list('reviewed').length > 0) parts.push(`relu ${list('reviewed').map(str).filter(Boolean).join(', ')}`)
   if (list('returned').length > 0) parts.push(`rendu ${list('returned').map(str).filter(Boolean).join(', ')}`)
+  if (list('reopened').length > 0) parts.push(`reparti ${list('reopened').map(str).filter(Boolean).join(', ')}`)
   if (str(at.note)) parts.push('note')
   if (at.complete === true) parts.push('phase terminée')
   return clip(['flow-board', ...parts].join(' · '), 120)
@@ -719,7 +720,7 @@ export const commandArgsOf = (run: Run | null, skill: string): string => {
   const isSensitive =
     groups.length === 0
       ? run.tickets.some(isSensitiveTicket)
-      : groups.some(g => g.linked === undefined && awaitsReview(run, g) && isSensitiveGroup(run, g))
+      : groups.some(g => !isAwayGroup(g) && awaitsReview(run, g) && isSensitiveGroup(run, g))
   return reviewArgs(isSensitive)
 }
 
@@ -841,8 +842,8 @@ const withoutMark = (check: SecurityCheck): SecurityCheck => {
 /** Un groupe fini n'a pas encore eu sa revue ; sans groupes, le lot à relire et pas dispensé. */
 export const needsReview = (run: Run): boolean => {
   const groups = run.groups ?? []
-  // Un groupe encore confié n'est pas fini ici, même ses tickets relayés faits.
-  if (groups.length > 0) return groups.some(g => g.linked === undefined && awaitsReview(run, g))
+  // Un groupe encore confié, ou reparti chez son worker, n'est pas fini ici, même ses tickets relayés faits.
+  if (groups.length > 0) return groups.some(g => !isAwayGroup(g) && awaitsReview(run, g))
   return isLotToReview(run) && !isLotReviewEnough(run)
 }
 
@@ -924,8 +925,8 @@ const markSecured = (run: Run, now: number): string[] => {
     return []
   }
   const queue = run.queue ?? []
-  // Jamais un groupe en vol : son envoi en cours n'est pas encore fusionné, ni rendu.
-  const finished = groups.filter(g => g.linked === undefined && g.security?.ranAt === undefined && isGroupDone(run, g))
+  // Jamais un groupe en vol : son envoi en cours n'est pas encore fusionné, ni rendu ; ni un groupe reparti chez son worker.
+  const finished = groups.filter(g => !isAwayGroup(g) && g.security?.ranAt === undefined && isGroupDone(run, g))
   // Un groupe sans logique ni zone sensible, sans avis, n'a pas de revue de sécurité : il n'est visé
   // que s'il est le seul fini (sinon des comptes jamais envoyés retiendraient sa fermeture).
   const needed = finished.filter(g => !(g.security === undefined && isNoLogicGroup(run, g)))
@@ -2070,8 +2071,8 @@ export const applyReport = (
   board: Board,
   input: Readonly<Record<string, unknown>>,
   now: number,
-  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; delegateTitle?: string; fableFirst?: FableFirst; relay?: unknown; seenReports?: ReadonlySet<string>; isRepo?: boolean; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; isRelayWhole?: boolean; managerReach?: ManagerReach; relayDir?: string; workerVerdicts?: ReadonlyMap<string, Liveness> } = {},
-): { board: Board; fx: Effects; text: string } => {
+  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; delegateTitle?: string; fableFirst?: FableFirst; relay?: unknown; seenReports?: ReadonlySet<string>; seenClosings?: ReadonlyMap<string, string>; isRepo?: boolean; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; isRelayWhole?: boolean; managerReach?: ManagerReach; relayDir?: string | null; workerVerdicts?: ReadonlyMap<string, Liveness>; holds?: HoldsHere; facts?: ReportFactsInput | null } = {},
+): { board: Board; fx: Effects; text: string; closingShown?: ReadonlyMap<string, string> } => {
   const untitled = untitledStepRefusal(board, input)
   if (untitled !== '') return { board, fx: noFx(), text: untitled }
   const out = reportOnce(board, input, now, opts)
@@ -2081,11 +2082,45 @@ export const applyReport = (
   const relay = run && isRelay(opts.relay, run.id) ? opts.relay : null
   // Le dossier du relais, absolu quand le mod connaît celui de Claude : les chemins des comptes rendus sont les siens.
   const reports = run ? relayedReportsText(run, relay, opts.seenReports, opts.relayDir) : ''
-  // Puis les groupes rendus à fermer, et ce qui manque aux autres.
-  const closing = run ? closingText(run, relay, opts.isRepo !== false, opts.security, opts.isRelayWhole !== false, opts.relayDir) : ''
+  // Puis les groupes rendus à fermer, et ce qui manque aux autres ; le bloc « Close now » du lien du moment d'un groupe,
+  // déjà donné sans changement depuis (`seenClosings`), se réduit à une ligne, et `closingShown` dit à la discussion
+  // ceux que cette réponse porte.
+  const closingShown = new Map<string, string>()
+  const closing = run ? closingText(run, relay, opts.isRepo !== false, opts.security, opts.isRelayWhole !== false, opts.relayDir, opts.seenClosings, closingShown) : ''
   // Enfin les rappels : un ticket fait ici sans revue envoyée, et les tickets bloqués.
   const reminders = run ? `${unreviewedDoneText(activeRun(board), run, input)}${blockedText(run)}` : ''
-  return reports || closing || reminders ? { ...out, text: `${out.text}${reports}${closing}${reminders}` } : out
+  // Et ce qui retient ses groupes dans d'autres missions, calculé par la discussion (`holdsHere`) sur le board d'après
+  // l'appel : un plan de groupes envoyé par cet appel a déjà ses retenues.
+  const held = run && opts.holds ? outsideHoldsText(opts.holds.list(out.board), opts.holds.isPlanUnread) : ''
+  const shownOut = closingShown.size > 0 ? { closingShown } : {}
+  return reports || closing || reminders || held ? { ...out, text: `${out.text}${reports}${closing}${reminders}${held}`, ...shownOut } : out
+}
+
+/**
+ * Les retenues de la mission active, relevées par la discussion qui la porte : `list` les calcule sur le board
+ * qu'on lui donne (celui d'après l'appel) ; `isPlanUnread`, le fichier de coordination illisible (seules les
+ * retenues de fichier et de ressource y sont alors).
+ */
+export type HoldsHere = { list: (board: Board) => readonly OutsideHold[]; isPlanUnread: boolean }
+
+/** Les retenues nommées une par une dans la réponse de l'outil, au plus. */
+const HOLDS_NAMED = 5
+
+/** Une unité d'une retenue, dans la réponse de l'outil : « group A », ou « the lot » pour un lot sans groupes. */
+const holdUnitEn = (key: string): string => (key === LOT_KEY ? 'the lot' : `group ${shownGroupId(key)}`)
+
+/**
+ * La ligne de la réponse de l'outil qui nomme ce qui retient les groupes de la mission dans d'autres missions :
+ * pour chaque retenue, le groupe retenu, celui qu'il attend, le titre de sa mission et ce qu'ils partagent (titre
+ * et fichier neutralisés comme les autres textes relus d'une réponse) ; `HOLDS_NAMED` au plus, puis « and N more ».
+ * Vide sans retenue : la réponse ne change pas d'un signe.
+ */
+const outsideHoldsText = (holds: readonly OutsideHold[], isPlanUnread: boolean): string => {
+  if (holds.length === 0) return ''
+  const named = holds.slice(0, HOLDS_NAMED).map(h => `${holdUnitEn(h.held)} waits for ${holdUnitEn(h.group)} of «${shownText(clip(h.title, 60))}» (${h.on === 'plan' ? 'project plan' : `${h.on} ${shownText(clip(h.shared, 60))}`})`)
+  const more = holds.length > HOLDS_NAMED ? ` and ${holds.length - HOLDS_NAMED} more` : ''
+  const unread = isPlanUnread ? ' (the coordination file could not be read: only the file and resource holds are named)' : ''
+  return ` · Held by other missions: ${named.join('; ')}${more}${unread}.`
 }
 
 /**
@@ -2122,7 +2157,7 @@ const reportOnce = (
   board: Board,
   input: Readonly<Record<string, unknown>>,
   now: number,
-  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; delegateTitle?: string; fableFirst?: FableFirst; relay?: unknown; seenReports?: ReadonlySet<string>; isRepo?: boolean; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; managerReach?: ManagerReach; workerVerdicts?: ReadonlyMap<string, Liveness> },
+  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; delegateTitle?: string; fableFirst?: FableFirst; relay?: unknown; seenReports?: ReadonlySet<string>; isRepo?: boolean; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; managerReach?: ManagerReach; workerVerdicts?: ReadonlyMap<string, Liveness>; facts?: ReportFactsInput | null },
 ): { board: Board; fx: Effects; text: string } => {
   // Un worker qui travaille pour un groupe d'une mission restée ailleurs : rien ne s'écrit ici.
   const delegateId = str(input.delegate)
@@ -2211,7 +2246,9 @@ export const groupProgress = (run: Run, g: TicketGroup, relay: GroupRelay | null
  * null. Pour l'affichage seulement : rien de ce qui décide ne le lit.
  */
 export const linkedGroupProgress = (run: Run, g: TicketGroup, relay: Relay | null | undefined): { done: number; total: number; relayed: GroupRelay | null } => {
-  const relayed = g.linked ? relayForGroup(relay, g, run.groups, g.linked, Infinity, attachedIdsOf(run, g)) : null
+  // Un groupe reparti chez son worker (`workingLink`) : l'avancement que ce worker relaie.
+  const link = workingLink(g)
+  const relayed = link ? relayForGroup(relay, g, run.groups, link, Infinity, attachedIdsOf(run, g)) : null
   return { ...groupProgress(run, g, relayed), relayed }
 }
 
@@ -2378,7 +2415,9 @@ const delegatedReportText = (board: Board, input: Readonly<Record<string, unknow
   const sentence = relayedSentence(input)
   // Un worker ne déclare pas de question bloquante : le manager la déclare.
   const waiting = input.waiting !== undefined ? ' · "waiting" is not recorded in a worker: send your question to the manager by SendMessage, which declares it there.' : ''
-  return sentence === '' ? `${delegateText(board, reach)}${refusedRelayText(input)}${waiting}` : `${sentence} ${reachLine(board, reach)}${refusedRelayText(input)}${waiting}`
+  // Le renvoi d'un groupe chez son worker ne s'écrit que dans la discussion qui tient la mission.
+  const reopened = input.reopened !== undefined ? ' · "reopened": refused in a worker, only the discussion that leads the mission marks a group back in its worker; nothing changed.' : ''
+  return sentence === '' ? `${delegateText(board, reach)}${refusedRelayText(input)}${waiting}${reopened}` : `${sentence} ${reachLine(board, reach)}${refusedRelayText(input)}${waiting}${reopened}`
 }
 
 /**
@@ -2466,12 +2505,24 @@ const fableMarkOf = (prior: Board['delegate'], runId: string, model: unknown, fi
   return { ...(kept ? { model: kept } : {}), text: `${refused}${ignored}${fable}` }
 }
 
+/**
+ * Dans chaque réponse de l'outil du manager : les groupes dont la marque « reparti chez son worker » est abîmée (un
+ * doute, `reopenStateOf`), comment ils sont lus, et les deux gestes qui la lèvent ; vide sans doute. Sans elle, un doute
+ * retenait le compte rendu sans rien dire.
+ */
+const reopenDoubtText = (run: Run): string => {
+  const ids = (run.groups ?? []).filter(g => reopenStateOf(g) === 'doubt').map(g => g.id)
+  if (ids.length === 0) return ''
+  const json = ids.map(asciiJson).join(', ')
+  return ` · reopened: ${ids.length > 1 ? `groups ${ids.map(shownGroupId).join(', ')} have` : `group ${shownGroupId(ids[0]!)} has`} an unreadable reopened mark (a value that is not a date): counted as still in its worker (not finished, no pause, no report) but not for closing nor silence; send {"returned": [${json}]} once its worker is done, or {"reopened": [${json}]} if you sent it back`
+}
+
 /** Un appel de l'outil `flow` sur la mission active ici : titre, étape, éléments, tickets, note, fin de phase. */
 const reportHere = (
   board: Board,
   input: Readonly<Record<string, unknown>>,
   now: number,
-  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; relay?: unknown; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; workerVerdicts?: ReadonlyMap<string, Liveness> } = {},
+  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; relay?: unknown; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; workerVerdicts?: ReadonlyMap<string, Liveness>; facts?: ReportFactsInput | null } = {},
 ): { board: Board; fx: Effects; text: string } => {
   const b = clone(board)
   const fx = noFx()
@@ -2518,7 +2569,12 @@ const reportHere = (
   }
 
   const stepId = str(input.step)
-  if (stepId) {
+  // `{"step": "facts"}` pendant le compte rendu (détour compris) : les faits redemandés après une compaction. Une
+  // étape d'après déjà atteinte (la rédaction, la validation) ne recule pas : seule la réponse change (`factsText`).
+  const isFactsAsk = stepId === 'facts' && phase.skill === 'compte-rendu'
+  const factsAt = phase.steps.findIndex(s => s.id === 'facts')
+  const isFactsPassed = isFactsAsk && factsAt >= 0 && phase.steps.slice(factsAt + 1).some(s => s.status === 'active' || s.status === 'done')
+  if (stepId && !isFactsPassed) {
     addSkillStep(target, stepId)
     const isOnTarget = setStep(target, stepId, now, true)
     if (!isOnTarget && detour) setStep(phase, stepId, now, true)
@@ -2721,7 +2777,7 @@ const reportHere = (
     log(run, now, '▦', `Plan : ${parsed.groups.map(g => `${g.id} (${g.tickets.length})`).join(', ')}`, 'accent')
     if (omitted.length > 0) {
       const why = (g: TicketGroup) =>
-        g.linked !== undefined ? 'in flight' : g.delegated === undefined ? 'send cancelled, its number kept' : isClosedLink(g.delegated) ? 'returned and closed' : 'returned, not closed'
+        g.linked !== undefined ? 'in flight' : g.delegated === undefined ? 'send cancelled, its number kept' : isClosedLink(g.delegated) ? 'returned and closed' : mayBeReopened(g) ? 'reopened in its worker' : 'returned, not closed'
       log(run, now, '!', `Groupes gardés hors du nouveau plan, déjà confiés à un worker : ${omitted.map(g => g.id).join(', ')}`, 'warn')
       groupText += ` · groups: kept at the end of the plan, as they were sent to a worker: ${omitted.map(g => `${shownGroupId(g.id)} (${why(g)})`).join(', ')}`
     }
@@ -2755,9 +2811,24 @@ const reportHere = (
   if (input.returned !== undefined) {
     const back = returnGroups(run, input.returned, now, opts.relay)
     if (back.unknown.length > 0) returnText = ` · returned: no group in a worker among ${back.unknown.join(', ')}`
+    // Rendu de nouveau, après un renvoi chez son worker (`reopened`) : hors de `returned`, rien d'autre ne le touche ici
+    // (ni la marque de sécurité, ni les rappels de revue), comme rien n'a été relu au relais.
+    if (back.again.length > 0)
+      returnText += ` · returned: ${back.again.length > 1 ? `groups ${back.again.map(shownGroupId).join(', ')}` : `group ${shownGroupId(back.again[0])}`} back again from the worker it was reopened in: the reopened mark is lifted; its relay is not read again and no review count changes (its return count and send number stay); send the findings of the fix done there in "review" if not sent yet, and the choices that worker declared since in "decided"`
     returned.push(...back.back)
     // L'avis « conseillée » relayé par le worker, reçu ici alors que la revue est désactivée : sa marque.
     for (const g of run.groups ?? []) if (back.back.includes(g.id)) g.security = markSecurityOff(g.security, opts.security, now)
+  }
+
+  // Les groupes rendus que le manager renvoie chez le même worker (après `returned` : rendu puis renvoyé dans un même appel, il est reparti).
+  let reopenText = ''
+  if (input.reopened !== undefined) {
+    const r = reopenGroups(run, input.reopened, now)
+    const ids = (list: readonly string[]) => (list.length > 1 ? `groups ${list.map(shownGroupId).join(', ')}` : `group ${shownGroupId(list[0])}`)
+    if (r.marked.length > 0)
+      reopenText += ` · reopened: ${ids(r.marked)} marked back in ${r.marked.length > 1 ? 'their workers' : 'its worker'}: shown in progress; not finished, not closed, not relaunched by the auto, and no report sent while it works. When it comes back, send {"returned": [${r.marked.map(asciiJson).join(', ')}]} with its tickets' statuses in "set": its relay is not read again then, so send the findings of its fix in "review"`
+    if (r.kept.length > 0) reopenText += ` · reopened: ${r.kept.map(k => `group ${shownGroupId(k.id)} already back in its worker since ${isoMinute(k.at)} UTC`).join('; ')}: nothing changed`
+    if (r.refused.length > 0) reopenText += ` · reopened: refused for ${r.refused.join(', ')}; nothing changed for ${r.refused.length > 1 ? 'them' : 'it'}`
   }
 
   // Des groupes finis relus ailleurs (leur worker, après leur retour) : la revue vaut ici.
@@ -3017,6 +3088,10 @@ const reportHere = (
   // Un groupe fini n'est pas la fin de la phase : elle reste ouverte tant que des tickets du lot le sont.
   const stillOpen = run.tickets.filter(t => t.status !== 'done')
   const isTicketGate = input.complete === true && !detour && phase.skill === 'implement' && stillOpen.length > 0
+  // Un groupe reparti chez son worker (doute compris) n'est pas fini : l'Implémentation attend son retour. Le même cas
+  // pour un groupe en vol ne change pas ici.
+  const reopenedAway = !detour && phase.skill === 'implement' ? (run.groups ?? []).filter(mayBeReopened).map(g => g.id) : []
+  const isReopenGate = input.complete === true && !isTicketGate && reopenedAway.length > 0
   // « Version et push » est une seule phase : la fin de /project:version n'en est que la moitié.
   const isPushGate = input.complete === true && !detour && phase.skill === 'project:version' && !isPushed(phase)
   // Des pistes confiées à un worker et pas encore rendues : la phase attend sa note de fin.
@@ -3026,7 +3101,7 @@ const reportHere = (
   const isClosingGate = input.complete === true && !detour && (isItemsCloseCandidate(phase) || phase.linked?.closing?.state === 'app')
   const isLinkedGate = input.complete === true && (inFlight.length > 0 || backToChoice > 0 || isClosingGate)
   let completeText = ''
-  if (input.complete === true && !isReportGate && !isTicketGate && !isPushGate && !isLinkedGate) {
+  if (input.complete === true && !isReportGate && !isTicketGate && !isReopenGate && !isPushGate && !isLinkedGate) {
     if (detour) {
       finishDetour(detour, now)
       log(run, now, '✓', `Détour terminé : ${def.label}`, 'ok')
@@ -3081,6 +3156,8 @@ const reportHere = (
     ? ' · the report is validated by the user from the dashboard (✓ Valider le rapport), not by you: wait for it'
     : isTicketGate
       ? ` · not finished: ${stillOpen.length} ticket(s) of the lot still open (${stillOpen.slice(0, 4).map(t => t.name).join('; ')}${stillOpen.length > 4 ? '…' : ''}). A finished group is not the end of the phase: tell the user to launch the next group from the dashboard, in its worker (↗ Worker), not /flow-board:compte-rendu nor the delivery`
+      : isReopenGate
+        ? ` · not finished: ${reopenedAway.length > 1 ? `groups ${reopenedAway.map(shownGroupId).join(', ')} are` : `group ${shownGroupId(reopenedAway[0]!)} is`} back in ${reopenedAway.length > 1 ? 'their workers' : 'its worker'} (reopened): the phase stays open until ${reopenedAway.length > 1 ? 'they come' : 'it comes'} back. Once its worker is done, check its work and send {"returned": [${reopenedAway.map(asciiJson).join(', ')}]} with its tickets' statuses in "set", then complete`
       : isPushGate
         ? ' · version done; the phase stays open until /project:push, which the user runs: tell them to run it, or to close the mission from the dashboard (✓ Clore la mission) if they deliver no further'
         : isLinkedGate
@@ -3103,7 +3180,11 @@ const reportHere = (
   // Au manager seulement : l'adresse gardée du worker de chaque groupe confié, sans ListAgents avant chaque message, avec
   // le signal de vie de sa session lu avant l'appel (`workerRefVerdicts`).
   const refsText = b.delegate ? '' : workerRefsText(run, opts.relay, opts.workerVerdicts)
-  return { board: b, fx, text: `${summaryOf(run)}${namedText}${fixText}${removeText}${itemsText}${externalText}${groupText}${wavesText}${returnText}${reviewedText}${reviewReply}${securityReply}${closedText}${gateText}${completeText}${linkedText}${withdrawnText}${decidedText}${waitingText}${refsText}` }
+  // Le bloc des faits redemandé pendant la phase du compte rendu (après une compaction, détour compris), recalculé
+  // sur la mission d'après l'appel : le même que celui du chargement du skill (`reportFactsBlock`).
+  const facts = isFactsAsk && opts.facts ? opts.facts : null
+  const factsText = facts ? `\n${reportFactsBlock(run, facts.failedAgents, facts.decidedFile, opts.security, facts.relay).join('\n')}` : ''
+  return { board: b, fx, text: `${summaryOf(run)}${namedText}${fixText}${removeText}${itemsText}${externalText}${groupText}${wavesText}${returnText}${reopenText}${reopenDoubtText(run)}${reviewedText}${reviewReply}${securityReply}${closedText}${gateText}${completeText}${linkedText}${withdrawnText}${decidedText}${waitingText}${refsText}${factsText}` }
 }
 
 // ─── Groupes confiés à des workers ─────────────────────────────────
@@ -3142,7 +3223,8 @@ export const startLinkedGroups = (board: Board, ids: readonly string[], now: num
  */
 export const askCloseLinkedGroup = (board: Board, id: string, now: number): Outcome => {
   const was = activeRun(board)?.groups?.find(g => g.id === id)
-  if (!was?.delegated || was.delegated.closing?.state !== 'stopped' || (was.delegated.closeAskedAt ?? 0) > was.delegated.closing.at) return null
+  // Reparti chez son worker : sa session travaille, la fermeture attend son retour.
+  if (!was?.delegated || was.delegated.closing?.state !== 'stopped' || (was.delegated.closeAskedAt ?? 0) > was.delegated.closing.at || isReopened(was)) return null
   // Un ticket que le plan lui rattache est encore ouvert : la fermeture attend, même relancée d'un ancien rendu du panneau.
   if (openAttachedOf(activeRun(board)!, was).length > 0) return null
   const b = clone(board)
@@ -3250,12 +3332,13 @@ const isReportedSinceKept = (run: Run, g: TicketGroup, link: { at: number; seq?:
   reportAt !== undefined && isKeptForReport(run, { kind: 'group', id: g.id, name: g.name }, link.seq, link.closing, link)
 
 /**
- * Un groupe rendu, relu, à la sécurité tranchée, sans fermeture en cours : candidat à la fermeture. `isRelayWhole` : la
+ * Un groupe rendu, relu, à la sécurité tranchée, sans fermeture en cours et pas reparti chez son worker (`isReopened`) : candidat à la fermeture. `isRelayWhole` : la
  * même lecture du relais que la procédure (`groupReportOf`), pour qu'un dépôt du manager compté ici le soit aussi là.
  */
 export const isCloseCandidate = (run: Run, g: TicketGroup, relay: Relay | null = null, review: SecurityReview = 'on', isRelayWhole = true): boolean => {
   const link = g.delegated
-  if (!link || typeof link !== 'object' || g.linked !== undefined || !isGroupDone(run, g) || closeMissing(run, g, review).length > 0 || isStillActive(relay, g, run.groups)) return false
+  // Reparti chez son worker (sûrement : un doute ne change rien à la fermeture) : il travaille, rien ne se ferme.
+  if (!link || typeof link !== 'object' || g.linked !== undefined || isReopened(g) || !isGroupDone(run, g) || closeMissing(run, g, review).length > 0 || isStillActive(relay, g, run.groups)) return false
   // Une fermeture relue hors forme (null, un autre type) n'est ni à faire ni relancée.
   return (
     link.closing === undefined ||
@@ -3264,7 +3347,7 @@ export const isCloseCandidate = (run: Run, g: TicketGroup, relay: Relay | null =
 }
 
 /** Ce que la réponse de l'outil ajoute, dans la discussion de la mission : les groupes à fermer, et ce qui manque aux autres. */
-export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, review: SecurityReview = 'on', isRelayWhole = true, relayDir: string | undefined = undefined): string => {
+export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, review: SecurityReview = 'on', isRelayWhole = true, relayDir: string | null | undefined = undefined, seen: ReadonlyMap<string, string> | undefined = undefined, shown: Map<string, string> | undefined = undefined): string => {
   const parts: string[] = []
   // Une session archivée dans l'app : son worktree se retire par la procédure, sans git il n'y en a pas.
   const archived = (procedure: string) =>
@@ -3301,13 +3384,14 @@ export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, revi
       if (prev.closing?.state === 'app') {
         parts.push(` · To archive in the app: ${name}${closingWhy(prev.closing.why)}; ${archived(procedure)} ${closedHint(target, key)}`)
       } else if ((prev.closing === undefined || retried || isReportedSinceKept(run, g, prev, prevReportAt)) && !isStillActive(relay, g, run.groups, prev, nextSend(prev.at))) {
-        parts.push(
-          ` · Close now: ${name}: its work came back with its group, a new session took its place. Only in the discussion that leads the mission, never in a worker (a bug-diagnosis session that resumed the mission included: there, ignore this section). The new session of the group may work in a worktree of the same name: the worktree to close is the one of this previous session only, found by its branch and its session's cwd; if that worktree is the new session's (its cwd, or the new session's branch), stop the closing and tell the user. ${procedure} ${closedHint(target, key)}`,
-        )
+        const block = ` · Close now: ${name}: its work came back with its group, a new session took its place. Only in the discussion that leads the mission, never in a worker (a bug-diagnosis session that resumed the mission included: there, ignore this section). The new session of the group may work in a worktree of the same name: the worktree to close is the one of this previous session only, found by its branch and its session's cwd; if that worktree is the new session's (its cwd, or the new session's branch), stop the closing and tell the user. ${procedure} ${closedHint(target, key)}`
+        // Toujours entier : le geste du rappel (« stopped » puis « ↻ Relancer la fermeture ») ne relance pas un envoi
+        // précédent (`askCloseLinkedGroup` ne lit que le lien du moment).
+        parts.push(block)
       }
     }
-    // Confié de nouveau : sa nouvelle session travaille, rien d'autre à fermer ni à réclamer.
-    if (!link || g.linked !== undefined || link.closing?.state === 'closed') continue
+    // Confié de nouveau, ou reparti chez son worker : sa session travaille, rien d'autre à fermer ni à réclamer.
+    if (!link || g.linked !== undefined || isReopened(g) || link.closing?.state === 'closed') continue
     if (!hasSendName(g.id, link.seq, link) && (link.closing?.state === 'app' || isCloseCandidate(run, g, relay, review, isRelayWhole))) {
       const target = { kind: 'group', id: g.id, name: g.name } as const
       parts.push(` · Do not close: ${closingProcedure({ run, target, isRepo, hasReport: false, ...(link.seq !== undefined ? { seq: link.seq } : {}), send: link })} ${closedHint(target, undefined, link)}`)
@@ -3336,9 +3420,9 @@ export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, revi
     }
     if (isCloseCandidate(run, g, relay, review, isRelayWhole)) {
       const procedure = closingProcedure({ run, target: { kind: 'group', id: g.id, name: g.name }, isRepo, ...(link.session ? { session: link.session } : {}), ...(link.seq !== undefined ? { seq: link.seq } : {}), hasReport, isReportByManager, noted: link.closing, send: link, ...(relayDir !== undefined ? { relayDir } : {}) })
-      parts.push(
-        ` · Close now: ${name} is closed (returned, reviewed, security settled). Only in the discussion that leads the mission, never in a worker (a bug-diagnosis session that resumed the mission included: there, ignore this section). ${procedure} ${closedHint({ kind: 'group', id: g.id, name: g.name })}`,
-      )
+      const block = ` · Close now: ${name} is closed (returned, reviewed, security settled). Only in the discussion that leads the mission, never in a worker (a bug-diagnosis session that resumed the mission included: there, ignore this section). ${procedure} ${closedHint({ kind: 'group', id: g.id, name: g.name })}`
+      const relayed = relayForGroup(relay, g, run.groups, link, Infinity)
+      parts.push(closingOrReminder(block, closingKey(run.id, g.id, link.at), closingFingerprint(block, relayed, link), closingReminder(name, g.id), seen, shown))
       continue
     }
     // Une fermeture arrêtée ne se repropose pas à chaque appel ; relancée, elle dit ce qui manque encore.
@@ -3437,6 +3521,8 @@ const applyClosed = (run: Run, value: unknown, now: number, root: string, review
     if (!g) refused.push(`${id ? shownGroupId(e.group) : '?'} (unknown group)`)
     else if (!g.delegated) refused.push(`${shownGroupId(g.id)} (not returned by a worker)`)
     else if (!CLOSE_STATES.includes(state)) refused.push(`${shownGroupId(g.id)} (state must be closed, app or stopped)`)
+    // Reparti chez son worker : sa session travaille, elle ne se ferme ni ne s'archive avant son retour (seul l'arrêt d'une fermeture se note).
+    else if (isReopened(g) && state !== 'stopped') refused.push(`${shownGroupId(g.id)} (back in its worker since it was reopened: it is closed only once it comes back, {"returned": [${asciiJson(g.id)}]})`)
     else if (g.delegated.closing?.state === 'closed' && state !== 'closed') refused.push(`${shownGroupId(g.id)} (already closed: a closed group never goes back)`)
     // Un id hors forme : rien ne se ferme d'ici, seul l'arrêt se note (décision de Mathis du 31/10/2026).
     else if (!isGroupId(g.id) && state !== 'stopped') refused.push(`${shownGroupId(g.id)} (its id is out of form: nothing is closed from here, only "stopped" is noted)`)
@@ -3605,7 +3691,10 @@ export const clampFuture = (board: Board, now: number): Board => {
     const h = soundHandoff(r.handoff)
     return h !== undefined && Math.max(h.at, h.byAt ?? 0, h.closedAt ?? 0) > now + 60_000
   }
-  if (isDeletedSound && !isSeatFuture && !board.runs.some(r => isAhead(r) || isClaimAhead(r) || isHandoffAhead(r) || isAutoAhead(r, now) || areTracesAhead(r, now) || isAdviceAhead(r) || isTicketAhead(r) || areExternalsAhead(r) || isReviewAhead(r) || areMarksAhead(r))) return board
+  // Une date de la marque « reparti chez son worker » au-delà de la tolérance : gardée en négatif, puis repassée en
+  // positif une fois dans la tolérance ; lue par sa valeur absolue, pas un doute (`clampedReopen`, `reopenDateOf`).
+  const areReopensAhead = (r: Run) => Array.isArray(r.groups) && r.groups.some(g => clampedReopen(g, now) !== g)
+  if (isDeletedSound && !isSeatFuture && !board.runs.some(r => isAhead(r) || isClaimAhead(r) || isHandoffAhead(r) || isAutoAhead(r, now) || areTracesAhead(r, now) || isAdviceAhead(r) || isTicketAhead(r) || areExternalsAhead(r) || isReviewAhead(r) || areMarksAhead(r) || areReopensAhead(r))) return board
   const b = clone(board)
   if (isSeatFuture) b.coo = soundSeat(board.coo, now)
   // Une trace de suppression datée dans le futur, ou mal formée, tombe à la lecture : jamais appliquée.
@@ -3620,6 +3709,7 @@ export const clampFuture = (board: Board, now: number): Board => {
       r.handoff = { at: at(h.at), from: h.from, ...(h.by !== undefined ? { by: h.by, byAt: at(h.byAt!) } : {}), ...(h.closedAt !== undefined ? { closedAt: at(h.closedAt) } : {}) }
     }
     if (isAdviceAhead(r)) r.security = { ...r.security, at: 0 }
+    if (areReopensAhead(r)) r.groups = r.groups!.map(g => clampedReopen(g, now))
     // Une marque « revue désactivée » datée au-delà de la tolérance (horloge en avance) tombe : elle pourrait
     // dater une fermeture faite revue réactivée ; sans elle, l'avis redevient dû tant que la lecture ne dit pas « off ».
     if (isMarkAhead(r.security, now)) r.security = withoutMark(r.security!)
@@ -4890,7 +4980,8 @@ export const withdrawOpposition = (board: Board, runId: string, id: string, now:
  * Une action que l'auto peut envoyer : sa clé, ce qu'elle est en mots, ce qu'elle bloque ; la commande
  * d'une phase (ou `/code-review` d'un lot sans groupes), ou un texte : les groupes d'une vague confiés à
  * leurs workers, la revue d'un groupe rendu, sa revue de sécurité (celle du lot, groupe « lot »), la demande de
- * l'avis de sécurité d'un lot d'un seul ticket (`advice`, `lotAdviceText`) ; ou la compaction d'après un découpage (`/compact`, lancée par le mod, sans texte).
+ * l'avis de sécurité d'un lot d'un seul ticket (`advice`, `lotAdviceText`) ; ou la compaction d'après un découpage, ou de la
+ * fin de la spec avant `/to-tickets` (`/compact`, lancée par le mod, sans texte ; clé `compact:<skill>#<rang>`).
  */
 export type AutoAction = { key: string; what: string; blocks: WaitTarget } & (
   | { kind: 'command'; skill: string }
@@ -5034,7 +5125,7 @@ const isGroupActionPhase = (phase: FlowPhase): boolean => phase.skill === 'imple
  * Ce que l'auto ferait pour les groupes d'une phase à tickets, la suite des boutons de la ligne d'un
  * groupe et de la carte « Ensuite » : la revue d'un groupe rendu fini qui l'attend (texte de « ◆ Revue
  * du groupe · worker »), puis sa revue de sécurité conseillée et pas encore lancée ; sinon, quand
- * aucun groupe n'est en vol ni rendu fini sans être clos (la vague en cours close), la vague prête (le
+ * aucun groupe n'est en vol, reparti chez son worker, ni rendu fini sans être clos (la vague en cours close), la vague prête (le
  * lot parallèle, ou le seul groupe prêt), sans les groupes bloqués par une question ; `relaunch` : les
  * groupes revenus trop de fois pour repartir seuls, que l'auto ne lance pas (une question les bloque).
  */
@@ -5044,7 +5135,8 @@ export const autoGroupActionOf = (run: Run, outside?: ReadonlyMap<string, readon
   if (!isGroupActionPhase(phase) || run.status !== 'active' || isBlocked(run, { kind: 'phase', id: phase.skill })) return none
   const groups = run.groups ?? []
   if (!groupPlan(run)) return none
-  const finished = groups.filter(x => x.linked === undefined && isGroupDone(run, x) && isGroupId(x.id) && !isBlocked(run, { kind: 'group', id: x.id }))
+  // Ni un groupe en vol, ni un groupe reparti chez son worker (doute compris) : il n'est pas fini.
+  const finished = groups.filter(x => !isAwayGroup(x) && isGroupDone(run, x) && isGroupId(x.id) && !isBlocked(run, { kind: 'group', id: x.id }))
   // Finis ici, sans worker : un seul /code-review les relit tous (« ◆ Revue du groupe »), une fois.
   // Un groupe déjà nommé par une marque de revue n'en reçoit pas d'autre, même si cette revue ne l'a pas marqué relu.
   const here = finished.filter(g => g.delegated === undefined && !isGroupReviewed(run, g) && !isUnitMarked(run, 'review:', hereUnitOf(g)))
@@ -5071,8 +5163,8 @@ export const autoGroupActionOf = (run: Run, outside?: ReadonlyMap<string, readon
     }
   }
   // Une nouvelle vague attend que celle en cours soit close : rien en vol, rien de fini sans être clos.
-  const returned = groups.filter(g => g.linked === undefined && g.delegated !== undefined && isGroupDone(run, g))
-  if (groups.some(g => g.linked !== undefined) || returned.some(g => closeMissing(run, g, review).length > 0)) return none
+  const returned = groups.filter(g => !isAwayGroup(g) && g.delegated !== undefined && isGroupDone(run, g))
+  if (groups.some(isAwayGroup) || returned.some(g => closeMissing(run, g, review).length > 0)) return none
   const rec = nextLaunchFor(run, outside)
   const picked = rec?.kind === 'parallel' ? rec.groups : rec?.kind === 'group' && rec.isDelegable ? [rec.group] : []
   const relaunch: string[] = []
@@ -5273,7 +5365,8 @@ const isUnitsMarked = (run: Run, key: string): boolean => {
 
 /**
  * Un lot à groupes que plus rien ne fait avancer sans un geste de la personne : dans une phase où l'auto
- * agit sur les groupes, rien en vol (`inFlight` : une tâche de fond ; un groupe confié), aucune question
+ * agit sur les groupes, rien en vol (`inFlight` : une tâche de fond ; un groupe confié, ou reparti chez son worker,
+ * doute compris : `isAwayGroup`), aucune question
  * ni marque qui attend, le lot pas clos, et aucune action à envoyer ; et aucune revue lancée dont le
  * résultat n'est pas encore là. Par exemple un groupe relu sans avis de sécurité envoyé, un groupe fini
  * ici avec une revue de sécurité conseillée et pas lancée, un groupe gardé vide après un envoi annulé.
@@ -5283,7 +5376,8 @@ const isUnitsMarked = (run: Run, key: string): boolean => {
 export const isGroupLotStuck = (run: Run, inFlight: boolean, review: SecurityReview = 'on'): boolean => {
   const groups = run.groups ?? []
   if (!isGroupActionPhase(currentPhase(run)) || run.status !== 'active' || groups.length === 0 || !groupPlan(run)) return false
-  if (inFlight || groups.some(g => g.linked !== undefined)) return false
+  // Un groupe reparti chez son worker, doute compris, travaille comme un groupe en vol : l'auto ne s'éteint pas sur lui.
+  if (inFlight || groups.some(isAwayGroup)) return false
   const read = readMarks(run)
   if (read.isDamaged || read.marks.some(m => m.startedAt === undefined) || readWaiting(run).length > 0) return false
   if (isGroupLotOver(run, review)) return false
@@ -5334,7 +5428,7 @@ export const awaitedExternals = (run: Run, inFlight: boolean, outside?: Readonly
     const isAllBlocked = open.length > 0 && open.every(t => openBlockers(run, t).length > 0)
     return isAllBlocked && open.some(t => openBlockers(lifted, t).length === 0) ? tasks : []
   }
-  if (groups.some(g => g.linked !== undefined)) return []
+  if (groups.some(isAwayGroup)) return []
   const now = autoDecision(run, { security: review }, inFlight, outside)
   if (now.kind !== 'none') return []
   // La levée fait avancer le lot : un envoi, ou une relance qu'elle seule ouvre (un groupe revenu deux fois,
@@ -5379,7 +5473,7 @@ export const raiseRelaunchQuestions = (board: Board, units: readonly string[], n
 }
 /**
  * Une implémentation à groupes dont tout est fini : chaque ticket fait, chaque groupe rendu et clos (relu,
- * sécurité tranchée), aucun en vol. Lancés depuis le tableau de bord, ses groupes ne chargent jamais la
+ * sécurité tranchée), aucun en vol ni reparti chez son worker (doute compris). Lancés depuis le tableau de bord, ses groupes ne chargent jamais la
  * consigne de /implement qui fait envoyer `complete` : sa suite (le compte rendu, dont le lancement clôt
  * la phase) part comme celle d'une phase finie.
  */
@@ -5388,7 +5482,8 @@ const isGroupLotOver = (run: Run, review: SecurityReview = 'on'): boolean => {
   const groups = run.groups ?? []
   if (phase.skill !== 'implement' || phase.status !== 'active' || groups.length === 0 || run.tickets.length === 0) return false
   if (!run.tickets.every(t => t.status === 'done')) return false
-  return groups.every(g => g.linked === undefined && closeMissing(run, g, review).length === 0) && nextLaunchFor(run) === null
+  // Un groupe reparti chez son worker (doute compris) n'est pas fini : le compte rendu attend son retour.
+  return groups.every(g => !isAwayGroup(g) && closeMissing(run, g, review).length === 0) && nextLaunchFor(run) === null
 }
 
 /** Ce que l'auto fait à la fin d'un tour : envoyer une action, se mettre en pause, ou rien ; `relaunch` : les questions d'un renvoi de trop à poser d'abord. */
@@ -5433,7 +5528,7 @@ export const autoDecision = (run: Run, opts: SuggestOpts, inFlight: boolean, out
   const isOver = (phase.status === 'done' || isGroupLotOver(run, opts.security)) && run.status === 'active'
   const isEmptyLot = action === null && isOver && emptyLotNext(run, nextCommandSkill(run, opts, outside))?.kind === 'close'
   const held = isEmptyLot ? { note: AUTO_EMPTY_LOT_NOTE } : reportWaits?.closings ? { note: reportWaits.closings } : {}
-  const isAway = inFlight || isHeldElsewhere || (run.groups ?? []).some(g => g.linked !== undefined)
+  const isAway = inFlight || isHeldElsewhere || (run.groups ?? []).some(isAwayGroup)
   const open = readWaiting(run)
   if (!isAway && open.length > 0) {
     const relaunched = open.find(q => q.id.startsWith(RELAUNCH_PREFIX))
@@ -5491,7 +5586,8 @@ export const markAutoSent = (board: Board, action: AutoAction, now: number): Out
 /**
  * Retire la marque d'une action qui n'est pas partie (l'écriture du fichier a raté, ou l'auto s'est
  * éteint entre la relecture et l'envoi), avec une trace datée, comme « ↻ Renvoyer » : la marque a pu
- * déjà s'écrire dans le fichier, et la fusion suivante la ferait revenir, « envoyée » sans l'être.
+ * déjà s'écrire dans le fichier, et la fusion suivante la ferait revenir, « envoyée » sans l'être. La marque d'une
+ * vague différée par un tour ouvert, gardée le temps de ce tour, se retire par `cancelDeferredWave`.
  */
 export const unmarkAutoSent = (board: Board, key: string, now: number): Outcome => {
   const run0 = activeRun(board)
@@ -5499,6 +5595,83 @@ export const unmarkAutoSent = (board: Board, key: string, now: number): Outcome 
   const b = clone(board)
   const run = activeRun(b)!
   retractPending(run, key, now)
+  run.updatedAt = now
+  return { board: b, fx: noFx() }
+}
+
+/**
+ * Une vague de l'auto que la reprise de fin de tour relit (`autoTurn`) : sa mission, la clé et la date de sa marque, la
+ * date du lien que sa note a posé sur ses groupes.
+ */
+export type DeferredWave = { runId: string; key: string; markAt: number; linkedAt: number; groups: readonly string[] }
+
+/**
+ * La marque d'une vague différée par un tour ouvert, reconnue par sa mission, sa clé et sa date : `pending`, elle attend
+ * toujours son démarrage ; `stale`, elle est devenue « envoi resté sans suite » (seul « ↻ Renvoyer » la refait) ; `gone`,
+ * elle n'y est plus (retirée, perdue à une fusion, ou une autre mission est active ici). Une autre marque de la même clé
+ * n'est jamais prise pour elle : quand une autre marque en attente de cette clé y est aussi (une copie fusionnée), l'état
+ * vaut `stale`, laissé au chemin d'avant, sans envoyer ni rien retirer.
+ */
+export const deferredMarkState = (run: Run | null, d: DeferredWave): 'pending' | 'stale' | 'gone' => {
+  if (!run || run.id !== d.runId) return 'gone'
+  const pending = pendingAutoMarks(run).filter(m => m.key === d.key)
+  const mark = pending.find(m => m.at === d.markAt)
+  if (mark === undefined) return 'gone'
+  return mark.staleAt === undefined && pending.length === 1 ? 'pending' : 'stale'
+}
+
+/** Chacun des groupes d'une vague différée garde le lien de sa note (même date) et attend toujours sa session. */
+export const isDeferredWaveLinked = (run: Run, d: DeferredWave): boolean =>
+  d.groups.length > 0 &&
+  d.groups.every(id => {
+    const link = (run.groups ?? []).find(g => g?.id === id)?.linked
+    return link?.at === d.linkedAt && isAwaitingSession(link)
+  })
+
+/**
+ * La vague différée est encore celle que l'auto enverrait, décidée sur sa mission telle qu'avant sa marque et sa note
+ * (cette marque retirée, ses groupes à lancer) : les mêmes groupes, ni plus ni moins. Une question ouverte pendant le
+ * tour sur la phase ou sur un de ses groupes, une retenue entre missions neuve (`outside`), une phase changée ou un
+ * groupe sans ticket ouvert la font donc annuler, comme la décision d'avant ne l'aurait pas envoyée.
+ */
+export const deferredWaveDue = (run: Run, d: DeferredWave, outside?: ReadonlyMap<string, readonly OutsideHold[]>, review: SecurityReview = 'on'): boolean => {
+  const before: Run = {
+    ...run,
+    autoSent: readMarks(run).entries.filter(e => !(e.mark && e.mark.key === d.key && e.mark.at === d.markAt)).map(e => e.raw as AutoMark),
+    groups: (run.groups ?? []).map(g => (d.groups.includes(g.id) ? withoutLink(g) : g)),
+  }
+  // Les gardes que `autoDecision` pose avant la décision des groupes : une autre marque en attente, un groupe ouvert hors forme.
+  if (readMarks(before).isDamaged || readMarks(before).marks.some(m => m.startedAt === undefined) || hasUnsafeOpenGroup(before, review)) return false
+  const action = autoGroupActionOf(before, outside, review).action
+  return action?.kind === 'groups' && action.groups.length === d.groups.length && d.groups.every(id => action.groups.includes(id))
+}
+
+/**
+ * Annule une vague différée comme avant, sur sa mission (`runId`), active ici ou non (une autre mission ouverte pendant
+ * le tour) : sa seule marque (cette clé et cette date, encore en attente) se retire, avec une trace datée juste après
+ * elle (une marque de même clé posée plus tard n'est pas touchée), et chacun de ses groupes encore lié par sa note
+ * (même date, sans session) redevient à lancer, une ligne au journal par groupe ; le compteur des envois n'est pas
+ * touché (numéro gardé). Une marque devenue « envoi resté sans suite » : rien, « ↻ Renvoyer » la refait. Une mission
+ * qu'une autre discussion tient désormais (`owner`) : rien, son guet traite la marque. Null quand rien n'est à défaire.
+ */
+export const cancelDeferredWave = (board: Board, d: DeferredWave, now: number): Outcome => {
+  const run0 = board.runs.find(r => r.id === d.runId)
+  // La garde du titulaire seulement pour une mission qui n'est plus active ici : l'active s'annule comme avant.
+  if (!run0 || (board.activeId !== d.runId && run0.owner !== undefined && run0.owner !== board.session)) return null
+  const state = deferredMarkState(run0, d)
+  if (state === 'stale') return null
+  const isNoted = (g: TicketGroup) => d.groups.includes(g.id) && g.linked?.at === d.linkedAt && isAwaitingSession(g.linked)
+  const noted = (run0.groups ?? []).filter(isNoted).map(g => g.id)
+  if (state === 'gone' && noted.length === 0) return null
+  const b = clone(board)
+  const run = b.runs.find(r => r.id === d.runId)!
+  if (state === 'pending') {
+    run.autoSent = readMarks(run).entries.filter(e => !(e.mark?.key === d.key && e.mark.at === d.markAt && e.mark.startedAt === undefined)).map(e => e.raw as AutoMark)
+    const at = Math.max(d.markAt + 1, (resentOf(run).find(t => t.key === d.key)?.at ?? -1) + 1)
+    run.autoResent = [...resentOf(run).filter(t => t.key !== d.key), { key: d.key, at }].sort((p, q) => q.at - p.at).slice(0, AUTO_RESENT_MAX)
+  }
+  run.groups = (run.groups ?? []).map(g => (noted.includes(g.id) ? withoutLink(g) : g))
+  for (const id of noted) log(run, now, '↺', `Envoi du groupe ${id} à un worker annulé`, 'info')
   run.updatedAt = now
   return { board: b, fx: noFx() }
 }
@@ -5758,7 +5931,7 @@ const keepLotReview = (kept: Run, other: Run | undefined): Run => {
  */
 const keepRun = (kept: Run, other: Run | undefined, own: readonly OwnTraces[] = [], isKeptLocal = true): Run => {
   const mine = own.find(o => o.runId === kept.id)
-  return keepExternals(keepLaunch(keepInstructed(keepForced(keepAutoSent(keepDecided(keepWaiting(keepAuto(keepLotReview(keepReportMark(keepManagerReports(keepSendNames(keepClosings(keepSessions(kept, other), other), other), other), other), other), other), other, mine?.answered, isKeptLocal), other), other, mine?.resent), other), other), other), other)
+  return keepExternals(keepLaunch(keepInstructed(keepForced(keepAutoSent(keepDecided(keepWaiting(keepAuto(keepLotReview(keepReportMark(keepManagerReports(keepReopened(keepSendNames(keepClosings(keepSessions(kept, other), other), other), other), other), other), other), other), other, mine?.answered, isKeptLocal), other), other, mine?.resent), other), other), other), other)
 }
 
 /**
@@ -7070,6 +7243,22 @@ export const reportHolds = (run: Run): { closings: string | null } | null => {
 /** La ligne du journal quand l'auto retient le compte rendu sur une fermeture arrêtée (réponse (a) de la personne à TXT-05). */
 export const autoReportWaitsNote = (labels: readonly string[]): string =>
   `Auto : le compte rendu attend la fermeture arrêtée ${labels.join(', ')} (relance-la : « ↻ Relancer la fermeture »)`
+
+/**
+ * Ce que `reportFacts` lit et que l'appel de l'outil ne porte pas : les spécialistes en échec, le fichier des choix
+ * déclarés et le relais tel que les faits le lisent (`factsRelayOf`), relevés par la discussion avant l'appel.
+ */
+export type ReportFactsInput = { failedAgents: number; decidedFile: string | null; relay: Relay | null }
+
+/**
+ * Le bloc des faits du compte rendu, tel que le donnent la consigne du skill (`coachingNote`) et la réponse à
+ * `{"step": "facts"}` pendant la phase du compte rendu (après une compaction, le manager le redemande ainsi) :
+ * écrit une fois, pour que les deux soient identiques.
+ */
+export const reportFactsBlock = (run: Run, failedAgents = 0, decidedFile: string | null = null, review: SecurityReview = 'on', relay?: Relay | null): string[] => [
+  '- What the dashboard knows about this mission (start from it, then check and complete it with git and the tracker):',
+  ...reportFacts(run, failedAgents, decidedFile, review, relay).map(l => `  ${l}`),
+]
 
 /**
  * Ce que le tableau de bord sait de la mission, donné à Claude quand le compte rendu se charge :
@@ -8586,9 +8775,17 @@ const wavesNotice = (run: Run): string => {
   if (!plan) return ''
   const views = plan.groups.filter(v => !v.isFallback && v.state !== 'done')
   if (views.length < 2) return ''
-  if (plan.parallelBatch.length >= 2) return `first wave, groups that can start together: ${plan.parallelBatch.map(shownGroupId).join(', ')}`
+  // Un groupe qu'une question retient ne part pas avec sa vague (le lancement le garde, `isBlocked`) : la
+  // réponse le retire du lot annoncé et le nomme à part, avec les ids des questions et les tickets qu'elles visent.
+  const wave = (ids: readonly string[], lead: (free: string) => string): string => {
+    const free = ids.filter(id => !isBlocked(run, { kind: 'group', id }))
+    const held = ids.filter(id => isBlocked(run, { kind: 'group', id }))
+    const freeText = free.length >= 2 ? lead(free.map(shownGroupId).join(', ')) : free.length === 1 ? `${lead(shownGroupId(free[0]!))} alone` : lead('none')
+    return held.length === 0 ? freeText : `${freeText}; not in it, held by a question: ${held.map(id => heldGroupEn(run, id)).join('; ')}`
+  }
+  if (plan.parallelBatch.length >= 2) return wave(plan.parallelBatch, ids => `first wave, groups that can start together: ${ids}`)
   // Le lot possible, retenu par un groupe commencé ici : il ne part qu'une fois ce groupe fini, et la réponse le dit.
-  if (plan.heldBatch.length >= 2) return `next wave, groups that can start together once ${plan.busy.map(shownGroupId).join(', ')} (started here) ${plan.busy.length > 1 ? 'are' : 'is'} done: ${plan.heldBatch.map(shownGroupId).join(', ')}`
+  if (plan.heldBatch.length >= 2) return wave(plan.heldBatch, ids => `next wave, groups that can start together once ${plan.busy.map(shownGroupId).join(', ')} (started here) ${plan.busy.length > 1 ? 'are' : 'is'} done: ${ids}`)
   // Deux groupes d'un même niveau sans fichier commun, mais pas deux à lancer ensemble maintenant (l'un est dans un
   // worker ou commencé ici, ou attend un bloqueur) : la réponse ne promet aucun lot.
   if (plan.hasParallelWave) return 'no two groups can start together now (a group in a worker or started here, or a blocker, holds the others), but groups of a same wave that share no file can still run side by side'
@@ -8596,6 +8793,45 @@ const wavesNotice = (run: Run): string => {
   return shared === null
     ? 'no group can run with another: every group goes in series, each waiting for a group before it'
     : `no group can run with another: every group goes in series; the file or resource the most groups share is ${JSON.stringify(shared.name)} (${shared.groups} groups)`
+}
+
+/** Les questions qui retiennent un groupe (`blockingQuestions`) : leurs ids et les tickets qu'elles visent, neutralisés. */
+const groupHeldBy = (run: Run, id: string): { ids: string[]; tickets: string[] } => {
+  const questions = blockingQuestions(run, { kind: 'group', id })
+  return {
+    ids: questions.map(q => shownQuestionId(neutralRelayed(q.id))),
+    tickets: [...new Set(questions.flatMap(q => (q.blocks?.kind === 'ticket' ? [neutralRelayed(q.blocks.id)] : [])))],
+  }
+}
+
+/** Un groupe retenu par une question, dans la réponse de l'outil : « A held by FERM-0, CR-AUTO on 02, 05 ». */
+const heldGroupEn = (run: Run, id: string): string => {
+  const by = groupHeldBy(run, id)
+  return `${shownGroupId(id)} held by ${by.ids.join(', ')}${by.tickets.length > 0 ? ` on ${by.tickets.join(', ')}` : ''}`
+}
+
+/**
+ * Ce que la demande de lancement dit des groupes de la vague qu'une question retient : ils n'y sont pas, nommés
+ * avec les ids de ces questions et les tickets qu'elles visent. La vague est le lot qui part ensemble (`groupPlan`),
+ * calculée sur la mission d'avant le lancement : celle que reçoit la demande a déjà ses groupes lancés liés
+ * (`linkGroups`), donc hors des candidats. Rien quand aucun des groupes lancés (`launched`) n'en est, ni quand aucun
+ * groupe n'y est retenu. `outside` : les retenues d'autres missions que le lancement lit (`holdMapOf(holdsHere(…))`),
+ * pour que la vague dite soit celle que le lancement calcule.
+ */
+export const heldWaveText = (run: Run, launched: readonly string[], outside?: ReadonlyMap<string, readonly OutsideHold[]>): string => {
+  const isLaunched = (id: string): boolean => launched.some(l => sameGroupId(l, id))
+  const before: Run = { ...run, groups: (run.groups ?? []).map(g => (isLaunched(g.id) ? withoutLink(g) : g)) }
+  const plan = groupPlan(before, outside)
+  if (!plan) return ''
+  const wave = plan.parallelBatch.length >= 2 ? plan.parallelBatch : plan.heldBatch
+  if (!launched.some(id => wave.some(w => sameGroupId(w, id)))) return ''
+  const held = wave.filter(id => !launched.some(l => sameGroupId(l, id)) && isBlocked(run, { kind: 'group', id }))
+  if (held.length === 0) return ''
+  const one = (id: string): string => {
+    const by = groupHeldBy(run, id)
+    return `${shownGroupId(id)} (${by.ids.map(neutralInPrompt).join(', ')}${by.tickets.length > 0 ? ` sur ${by.tickets.map(neutralInPrompt).join(', ')}` : ''})`
+  }
+  return `${held.length > 1 ? 'Retenus' : 'Retenu'} par une question, hors de cette demande : ${held.map(one).join(' ; ')}. `
 }
 
 /** Une ressource comparable : espaces resserrés, en minuscules. */
@@ -8828,14 +9064,15 @@ export const groupPlan = (run: Run, outside?: ReadonlyMap<string, readonly Outsi
       }
     }
     // Un groupe déjà parti n'attend jamais une autre mission : seul celui qui n'est pas encore parti attend.
-    const waitsElsewhere = isFallback || group.linked !== undefined ? [] : [...(outside?.get(group.id) ?? [])]
+    const waitsElsewhere = isFallback || isAwayGroup(group) ? [] : [...(outside?.get(group.id) ?? [])]
     return {
       group,
       isFallback,
       tickets,
       open,
-      // Un groupe confié reste au travail tant qu'il n'est pas rendu, même tous ses tickets relayés faits.
-      state: open.length === 0 && group.linked === undefined ? 'done' : waitsOn.size === 0 && waitsOutside.size === 0 && waitsElsewhere.length === 0 ? 'ready' : 'waiting',
+      // Un groupe confié reste au travail tant qu'il n'est pas rendu, même tous ses tickets relayés faits ; de même un
+      // groupe reparti chez son worker (doute compris), jusqu'à son retour.
+      state: open.length === 0 && !isAwayGroup(group) ? 'done' : waitsOn.size === 0 && waitsOutside.size === 0 && waitsElsewhere.length === 0 ? 'ready' : 'waiting',
       waitsOn: [...waitsOn],
       waitsOutside: [...waitsOutside],
       waitsElsewhere,
@@ -8845,7 +9082,7 @@ export const groupPlan = (run: Run, outside?: ReadonlyMap<string, readonly Outsi
         .map(id => ticketOf(run, id)!)
         .every(t => t.status !== 'doing' && t.status !== 'done'),
       parallelWith: [],
-      isDelegated: group.linked !== undefined,
+      isDelegated: isAwayGroup(group),
       conflicts: [],
     }
   })

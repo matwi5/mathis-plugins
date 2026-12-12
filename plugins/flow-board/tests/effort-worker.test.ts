@@ -7,9 +7,9 @@ import { TOOL, settle, start, world, writeBoard } from './monde-coordination.ts'
 
 import { leadEffortPill, workerTicketEffort } from '../hooks/effort.ts'
 import { applyReport, emptyBoard, newRun, restoreDelegate } from '../hooks/model.ts'
-import { FABLE_MARK_NOT_SET } from '../hooks/register.tsx'
 import { updateDelegateMain } from '../hooks/relay.ts'
 import type { Board, Run, Ticket } from '../types'
+import { FABLE_MARK_NOT_SET } from '../hooks/socle-session.ts'
 
 // L'effort d'un worker de groupe, requête par requête : high au moins pendant un ticket sensible en cours
 // (le ticket que son relais dit « doing », sa sensibilité lue dans la mission), l'effort de la session sinon.

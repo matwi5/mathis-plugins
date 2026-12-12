@@ -7,7 +7,8 @@
 import { normRoot } from './basics.ts'
 import type { CooAutonomy } from './coo.ts'
 import { autonomyKeptText, autonomyRecord, parseAutonomySetting, unreadAutonomy, type AutonomyCaseId, type AutonomyCases, type AutonomyRead, type AutonomyStored } from './autonomy-setting.ts'
-import { coordinationName, isSettingMissing, mainRepoRoot, securityHome } from './register.tsx'
+import { isSettingMissing } from './relais-choix.ts'
+import { coordinationName, mainRepoRoot, securityHome } from './siege-coo.ts'
 
 /** La racine comme clé, sans la casse (comme celle du réglage de la revue de sécurité). */
 const rootKey = (root: string): string => normRoot(root).toLowerCase()

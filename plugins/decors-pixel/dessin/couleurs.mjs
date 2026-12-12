@@ -81,12 +81,84 @@ const DEFINITIONS = {
       },
     },
   },
+  // WhatsApp : thème d'app, relevé dans les feuilles de style de WhatsApp Web le
+  // 09/12/2026 (jetons --WDS-…). Page : le fond de la
+  // conversation ; cartes : surface-emphasized ; panneaux : surface-default (clair) ou
+  // surface-elevated-emphasized (sombre). Le texte discret de l'app est un noir ou un
+  // blanc à 60 % : la palette ne prend que de l'hexadécimal, il est donc aplati sur le
+  // fond qu'il recouvre (clair : 0,6 × 0 + 0,4 × 255 = 102, #666666 sur blanc ;
+  // sombre : 0,6 × 255 + 0,4 × 22,5 ≈ 162, #a2a2a2 sur #161717).
+  WHATSAPP: {
+    label: 'WhatsApp',
+    // Les bulles, aux couleurs relevées : ajoutées à chaque mode après la génération,
+    // sous les quatre noms de message que lit l'app desktop.
+    messages: {
+      light: { 'bg-user-message': '#d9fdd3', 'text-user-message': '#0a0a0a', 'bg-assistant-message': '#ffffff', 'text-assistant-message': '#0a0a0a' },
+      dark: { 'bg-user-message': '#144d37', 'text-user-message': '#fafafa', 'bg-assistant-message': '#242626', 'text-assistant-message': '#fafafa' },
+    },
+    light: {
+      roles: { accent: '#1daa61', danger: '#ea0038', success: '#1daa61', warning: '#ffb938' },
+      gray: {
+        anchors: {
+          'surface-0': '#f5f1eb',
+          'surface-1': '#f7f5f3',
+          'surface-2': '#ffffff',
+          'text-primary': '#0a0a0a',
+          'text-secondary': '#666666',
+          'text-muted': '#666666',
+        },
+      },
+    },
+    dark: {
+      roles: { accent: '#21c063', danger: '#fb5061', success: '#71eb85', warning: '#ffd279' },
+      gray: {
+        anchors: {
+          'surface-0': '#161717',
+          'surface-1': '#1d1f1f',
+          'surface-2': '#242626',
+          'surface-3': '#242626',
+          'text-primary': '#fafafa',
+          'text-secondary': '#a2a2a2',
+          'text-muted': '#a2a2a2',
+        },
+      },
+    },
+  },
+  // Teams : thème d'app sombre seul, relevé le 09/12/2026 dans le client Teams en thème
+  // sombre et dans les jetons publiés de Microsoft (Fluent, jeu de marque brandTeams).
+  // Page : le fond de la conversation (colorNeutralBackground3) ; cartes, panneaux et
+  // menus : colorNeutralBackground2, 1 et 6.
+  TEAMS: {
+    label: 'Teams',
+    only: 'dark',
+    messages: {
+      dark: { 'bg-user-message': '#2b2b40', 'text-user-message': '#ffffff', 'bg-assistant-message': '#292929', 'text-assistant-message': '#ffffff' },
+    },
+    dark: {
+      roles: { accent: '#7f85f5', danger: '#dc626d', success: '#54b054', warning: '#faa06b' },
+      gray: {
+        anchors: {
+          'surface-0': '#1f1f1f',
+          'surface-1': '#242424',
+          'surface-2': '#292929',
+          'surface-3': '#333333',
+          'text-primary': '#ffffff',
+          'text-secondary': '#d6d6d6',
+          'text-muted': '#adadad',
+        },
+      },
+    },
+  },
 }
 
 let js = '// Généré par dessin/couleurs.mjs : ne pas modifier à la main.\n'
 let dts = "import type { ThemeColors } from 'claude-code'\n\n"
-for (const [name, definition] of Object.entries(DEFINITIONS)) {
+for (const [name, { messages, ...definition }] of Object.entries(DEFINITIONS)) {
   const { theme, problems } = makeColors(definition)
+  // Les couleurs des messages, que l'outil ne prend pas : posées telles quelles, par mode.
+  for (const [mode, colors] of Object.entries(messages ?? {})) {
+    theme.inputs[mode] = { ...theme.inputs[mode], ...colors }
+  }
   // Une ligne qui commence ainsi fait ignorer la palette entière par l'app, sans rien dire.
   const refused = problems.filter(line => line.startsWith("Desktop won't paint"))
   if (refused.length) throw new Error(`${name} : ${refused.join('\n')}`)

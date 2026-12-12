@@ -34,6 +34,8 @@ const NOT_FORM_GUARDS = {
   isGleanDue: ON_MISSION,
   isFileLiftable: ON_MISSION,
   isLotTicketId: ON_MISSION,
+  isDeferredWaveLinked: ON_MISSION,
+  deferredWaveDue: ON_MISSION,
   isTicketAtAhead: NUMBER,
   isTicketReadHeld: 'état du module (une relecture des tickets nommés en cours), sans argument : ne juge aucune valeur',
   needsTitle: MEANING,
@@ -56,6 +58,19 @@ const NOT_FORM_GUARDS = {
   ...Object.fromEntries(['isPersonOrigin', 'isTypedOrigin'].map(name => [name, ORIGIN])),
   autonomyClick: 'gestionnaire du clic d’une case d’autonomie : il rend void ; le `() => boolean` de sa signature est un paramètre (le tour ouvert), pas son retour',
   isFramingSubSkill: 'dit si un skill chargé comme sous-skill d’une phase de cadrage reçoit les règles de cadrage (sorti de register.tsx, exporté pour lui) : il compare des ids à une liste fixe, et rien de ce qu’il lit n’entre dans une commande ni dans un texte cité',
+  // Sortis de register.tsx par sa découpe en modules, exportés pour lui : aucun ne juge la forme d’une valeur citée.
+  hasModSource: 'dit si le projet porte la source de flow-board (un fichier de procédure sous sa racine) : il ne juge la forme d’aucune valeur, et rien de ce qu’il lit n’entre dans une commande ni dans un texte cité',
+  isUnsafe: 'reconnaît le refus rendu par la construction d’une demande (un objet qui porte la clé unsafe, écrit par le mod) : il ne juge la forme d’aucune valeur citée',
+  isCodeFile: 'classe un chemin relevé d’un fichier modifié (code, ou documentation et notes) pour le compte des fichiers d’une étape : il ne laisse entrer aucune valeur dans une commande ni dans un texte cité',
+  isReadOnlyCommand: 'dit si une commande que Claude vient de lancer ne fait que lire, pour ne relayer aucun fichier de ticket qu’elle nomme (le doute compte comme écrire) : il ne laisse entrer aucune valeur dans une commande ni dans un texte cité',
+  isAtReportHere: 'dit si la discussion porte une mission à son compte rendu en cours (reportRoundOf) : il ne juge la forme d’aucune valeur, et rien de ce qu’il lit n’entre dans une commande ni dans un texte cité',
+  ...Object.fromEntries(['isOwnBoard', 'isBoardOf'].map(name => [name, STRUCTURE])),
+  ...Object.fromEntries(['sameRoot', 'samePath', 'sameSide', 'isSameShown', 'isSessionModel'].map(name => [name, COMPARE])),
+  endsWithQuestion: MEANING,
+  ...Object.fromEntries(['logNight', 'sessionIdsOf'].map(name => [name, NOT_A_PREDICATE])),
+  ...Object.fromEntries(
+    ['isMarkedFor', 'isReopenLogged', 'isRunningLogged', 'isDeliveryWaiting', 'isCloseApplied', 'isCloseOver', 'isDeliveringHere', 'isPushed', 'isContradictionAnswered', 'isFableStuckHere'].map(name => [name, ON_MISSION]),
+  ),
   ...Object.fromEntries(['isCardInLaunch', 'finishPlanHolds', 'backCardTaken', 'orphanCardHolds', 'isPairDead', 'isSingleTicketLot', 'isAutoReopenProposed', 'isStillActive'].map(name => [name, ON_MISSION])),
   ...Object.fromEntries(['seenAfter', 'setStep', 'needsRebuild', 'withoutGone', 'liveEntries', 'markClosesDone', 'stripRunAgents', 'markAutoStarted', 'projectPlan', 'closeOpen', 'parseSecuritySetting', 'parseAutonomySetting', 'withoutRefusedSettings', 'orphanCardPlans', 'clearLiveness', 'clearCooAgents', 'parseCardsOrder'].map(name => [name, NOT_A_PREDICATE])),
   ...Object.fromEntries(
@@ -70,7 +85,7 @@ const NOT_FORM_GUARDS = {
       'suggestsCompaction', 'isOpenMission', 'isRetroCardRemovable', 'isEntryGone', 'isReleasedMark', 'isCutDated', 'isPlanUnreadFor', 'isPlanEntry', 'isInstructReceived', 'isInstructSent',
       'isDelivered', 'isShipped', 'armStepper', 'isCompacting', 'isPromptPending', 'jalonsProven', 'turnStarting', 'isDeliveryOpen', 'isClosedSession', 'isPistesCard', 'isOrdinaryCard', 'hasIntentTurn', 'isRecordStale', 'isRetroRequestStale', 'isRetroResumeUseful', 'holdsItemsSession', 'isResentInFlight', 'isSentGroup', 'isKeptGroup', 'isHoldingGroup',
       'isClosedLink', 'isRetried', 'isRetriedSince', 'isItemsCloseCandidate', 'hasLaunchedLinked', 'isSureLink', 'isSeatGap', 'isNightWakeDue', 'hasWaitCycle', 'isAdvisorUnsettled',
-      'isRepeatedReview', 'hasRetro', 'isRetroCardDue', 'isClosedAwaitingArchive', 'isArchivable', 'holdsPick', 'isAwaitingSession', 'isJudgmentTicket', 'isFableStuck', 'isWakeable',
+      'isRepeatedReview', 'hasRetro', 'isRetroCardDue', 'isClosedAwaitingArchive', 'isArchivable', 'holdsPick', 'isAwaitingSession', 'isJudgmentTicket', 'isFableStuck', 'isWakeable', 'isReopened', 'mayBeReopened', 'isAwayGroup',
     ].map(name => [name, ON_MISSION]),
   ),
 }

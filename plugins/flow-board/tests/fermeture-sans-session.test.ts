@@ -40,7 +40,7 @@ test('sans session notée : les deux formes disent la vraie raison, la session g
     expect(whole).toContain(`10) ${NO_SESSION}`)
     expect(short).toContain(`3) ${NO_SESSION}`)
     for (const text of [whole, short]) {
-      expect(text).toContain('dis-moi que je peux la retirer moi-même, une fois le worktree retiré, par claude rm suivi de l’id court que montre claude agents')
+      expect(text).toContain('dis-moi que je peux la retirer moi-même, une fois le worktree retiré, par claude rm suivi de l’id court de son entrée dans claude agents --json --all')
       // Le compte rendu peut n'exister que dans son dossier de job, que claude rm effacerait : sans lui, claude rm n'est pas proposé.
       const missing = text.indexOf('si son compte rendu ne t’est parvenu ni par SendMessage ni par l’outil flow, dis-le-moi et ne me propose pas claude rm')
       expect(missing).toBeGreaterThan(-1)

@@ -200,7 +200,7 @@ test('le brief : ailleurs, les seuls chemins installés', async ($, on) => {
   expect(text).not.toContain('est sa version installée')
   expect(text).toMatch(/puis lire la procédure d'un worker de groupe, \S*reference\/procedure-groupe\.md, et la suivre/)
   // Les fichiers de méthode des relectures, au même dossier installé que la procédure : leurs chemins vivent
-  // dans decoupage.ts (`setMethodPaths`), relus en direct par register.tsx après `noteReferences`.
+  // dans decoupage.ts (`setMethodPaths`), posés par `noteReferences` (socle-session.ts) et relus en direct là.
   const root = text.match(/(\S*)reference\/procedure-groupe\.md, et la suivre/)![1]
   expect(root).not.toBe('')
   expect(text).toContain(`le fichier de méthode de la revue de sécurité, ${root}reference/revue-securite.md`)

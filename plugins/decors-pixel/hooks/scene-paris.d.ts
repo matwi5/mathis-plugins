@@ -8,4 +8,5 @@ export const LOOP_CLASSES: string
 export const RAT_AT: number
 export const RAT_CSS: string
 export const RAT_BODY: string
+export const STILL_BODY: string
 export const AMBIENT: readonly (readonly [string, number, number])[]

@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { fastForwardText } from '../hooks/register.tsx'
+import { fastForwardText } from '../hooks/gestes-ui.ts'
 
 const PLUGIN = 'flow-board'
 const PANE = {

@@ -1,5 +1,6 @@
 // La description et le schéma de l'outil `flow` que le mod enregistre (`$.tool.register`), sortis de
-// `register.tsx`, que le moteur ne lit plus au-delà de 1 Mio. Module pur : des textes et un schéma JSON.
+// `register.tsx`, que le moteur ne lit plus au-delà de 1 Mio. Module pur : des textes et un schéma JSON, et la
+// réponse à un appel que le moteur n'a pas pu lire (`unparsedCallText`).
 
 import { JUDGMENT_FIELD, SECURITY_AREAS, SENSITIVE_AREAS } from './catalog.ts'
 import { GROUP_ID_FORM, POSTPONED_STATE } from './closing.ts'
@@ -16,10 +17,21 @@ export const TOOL_DESCRIPTION =
   'Report at once in "decided" each choice the user neither asked for nor approved (not the routine steps of a skill, nor what you ask the user), in "setAside" each thing noted for later or another mission, and in "review" the findings of each code review. ' +
   'The reviews of a ticket and of a group follow the steps the skill text lists; with the review of a finished group, judge in "security" whether a security review is worth it, and if so launch it yourself (a read-only reviewer subagent on the group\'s diff, never /security-review), then send its findings; the user decides on their fixes. ' +
   'After /reload-plugins nothing needs sending again. ' +
-  'A group delegated to a worker stays in this mission: when its session ends, check its work, send its tickets\' statuses in "set" with {"returned": ["<group id>"]}, and resend with "sensitive": true each ticket its report reclassified (a worker cannot send it). ' +
+  'A group delegated to a worker stays in this mission: when it ends, check its work, send its tickets\' statuses in "set" with {"returned": ["<id>"]}, and resend with "sensitive": true each ticket its report reclassified (a worker cannot send it). ' +
   'Once a returned group (or a retro\'s improvements worker) is closed, follow the answer\'s "Close now" procedure in the same move, then report in "closed". ' +
   '"open" (a new mission here, no skill; the rest of the call goes to it) and "fix" (title, phase, step of the active one) only at the user\'s request or to repair your own mistake; never open a mission on your own: with nothing active, the answer names the missions to resume, so ask the user; "remove" wrong tickets in a call before "open". ' +
   'A question that holds back part of the mission goes in "waiting"; resend it with "answered": true once answered.'
+
+/** La clé que le moteur pose, avec le texte brut de l'appel, quand ses arguments ne sont pas du JSON valide. */
+const UNPARSED_CALL_KEY = '__unparsedToolInput'
+
+/**
+ * La seule réponse à un appel dont le moteur n'a pas pu lire le JSON : rien n'en est appliqué. Elle remplace la
+ * réponse entière (résumé de la mission, fermeture, « Not read: … (unknown to flow-board …) ») qui faisait croire à
+ * un champ inconnu d'une version du mod. Vide quand l'appel ne porte pas la clé.
+ */
+export const unparsedCallText = (call: Readonly<Record<string, unknown>>): string =>
+  call[UNPARSED_CALL_KEY] === undefined ? '' : 'Your call was not valid JSON, so nothing of it was applied: send it again, whole, as valid JSON.'
 
 export const TOOL_SCHEMA = {
   type: 'object',
@@ -206,7 +218,12 @@ export const TOOL_SCHEMA = {
     returned: {
       type: 'array',
       items: { type: 'string' },
-      description: 'Groups whose worker ended, once you checked its work, with its tickets\' statuses in "set" in the same call; one stopped short comes back with its unfinished tickets',
+      description: 'Groups back from their worker (a "reopened" one too: fix findings in "review"); a stopped one comes back with its unfinished tickets',
+    },
+    reopened: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Manager only: returned groups sent back to their worker',
     },
     delegate: {
       type: 'string',
@@ -227,7 +244,7 @@ export const TOOL_SCHEMA = {
     },
     reportPath: {
       type: 'string',
-      description: 'A worker\'s main thread, instead of "report": absolute path of its .md or .txt file under your worktree or CLAUDE_JOB_DIR, 200 000 characters at most; other paths refused; with "report", neither. Manager: with "group", from its noted worktree',
+      description: 'Instead of "report", a .md or .txt file by absolute path (200 000 characters at most; never both). Worker: under your worktree or CLAUDE_JOB_DIR. Manager: with "group", its noted worktree; alone, in « Compte rendu », CLAUDE_JOB_DIR',
     },
     main: {
       type: 'string',

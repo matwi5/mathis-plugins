@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { archiveConsent, closingProcedure, consentAt } from '../hooks/closing.ts'
 import { newRun } from '../hooks/model.ts'
-import { runArchiveConsent } from '../hooks/register.tsx'
+import { runArchiveConsent } from '../hooks/gestes-ui.ts'
 
 // L'outil archive_session de l'app Desktop ne s'appelle qu'après un accord explicite de la personne pour
 // une session précise. L'accord se donne d'avance, une fois, par `/flow archive on` (tapé, jamais par un

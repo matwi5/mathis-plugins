@@ -11,6 +11,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { clampFuture, emptyBoard, mergeBoards, newRun } from '../hooks/model.ts'
+import { reopenStateOf } from '../hooks/basics.ts'
 import type { Board, Run } from '../types'
 
 const T0 = 91_000_000
@@ -235,6 +236,64 @@ test('matrice · deleted · valeur absente : un board sans liste de traces n’e
   const gone: Board = { ...emptyBoard('/p', 'p'), session: 'sb', activeId: null, runs: [], deleted: [{ id: run.id, at: T0 + 5 }] }
   expect(mergeBoards(old, gone).runs).toEqual([])
   expect(mergeBoards(gone, old).runs).toEqual([])
+})
+
+// --- reopenedAt et backAgainAt (keepReopened) : la marque « reparti chez son worker » du lien rendu ----------
+
+/** Le groupe B rendu (lien rendu envoyé à T0), avec ces champs sur son lien rendu. */
+const reopenedGroups = (link: Record<string, unknown>) => ({ groups: [{ id: 'B', name: 'App', tickets: [], delegated: { at: T0, ...link } }] })
+const linkOf = (run: Run) => run.groups![0]!.delegated as unknown as Record<string, unknown>
+
+test('matrice · reopened · date illisible : une date hors forme de l’autre copie n’est jamais reprise, celle de la copie gardée cède à une date de l’autre, dans les deux ordres', () => {
+  // L'autre copie hors forme : la date en forme gardée reste.
+  const [keptB] = bothWays({ ...reopenedGroups({ reopenedAt: 'hier' }) }, { ...reopenedGroups({ reopenedAt: T0 + 5, backAgainAt: T0 + 9 }) })
+  expect(linkOf(keptB)).toMatchObject({ reopenedAt: T0 + 5, backAgainAt: T0 + 9 })
+  // La copie gardée hors forme : elle cède à la date de l'autre (la copie d'avant un geste ne ramène pas son doute).
+  const [, keptA] = bothWays({ ...reopenedGroups({ reopenedAt: 'hier' }) }, { ...reopenedGroups({ reopenedAt: T0 + 5 }) })
+  expect(linkOf(keptA).reopenedAt).toBe(T0 + 5)
+})
+
+test('matrice · reopened · date future : gardée en négatif à la lecture, elle se compare par sa valeur absolue (la plus grande gagne), dans les deux ordres, puis repasse en positif', () => {
+  const future = { ...reopenedGroups({ reopenedAt: T0 + 5, backAgainAt: FUTURE }) }
+  const sound = { ...reopenedGroups({ reopenedAt: T0 + 5, backAgainAt: T0 + 9 }) }
+  // La copie à la date future plus ancienne, puis plus récente, chacune lue avant (en négatif) ou telle quelle.
+  for (const [older, newer] of [copies(future, sound), copies(sound, future)] as const) {
+    for (const [x, y] of [
+      [newer, older],
+      [older, newer],
+    ] as const) {
+      for (const run of [mergeBoards(clampFuture(x, T0 + 10), clampFuture(y, T0 + 10)).runs[0]!, mergeBoards(clampFuture(x, T0 + 10), y).runs[0]!]) {
+        // La date future, en négatif ou non, l'emporte sur la date plus ancienne : la marque reste levée.
+        expect(Math.abs(linkOf(run).backAgainAt as number)).toBe(FUTURE)
+        expect(reopenStateOf(run.groups![0]!)).toBe('no')
+      }
+    }
+  }
+  // L'horloge revenue dans la tolérance : la date repasse en positif.
+  const later = clampFuture(clampFuture(copies(future, sound)[0], T0 + 10), FUTURE)
+  expect(linkOf(later.runs[0]!).backAgainAt).toBe(FUTURE)
+})
+
+test('matrice · reopened · valeur absente : une copie sans marque ne la fait ni perdre ni revenir, dans les deux ordres', () => {
+  for (const run of bothWays({ ...reopenedGroups({}) }, { ...reopenedGroups({ reopenedAt: T0 + 5 }) })) expect(linkOf(run).reopenedAt).toBe(T0 + 5)
+  for (const run of bothWays({ ...reopenedGroups({ reopenedAt: T0 + 5 }) }, { ...reopenedGroups({}) })) expect(linkOf(run).reopenedAt).toBe(T0 + 5)
+})
+
+test('matrice · reopened · valeur abîmée : une date qui n’est pas un nombre, ou la marque d’un autre envoi, n’apporte rien, dans les deux ordres', () => {
+  // La plus ancienne copie abîmée : jamais reprise ; la plus récente abîmée : elle garde son doute.
+  for (const bad of [null, {}, [], '12']) {
+    const [keptB, keptA] = bothWays({ ...reopenedGroups({ backAgainAt: bad }) }, { ...reopenedGroups({ reopenedAt: T0 + 5 }) })
+    expect(linkOf(keptB)).toEqual({ at: T0, reopenedAt: T0 + 5 })
+    expect(linkOf(keptA).backAgainAt).toEqual(bad)
+  }
+  // Un autre envoi (un autre `at`) : sa marque n'est jamais recopiée sur ce lien.
+  const [keptB] = bothWays({ groups: [{ id: 'B', name: 'App', tickets: [], delegated: { at: T0 - 1, reopenedAt: T0 + 5 } }] }, { ...reopenedGroups({}) })
+  expect(linkOf(keptB).reopenedAt).toBeUndefined()
+})
+
+test('matrice · reopened · deux ordres : chaque date prend la plus récente des deux copies, une marque levée ne revient pas', () => {
+  for (const run of bothWays({ ...reopenedGroups({ reopenedAt: T0 + 5 }) }, { ...reopenedGroups({ reopenedAt: T0 + 5, backAgainAt: T0 + 9 }) })) expect(linkOf(run)).toMatchObject({ reopenedAt: T0 + 5, backAgainAt: T0 + 9 })
+  for (const run of bothWays({ ...reopenedGroups({ reopenedAt: T0 + 12, backAgainAt: T0 + 9 }) }, { ...reopenedGroups({ reopenedAt: T0 + 5, backAgainAt: T0 + 9 }) })) expect(linkOf(run)).toMatchObject({ reopenedAt: T0 + 12, backAgainAt: T0 + 9 })
 })
 
 // --- archivedAt : archivage fait ailleurs sur la mission que la discussion montre -----

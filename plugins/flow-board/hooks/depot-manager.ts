@@ -2,7 +2,7 @@
  * Le compte rendu d'un groupe déposé par le manager : quand l'outil flow
  * manque au worker, celui-ci écrit son compte rendu dans un fichier de son worktree et en donne le chemin au
  * manager, qui l'envoie par `{"reportPath": "<chemin>", "group": "<id>"}`. Le mod le lit avec les gardes de
- * `readReportPath` (register.tsx), le garde entier dans un fichier du relais (`managerReportSession`) et pose sur
+ * `readReportPath` (relais-choix.ts), le garde entier dans un fichier du relais (`managerReportSession`) et pose sur
  * le lien de l'envoi une marque, sa date et sa longueur (`GroupLink.managerReport`), jamais son texte.
  *
  * Invariant, fixé par la personne qui porte la mission (« relais-repli ») : un compte rendu déposé par le
@@ -21,7 +21,7 @@ const DEPOSIT_MAX = 200_000
 
 /**
  * Le nom de « session » du fichier du relais qui garde le texte entier d'un dépôt du manager : il prend la place de
- * l'id de session dans `<parcours>.<session>.report.md` (`reportPath` de register.tsx), sans pouvoir être celui
+ * l'id de session dans `<parcours>.<session>.report.md` (`reportPath` de relais-choix.ts), sans pouvoir être celui
  * d'un worker (un UUID ou un id `local_…`). Recalculé depuis l'id du groupe et la date du dépôt, jamais gardé.
  */
 export const managerReportSession = (groupId: string, at: number): string => `manager-${groupId}-${at}`
@@ -158,4 +158,45 @@ export const managerReportSessions = (run: Run): string[] => {
     }
   }
   return out
+}
+
+/** La borne du rapport d'une mission, en lignes (`reportLineCount`), que dit aussi le skill `compte-rendu`. */
+export const REPORT_LINES_MAX = 60
+
+/**
+ * Les sections du rapport dont les lignes ne comptent pas dans sa borne : une ligne par entrée triée, et le bloc du
+ * récap recopié entier. Le refus, le skill `compte-rendu` et le README les nomment d'ici (`rapport-borne.test.ts` les compare).
+ */
+export const UNCOUNTED_SECTIONS = ['Entrées triées', 'Contexte et coût'] as const
+
+const UNCOUNTED_SECTION = new RegExp(`^(?:${UNCOUNTED_SECTIONS.join('|')})(?=$|[\\s:.(—-])`, 'i')
+
+/**
+ * Les lignes du rapport d'une mission qui comptent dans sa borne : ses lignes non vides, titres compris, hors des
+ * sections « Entrées triées » et « Contexte et coût », de leur titre (compris) au titre suivant de même niveau ou d'un
+ * niveau plus haut. Un titre se lit hors d'un bloc de code (```). La règle est écrite ici une fois ; le skill la redit.
+ */
+export const reportLineCount = (text: string): number => {
+  let count = 0
+  let skipped: number | null = null
+  let isInCode = false
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) isInCode = !isInCode
+    const title = isInCode ? null : /^(#{1,6})\s+(.*)$/.exec(line)
+    if (title) {
+      const level = title[1]!.length
+      if (skipped !== null && level <= skipped) skipped = null
+      if (skipped === null && UNCOUNTED_SECTION.test(title[2]!.replace(/[*_`]/g, '').trim())) skipped = level
+    }
+    if (skipped === null && line.trim() !== '') count += 1
+  }
+  return count
+}
+
+/** Le refus d'un rapport trop long, ou null quand il tient dans sa borne : le compte, la borne, et de regrouper. */
+export const reportTooLongText = (text: string): string | null => {
+  const lines = reportLineCount(text)
+  return lines > REPORT_LINES_MAX
+    ? `"report" not kept: ${lines} lines, over the ${REPORT_LINES_MAX} lines of a report (non-empty lines, titles included, outside ${UNCOUNTED_SECTIONS.map(s => `« ${s} »`).join(' and ')}); group more (by theme, by group) rather than cut, then give it again in full.`
+    : null
 }

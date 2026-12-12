@@ -93,7 +93,14 @@ const world = (on: any) => {
   on('session.start', (_$: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('session.end', () => ({ sessionId: ids.now }))
   on('command.list', () => ({ value: [] }))
+  // La compaction que l'auto envoie à la fin de la spec, avant /to-tickets, se compte à part : `runs` vise les phases
+  // (compaction-fin-de-spec.test.ts teste la compaction elle-même).
+  const compacts: number[] = []
   on('command.run', (_$: unknown, e: { command: string; args: string }) => {
+    if (e.command === 'compact') {
+      compacts.push(compacts.length + 1)
+      return { text: '' }
+    }
     runs.push({ command: e.command, args: e.args })
     return { text: '' }
   })
@@ -116,7 +123,7 @@ const world = (on: any) => {
   on('turn.complete', (_$: unknown, e: { answer: string }) => ({ text: e.answer }))
   on('classic.StopFailure', () => ({}))
   on('classic.SessionStart', () => ({}))
-  return { mem, disk, ids, flags, runs, notices, stored, prompts, files, coord }
+  return { mem, disk, ids, flags, runs, compacts, notices, stored, prompts, files, coord }
 }
 type World = ReturnType<typeof world>
 

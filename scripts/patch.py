@@ -26,7 +26,8 @@ commence chaque occurrence, puis pour chacune (les dix premières) la commande `
 entières, avec les textes de `--debut` et de `--fin` qui les vérifient, `<nouveau>` à remplir (dans un
 lot, seulement quand aucune paire précédente n'a changé ce fichier : `--plage` lit le fichier).
 La forme simple refuse un fichier dont la première ligne est `::: fichier …` (un fichier de paires) :
-elle l'aurait modifié au lieu d'appliquer ses paires, et renvoie à `--lot`.
+elle l'aurait modifié au lieu d'appliquer ses paires, et renvoie à `--lot` (et, pour corriger le
+fichier de paires lui-même, à l'outil Edit).
 Le fichier garde son encodage UTF-8 et ses fins de ligne. Dans chaque texte (argument, `@fichier`
 ou lot), le marqueur `{{u}}` devient `\\u` : l'outil Write change un échappement à quatre chiffres
 hexadécimaux en caractère brut, alors que `{{u}}2028` donne l'échappement `\\u2028` tel quel ; le
@@ -41,7 +42,10 @@ Le fichier de paires de `--lot`, écrit par Write, sans rien à échapper :
     <nouveau texte>
     ::: fin
 
-Une ligne `::: fichier` vaut pour les paires qui la suivent, jusqu'à la suivante ; le texte d'une
+Une ligne `::: fichier` vaut pour les paires qui la suivent, jusqu'à la suivante ; rencontrée quand le
+nouveau texte d'une paire est ouvert, elle clôt cette paire comme `::: fin` (un `::: fin` oublié), sauf
+juste après une ligne vide (fait-elle partie du texte ?), et quand c'est l'ancien texte qui est ouvert, le
+lot est refusé ; le texte d'une
 paire est fait des lignes entre ses marqueurs, sans la fin de ligne qui précède le marqueur suivant ;
 les lignes vides entre deux paires sont permises, aucun autre texte. Les paires s'appliquent dans
 l'ordre, une paire sur le texte que laissent les précédentes. Tout ou rien : si une paire échoue
@@ -355,7 +359,8 @@ def patch(path, old, new):
     current = read_target(path)
     if current.split("\n", 1)[0].rstrip("\r").startswith(MARK + "fichier"):
         raise PatchError(f"{path} est un fichier de paires (première ligne « {MARK}fichier … ») : "
-                         f"python3 scripts/patch.py --lot {path} applique ses paires")
+                         f"python3 scripts/patch.py --lot {path} applique ses paires ; pour corriger ce fichier "
+                         "lui-même, passer par l'outil Edit")
     text, line = replace_once(path, current, old, new)
     write_target(path, text, current)
     return line
@@ -481,6 +486,12 @@ def parse_batch(text):
         elif mark == "fin" and state == "nouveau":
             pairs.append((len(pairs) + 1, target, unmark(old), unmark(pair_text(buffer))))
             state = None
+        elif state == "nouveau" and (mark or "").startswith("fichier ") and mark[len("fichier "):].strip() \
+                and not (buffer and not buffer[-1].rstrip("\r").strip()):
+            # Un « ::: fin » oublié avant le fichier suivant : ce marqueur clôt la paire ouverte, comme lui. Une
+            # ligne vide juste avant lui (le texte d'une paire ou l'écart entre deux paires ?) garde le refus.
+            pairs.append((len(pairs) + 1, target, unmark(old), unmark(pair_text(buffer))))
+            state, target = None, mark[len("fichier "):].strip()
         elif mark in {"fichier", "ancien", "nouveau", "fin"} or (mark or "").startswith("fichier "):
             expected = "nouveau" if state == "ancien" else "fin"
             raise PatchError(f"lot, ligne {n} : « {MARK}{expected} » attendu dans la paire ouverte ligne {start}")

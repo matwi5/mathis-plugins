@@ -35,6 +35,11 @@ export type RangementState = {
   delivered?: { result: string }
   /** Les discussions à fermer, recalculées à l'instant. */
   toClose: readonly ToClose[]
+  /**
+   * Quand `toClose` est coupée au plafond (`TO_CLOSE_MAX`, par `headedNow`) : le total des discussions à fermer, remises
+   * exclues, que la tâche des fermetures dit (« N shown of M ») ; absent, la liste est entière.
+   */
+  toCloseTotal?: number
   /** Les missions closes pas encore notées relevées depuis leur clôture, sans plafond. */
   toGlean: readonly GleanDue[]
   /** Les choses déclarées remises : en mémoire seulement, jamais gardées. */
@@ -46,7 +51,7 @@ export type DueTask =
   | { kind: 'boxes'; items: readonly CooSetAside[] }
   | { kind: 'decisions'; decisions: CooDecisions }
   | { kind: 'jalons'; result: string }
-  | { kind: 'close'; list: readonly ToClose[] }
+  | { kind: 'close'; list: readonly ToClose[]; total?: number }
   | { kind: 'glean'; mission: GleanDue }
 
 /**
@@ -77,7 +82,7 @@ export const dueTasks = (s: RangementState, moment: RangementMoment): Due => {
   const laterSessions = s.postponed?.sessions ?? new Set<string>()
   const close = closable.filter(d => !laterSessions.has(d.session))
   for (const d of closable) if (laterSessions.has(d.session)) postponed.push({ kind: 'close', id: d.session, title: d.runs.map(r => r.title).join(' / ') })
-  if (close.length > 0) tasks.push({ kind: 'close', list: close })
+  if (close.length > 0) tasks.push({ kind: 'close', list: close, ...(s.toCloseTotal !== undefined && s.toCloseTotal > close.length ? { total: s.toCloseTotal } : {}) })
   const laterMissions = s.postponed?.missions ?? new Set<string>()
   const unreadReports: DueNamed[] = []
   for (const g of [...s.toGlean].sort((a, b) => a.closedAt - b.closedAt)) {
@@ -144,15 +149,17 @@ const closingTitle = (title: string): string => `« ${neutralInPrompt(clip(title
 /**
  * La tâche des fermetures : la procédure d'aujourd'hui (`missionSessionsArchiveText`, mêmes ids contrôlés, même dossier
  * `closingRepo`), où une discussion remise à plus tard se déclare « remise » ; null quand aucun id n'est en forme.
+ * `total` : le nombre de discussions à fermer quand la liste est coupée au plafond (`TO_CLOSE_MAX`), dit après le titre.
  */
-export const closeTaskText = (list: readonly ToClose[], root: unknown): string | null => {
+export const closeTaskText = (list: readonly ToClose[], root: unknown, total?: number): string | null => {
   const text = missionSessionsArchiveText(
     list.flatMap(d => d.runs.map(r => ({ title: closingTitle(r.title), id: d.session, ...(r.by === 'retro' ? { byRetro: true } : {}) }))),
     closingRepo(root),
     'click',
     true,
   )
-  return text === null ? null : `${taskHead('fermetures')}\nDiscussions to close (managers of archived missions), the procedure to follow now, written in French: ${text}`
+  const cut = total !== undefined && total > list.length ? ` (${list.length} shown of ${total}: the others come in a next task, once these are closed)` : ''
+  return text === null ? null : `${taskHead('fermetures')}\nDiscussions to close (managers of archived missions)${cut}, the procedure to follow now, written in French: ${text}`
 }
 
 /**
@@ -211,7 +218,7 @@ export const taskText = (t: DueTask, ctx: TaskTextCtx): string | null => {
     case 'jalons':
       return jalonsTaskText(t.result)
     case 'close':
-      return closeTaskText(t.list, ctx.root)
+      return closeTaskText(t.list, ctx.root, t.total)
     case 'glean':
       return gleanTaskText(ctx, t.mission)
   }

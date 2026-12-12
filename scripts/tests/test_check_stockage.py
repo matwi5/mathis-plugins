@@ -48,7 +48,7 @@ class OtherStorageTest(PluginFixture):
     def _run(self, ran_at, targets=None):
         seen = []
 
-        def fake_step(label, argv, *_):
+        def fake_step(label, argv, *_, **__):
             copy = Path(argv[-1])
             seen.append((label, check.storage_mode(copy), sorted(p.name for p in copy.rglob("*.test.*")), (copy / "tests" / "aide.ts").is_file()))
         with mock.patch.object(check, "step", fake_step), mock.patch.object(check, "shown_dir", lambda p: "plugins/flow-board"):
@@ -78,7 +78,7 @@ class FirstPassTest(PluginFixture):
     def _steps(self, call):
         seen = []
 
-        def fake_step(label, argv, *_):
+        def fake_step(label, argv, *_, **__):
             copy = Path(argv[-1])
             seen.append((label, check.storage_mode(copy), sorted(p.name for p in copy.rglob("*.test.*"))))
 

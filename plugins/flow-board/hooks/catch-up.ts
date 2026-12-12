@@ -12,11 +12,12 @@ import { applyTraces, applyTracesToRebuilt } from './erase.ts'
 import { type Rebuilt, attachCarried, cleanRebuilt, runsCarriedBy, unionRebuilt, withCarriedRuns } from './history.ts'
 import type { LinkedSession } from './linked.ts'
 import { EMPTY_UI } from './model.ts'
-import { agentCalls, claudeHome, otherRegistries, refreshLinked } from './register.tsx'
+import { agentCalls, otherRegistries, refreshLinked } from './register.tsx'
 import { commitRegistry, lockRegistryDir, registryKey, registryPath } from './registry-file.ts'
 import { MAIN, catchUpAdvisor, isAdvisorUnsettled } from './registry.ts'
 import { minOf } from './timeline.ts'
 import { SUBAGENT_FILE, type TranscriptAgent, catchUp, drainWithin, isTranscriptPath, laneFromTranscript, metaFromText, readArgv, subagentsDirOf } from './transcript.ts'
+import { claudeHome } from './socle-session.ts'
 
 /** Les atomes lus ou mis à jour ici : le moteur veut leur déclaration dans le fichier qui les lit. */
 const boardAtom = atom({ plugin: 'flow-board', key: 'board' } as const, null)

@@ -93,7 +93,14 @@ const world = (on: any) => {
   on('session.start', (_$: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('session.end', () => ({ sessionId: ids.now }))
   on('command.list', () => ({ value: [] }))
+  // La compaction que l'auto envoie à la fin de la spec, avant /to-tickets, se compte à part (`compacts`) : `runs`
+  // et `refuseNext` visent les phases (compaction-fin-de-spec.test.ts teste la compaction elle-même).
+  const compacts: number[] = []
   on('command.run', (_$: unknown, e: { command: string; args: string; origin: any }) => {
+    if (e.command === 'compact') {
+      compacts.push(compacts.length + 1)
+      return { text: '' }
+    }
     runs.push({ command: e.command, args: e.args, origin: e.origin, stored: stored() })
     if (flags.refuseNext) {
       flags.refuseNext = false
@@ -120,7 +127,7 @@ const world = (on: any) => {
   on('turn.complete', (_$: unknown, e: { answer: string }) => ({ text: e.answer }))
   on('classic.StopFailure', () => ({}))
   on('classic.SessionStart', () => ({}))
-  return { mem, disk, ids, flags, runs, notices, stored, prompts, held }
+  return { mem, disk, ids, flags, runs, compacts, notices, stored, prompts, held }
 }
 type World = ReturnType<typeof world>
 /** Pose un board enregistré, au fichier commun comme dans `$.store` (selon que le dossier du mod dit où est ~/.claude). */
@@ -153,7 +160,9 @@ const turnEnd = async ($: any, clock: { advance: (ms: number) => Promise<void> }
   await settle(clock, 1)
 }
 const autoOf = (w: World) => w.stored()?.runs[0]?.auto
-const marksOf = (w: World) => w.stored()?.runs[0]?.autoSent ?? []
+/** Les marques des phases et des vagues ; celle de la compaction de fin de spec (`compact:`) se lit à part. */
+const marksOf = (w: World) => (w.stored()?.runs[0]?.autoSent ?? []).filter(m => !m.key.startsWith('compact:'))
+const phaseMarks = (run: Run) => autoMarksOf(run).filter(m => !m.key.startsWith('compact:'))
 
 /** Une mission « De la spec au code », actif dans la discussion « sa », titré, auto allumé (ou non), spec finie (ou non). */
 const specDone = async ($: any, on: any, o: { isAuto?: boolean; isDone?: boolean } = {}) => {
@@ -172,6 +181,14 @@ const specDone = async ($: any, on: any, o: { isAuto?: boolean; isDone?: boolean
   }
   if (o.isDone !== false) await $.tool.call({ tool: TOOL, complete: true } as any)
   await settle(clock, 1)
+  // La compaction de la fin de la spec, déjà faite (sa marque démarrée) : les tests d'ici visent l'envoi de /to-tickets,
+  // ses pannes et ses reprises ; compaction-fin-de-spec.test.ts teste la compaction elle-même.
+  const done = w.stored()
+  if (o.isAuto !== false && o.isDone !== false && done) {
+    const at = T0 + 1
+    seed(w, { ...done, runs: done.runs.map((r, i) => (i === 0 ? { ...r, autoSent: [...(r.autoSent ?? []), { key: 'compact:to-spec#1', at, startedAt: at }] } : r)) })
+    await settle(clock, 1)
+  }
   return { clock, ...w }
 }
 
@@ -181,7 +198,9 @@ test('La phase finie, la fin du tour envoie la suite une fois, par $.command.run
   expect(w.runs.map(r => r.command)).toEqual(['mattpocock-skills:to-tickets'])
   expect(w.runs[0]!.origin).toMatchObject({ kind: 'plugin', name: PLUGIN })
   // La marque « envoyée » est écrite dans le fichier de mission avant l'envoi.
-  expect(w.runs[0]!.stored!.runs[0]!.autoSent).toEqual([expect.objectContaining({ key: 'phase:to-tickets#1', at: expect.any(Number) })])
+  expect(w.runs[0]!.stored!.runs[0]!.autoSent!.filter(m => !m.key.startsWith('compact:'))).toEqual([expect.objectContaining({ key: 'phase:to-tickets#1', at: expect.any(Number) })])
+  // La compaction de la fin de la spec, posée déjà faite par specDone, n'est pas renvoyée.
+  expect(w.compacts).toEqual([])
   // Revenue de l'envoi, la commande a démarré.
   await settle(clock, 1)
   expect(marksOf(w)[0]).toMatchObject({ key: 'phase:to-tickets#1', startedAt: expect.any(Number) })
@@ -333,7 +352,7 @@ test('Un envoi refusé devient la question « envoi resté sans suite » avec «
   const after = w.stored()!.runs[0]!
   expect(after.waiting ?? []).toEqual([])
   expect(after.autoResent).toEqual([expect.objectContaining({ key: 'phase:to-tickets#1' })])
-  expect(autoMarksOf(after)[0]).toMatchObject({ key: 'phase:to-tickets#1', startedAt: expect.any(Number) })
+  expect(phaseMarks(after)[0]).toMatchObject({ key: 'phase:to-tickets#1', startedAt: expect.any(Number) })
 })
 
 test('Une marque sans démarrage, la discussion au repos, devient la question « envoi resté sans suite » ; le démarrage tardif la retire', { timeoutMs: 40000 }, async ($, on) => {
@@ -457,7 +476,7 @@ test('Une copie rejouée avec une trace « ↻ Renvoyer » et une trace « répo
   expect(w.runs.length).toBe(1)
   const was = w.stored()!
   const run = was.runs[0]!
-  const mark = autoMarksOf(run)[0]!
+  const mark = phaseMarks(run)[0]!
   const question = openQuestions(run)[0]!
   expect(question.id).toBe(`sans-suite:${KEY}`)
   // La copie forgée : ni la marque ni la question, mais les traces de leur retrait, datées après elles.
@@ -470,7 +489,7 @@ test('Une copie rejouée avec une trace « ↻ Renvoyer » et une trace « répo
   await $.tool.call({ tool: TOOL, note: 'suite' } as any)
   await settle(clock, 2)
   const after = w.stored()!.runs[0]!
-  expect(autoMarksOf(after)).toEqual([expect.objectContaining({ key: KEY, at: mark.at })])
+  expect(phaseMarks(after)).toEqual([expect.objectContaining({ key: KEY, at: mark.at })])
   expect(openQuestions(after).map(q => q.id)).toEqual([question.id])
   expect(after.autoResent).toEqual([{ key: KEY, at: mark.at + 1 }])
   // Le retrait d'ici reste : « ↻ Renvoyer » efface la marque (trace gardée ici aussi) et l'auto relance l'action, une fois.
@@ -494,7 +513,7 @@ test('Mis en pause par l’ouverture d’une autre mission, l’auto allumé d�
   const was = w.stored()!
   const shop = was.runs.find(r => r.id === id)!
   expect(shop.status).toBe('paused')
-  const mark = autoMarksOf(shop)[0]!
+  const mark = phaseMarks(shop)[0]!
   const question = openQuestions(shop)[0]!
   seed(w, { ...was, runs: was.runs.map(r => (r.id === id ? { ...r, autoSent: [], waiting: [], autoResent: [{ key: KEY, at: mark.at + 1 }], answered: [{ id: question.id, at: question.at! }] } : r)) })
   await settle(clock, 6)
@@ -507,7 +526,7 @@ test('Mis en pause par l’ouverture d’une autre mission, l’auto allumé d�
   await $.tool.call({ tool: TOOL, note: 'suite' } as any)
   await settle(clock, 2)
   const back = w.stored()!.runs.find(r => r.id === id)!
-  expect(autoMarksOf(back)).toEqual([expect.objectContaining({ key: KEY, at: mark.at })])
+  expect(phaseMarks(back)).toEqual([expect.objectContaining({ key: KEY, at: mark.at })])
   expect(openQuestions(back).map(q => q.id)).toEqual([question.id])
 })
 

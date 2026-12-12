@@ -33,15 +33,56 @@ d'un à trois chiffres (S10, Q9) ou une à six majuscules, un tiret et une à si
 (INV-09, CR-AUTO). L'id doit paraître en mot entier dans le fichier, la série y avoir son titre
 « ## Série <n> », sinon « absent : <id ou série> n'est pas dans <fichier> » ; une phrase entre guillemets
 français qui suit directement la citation après deux-points (« série 2 de `…` : « … » », guillemets
-imbriqués gardés) doit se trouver mot pour mot, blancs réduits, dans la série citée ou, pour un id, dans
-le fichier, sinon « citation absente ». Le fichier cité passe par les mêmes gardes qu'un renvoi (refusé,
+imbriqués gardés) doit se trouver mot pour mot, blancs réduits, dans la série citée (de son titre au
+titre « ## Série » suivant, ses sous-titres de niveau 2 compris, comme dans `decisions.py`) ou, pour un id,
+dans le fichier, sinon « citation absente ». Le fichier cité passe par les mêmes gardes qu'un renvoi (refusé,
 non lu, sans échec) et se lit sous la racine de ce dépôt seulement : dans un worktree, une série écrite au
-clone principal après le départ de la branche y manque. Le pre-commit (`check.py --staged`) lance ce
+clone principal après le départ de la branche y manque. Le bloc des tickets se relit aussi : un en-tête
+« Décisions, mot pour mot (`<chemin>/DECISIONS.md`) : » en fin de paragraphe, puis sa liste de puces
+« - Série <n>[, <suite>] : « … » » (la suite, « , Q3 point 3 (accepté, série 5) » par exemple, guillemets
+appariés permis, va jusqu'au deux-points qui ouvre la phrase), chacune jugée comme « série <n> de
+`<chemin>` : « … » », le chemin hérité de l'en-tête, avec chaque phrase qui suit la première (« « … » ;
+« … » ») ; une puce qui commence par une citation de son propre fichier (« - Série 5 de `<chemin>` :
+« … » ») se juge contre lui, une fois ; une puce d'une autre forme (une paraphrase, sans phrase citée juste après le deux-points)
+est dite « non relue » avec sa ligne, sans échec. La liste finit au premier paragraphe qui n'est pas une
+puce, à un bloc de code en colonne 0, ou après une puce relue suivie d'une ligne collée sans retrait (une
+ligne de suite d'une puce est en retrait) ; une phrase qui ne se ferme pas est dite aussi « non relue ». Quand rien n'est vérifié (aucune citation, ou toutes refusées), une ligne à part dit « aucune
+citation relue ». Le pre-commit (`check.py --staged`) lance ce
 contrôle sur les lignes qu'un commit ajoute aux tickets, specs et fichiers de décisions de `travail/`, le
 fichier cité lu alors dans l'index, et une citation fausse que `HEAD` portait déjà n'y compte pas ; une
 citation fausse y refuse le commit d'un ticket ou d'une spec, et n'avertit que dans un fichier de décisions.
 
-Code 1 dès qu'un renvoi est décalé, absent ou hors fichier, ou qu'une citation est fausse ; 2 quand un
+Les noms cités avec leur fichier se relisent aussi, comptés à part : une paire « `nom` (`chemin`) » dont
+le second terme a l'air d'un chemin (un `/` ou une extension de fichier, sans « :<ligne> », la forme d'un
+renvoi ; un autre second terme, `objet.champ` par exemple, est ignoré) passe par les mêmes gardes (refusé : « non lu », sans échec), puis le nom
+doit paraître en mot entier dans le fichier (un nom qualifié, sinon par son dernier membre), sinon
+« absent ». Les recherches citées de même : sur une ligne qui commence par « Recherche : » ou « Tests qui
+lisent la fonction : » (en gras ou suivie d'une précision, comme la lit `check.py` ; jusqu'à la ligne
+suivante de cette forme ou à la fin de son paragraphe), chaque `grep -c [-E|-F] "<motif>" <fichiers>` suivi
+de « — <n> » (un compte par fichier : « — <n> et <m> ») est recompté par le script lui-même, sans lancer
+aucune commande : chaque fichier passe par les mêmes gardes, le motif se lit comme `grep` le lirait
+(simple, l'alternative en `\\|` ; étendu ; littéral), et un compte qui diffère est dit « compte différent :
+écrit <n>, lu <m> ; à relancer, le fichier a peut-être changé depuis » (une recherche citée est un fait
+daté). Un motif ne se relit que dans une liste de formes admises (`search_expression`) : signes ordinaires,
+`.`, ancres (en mode simple, `^` en tête et `$` en fin seulement), classes entre crochets, alternatives et
+groupes, jamais de répétition (`*` ; en mode étendu `+`, `?`, `{` ; en mode simple `\\+`, `\\?`, `\\{`),
+au plus 1 000 chemins (les alternatives de ses groupes multipliées), et ses chemins par la longueur de la
+plus longue ligne du fichier à 20 millions au plus, compté d'avance : le temps d'un recompte reste ainsi
+borné. Toute autre forme (`-r`, un tube, un joker, une option inconnue, un `$` suivi d'un signe, une
+commande coupée sur plusieurs lignes, une répétition, une barre oblique inverse suivie d'une lettre, d'un
+chiffre ou d'un signe que les `grep` lisent autrement (`\\<`, `\\>`), une classe POSIX, un fichier refusé),
+un motif de plus de 300 signes, un fichier de plus de 5 Mo (sa taille lue avant lui sur le disque, après
+lui dans l'index) ou un recompte qui dépasse 2 secondes est « non relue », dite, sans échec. Le pre-commit
+recompte, contre l'index, les seules recherches qui touchent une ligne qu'un commit ajoute ou change (pas
+une ligne qui borde une suppression) aux tickets, specs et fichiers de décisions de `travail/` : un compte
+qui diffère y est un « compte faux » qui refuse le commit d'un ticket ou d'une spec (un fichier de
+décisions n'avertit que) ; une ligne déjà commitée n'y est jamais recomptée, ni une recherche que `HEAD`
+portait déjà (même commande, mêmes comptes) sur une ligne qui change autour d'elle (un renvoi renuméroté). Le compte final a une ligne
+par famille (renvois, noms, recherches, citations), et une famille dont rien n'est vérifié le dit à part
+(« <famille> : aucun relu », « aucune citation relue »).
+
+Code 1 dès qu'un renvoi est décalé, absent ou hors fichier, qu'une citation est fausse, qu'un nom est
+absent ou qu'un compte diffère ; 2 quand un
 fichier nommé est illisible (les autres sont relus quand même) ou que `git ls-files` échoue (rien
 n'est relu). Un fichier cité admis mais illisible est refusé, non lu. Les fichiers nommés
 se lisent tels quels, suivis par git ou non (un ticket se relit avant sa publication) ; parmi les
@@ -77,10 +118,13 @@ du dépôt (un nom de fichier seul est refusé, non lu).
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from collections import Counter
 from pathlib import Path
 
 try:
@@ -115,10 +159,56 @@ CITATION = re.compile(r"(?:`?(?P<id>" + DECISION_ID + r")`?|(?<![\w-])[Ss]érie\
                       r"`(?P<path>[^`\s]*[/\\]DECISIONS\.md)`")
 # Ce qui sépare une citation de la phrase qu'elle cite : deux-points, puis un guillemet ouvrant.
 QUOTE_START = re.compile(r"\s*:\s*«")
-# Le titre d'une série d'un fichier de décisions (« ## Série <n> — <titre> (<date>) ») ; un autre titre de
-# niveau 2 clôt la série.
+# Le titre d'une série d'un fichier de décisions (« ## Série <n> — <titre> (<date>) ») ; seul le titre de la
+# série suivante la clôt, comme dans `decisions.py` : ses sous-titres de niveau 2 (« ## Tranché en auto »)
+# en font partie.
 SERIES_TITLE = re.compile(r"^##\s+Série\s+(\d+)(?!\d)", re.M)
-NEXT_TITLE = re.compile(r"^##\s", re.M)
+# L'en-tête du bloc des tickets, en fin de paragraphe : « Décisions, mot pour mot (`<chemin>/DECISIONS.md`) : » ;
+# les puces qui le suivent citent ce fichier.
+BLOCK_HEAD = re.compile(r"Décisions, mot pour mot \(`(?P<path>[^`\s]*[/\\]DECISIONS\.md)`\)\s*:\s*\Z")
+# Une puce, et une puce relue du bloc : « - Série <n>[, <suite>] : « … » », la suite (« , Q3 point 3 (accepté,
+# série 5) », « (réponse de Mathis, « a ») ») allant jusqu'au deux-points qui ouvre la phrase citée, ses
+# guillemets appariés.
+BULLET = re.compile(r"\s*-\s")
+BLOCK_ITEM = re.compile(r"\s*-\s+Série\s+(?P<serie>\d+)(?!\d)(?:[,\s(](?:[^«»\n]|«[^«»\n]*»)*?)?(?=\s*:\s*«)")
+# Ce qui sépare deux phrases citées d'une même puce : « « … » ; « … » », « « … », « … » » ou « « … » et « … » ».
+NEXT_QUOTE = re.compile(r"\s*(?:[;,]|et)\s*«")
+# Les marques d'un bloc de code (« ``` » ou « ~~~ »), que `paragraphs` saute.
+FENCE = ("```", "~~~")
+
+# Une paire « `nom` (`chemin`) » : un nom entre accents graves suivi, entre parenthèses, d'un second terme
+# entre accents graves.
+NAME_PAIR = re.compile(r"`(?P<name>[A-Za-z_$][\w$.]*)(?:\(\))?`\s*\(`(?P<path>[^`\s]+)`\)")
+# Un second terme qui a l'air d'un chemin (un `/`, ou une extension de fichier de `FILE_NAME` : `objet.champ`
+# n'en est pas un) ; suivi de « :<ligne> », c'est un renvoi.
+PATH_SHAPED = re.compile(r"[^`\s]*/[^`\s]*|[^`\s/]*\.[A-Za-z]\w*")
+LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
+# Une ligne qui cite des recherches : elle commence par « Recherche : » ou « Tests qui lisent la fonction : »
+# (en gras ou suivie d'une précision, « **Recherche** (03/11/2026) : », comme la lit `check.py`) ; elle va
+# jusqu'à la ligne suivante de cette forme ou à la fin de son paragraphe.
+SEARCH_LINE = re.compile(r"\s*(?:[-*]\s+)?\*{0,2}(?:Recherche|Tests qui lisent la fonction)\b[^:\n]{0,80}:")
+# Une commande entre accents graves qui commence par `grep`, suivie du compte écrit : « — <n> », « — <n> et
+# <m> » ou « — <a>, <b> et <c> » ; une commande sans compte écrit ne se relit pas.
+SEARCH = re.compile(r"`(?P<cmd>grep\s[^`]*)`\s*—\s*(?P<counts>\d+(?:\s*(?:,|et)\s*\d+)*)")
+# Les options admises d'une recherche relue : `-c`, et au plus un mode, étendu (`-E`) ou littéral (`-F`).
+SEARCH_OPTIONS = {"-c", "-E", "-F"}
+# Les signes qui, dans un nom de fichier d'une recherche, disent une forme que le script ne relit pas (un
+# joker, un tube, une redirection, une substitution, une option).
+SEARCH_UNSAFE = re.compile(r"[|;&<>$`*?\[\]{}~()\\]|^-")
+# Les bornes du recompte : un motif plus long, un motif aux chemins plus nombreux (les alternatives de ses
+# groupes multipliées), un fichier plus gros, ou un recompte plus long, ne se relisent pas.
+SEARCH_PATTERN_MAX = 300
+SEARCH_PATHS_MAX = 1000
+# Le travail au plus d'un recompte, compté d'avance : ses chemins par le nombre de signes de sa plus longue
+# ligne (une expression sans répétition essaie chaque chemin à chaque place d'une ligne).
+SEARCH_WORK_MAX = 20_000_000
+# Les signes qu'une barre oblique inverse rend ordinaires, que `grep` et Python lisent pareil (`\<`, `\>`,
+# `\'`, une lettre ou un chiffre sont refusés), et en mode simple les signes de groupe et d'alternative
+# (`\(`, `\)`, `\|`) ; en mode étendu, ceux-ci et ceux de répétition deviennent des signes ordinaires.
+SEARCH_ESCAPED_BASIC = ".[]*^$\\/-|()"
+SEARCH_ESCAPED_E = SEARCH_ESCAPED_BASIC + "{}+?"
+SEARCH_FILE_MAX = 5_000_000
+SEARCH_SECONDS = 2.0
 
 
 def tracked(root):
@@ -301,7 +391,7 @@ def paragraphs(text):
     out, block, start, fence = [], [], None, None
     for n, line in enumerate(text.split("\n"), 1):
         mark = line.lstrip()[:3]
-        if fence or mark in ("```", "~~~"):
+        if fence or mark in FENCE:
             fence = None if fence == mark else (fence or mark)
             line = ""
         if block and (not line.strip() or BLOCK_START.match(line) or block[-1].lstrip().startswith("#")):
@@ -384,9 +474,13 @@ def quoted_after(block, at):
     guillemets imbriqués gardés entiers), et la position de son guillemet fermant ; None sans elle ou
     quand elle ne se ferme pas dans le paragraphe."""
     opening = QUOTE_START.match(block, at)
-    if not opening:
-        return None
-    depth, start = 1, opening.end()
+    return closed_quote(block, opening.end()) if opening else None
+
+
+def closed_quote(block, start):
+    """La phrase qui commence à `start`, juste après un guillemet ouvrant, jusqu'à son guillemet fermant (les
+    guillemets imbriqués gardés entiers), et la position de celui-ci ; None quand elle ne se ferme pas."""
+    depth = 1
     for k in range(start, len(block)):
         depth += {"«": 1, "»": -1}.get(block[k], 0)
         if depth == 0:
@@ -400,11 +494,12 @@ def flat(text):
 
 
 def series_of(text, number):
-    """Le texte de la série `number` d'un fichier de décisions, de son titre « ## Série <n> » au titre de
-    niveau 2 suivant ; None quand le fichier ne la titre pas (la première, s'il la titre deux fois)."""
+    """Le texte de la série `number` d'un fichier de décisions, de son titre « ## Série <n> » au titre
+    « ## Série » suivant ou à la fin du fichier (ses sous-titres de niveau 2 compris) ; None quand le
+    fichier ne la titre pas (la première, s'il la titre deux fois)."""
     for m in SERIES_TITLE.finditer(text):
         if int(m.group(1)) == number:
-            end = NEXT_TITLE.search(text, m.end())
+            end = SERIES_TITLE.search(text, m.end())
             return text[m.start():end.start() if end else len(text)]
     return None
 
@@ -426,19 +521,140 @@ def judge_citation(path, text, cited_id, number, quote):
     return None
 
 
-def check_citations(text, label, root, known, cache, read=None):
+def decisions_file(path, root, known, cache, read):
+    """(la raison de ne pas lire le fichier de décisions cité, son texte) : `cache` le garde par chemin cité.
+    Admis, il se lit sur le disque sous `root` par le chemin résolu qu'`admitted` a contrôlé, ou, avec
+    `read` (le hook : le contenu de l'index), par `read(<chemin cité>)`."""
+    if path not in cache:
+        target, reason = admitted(path, root, known)
+        body = None
+        if target and read is not None:
+            body = read(path)
+            reason = None if body is not None else "absent de l'index"
+        elif target:
+            try:
+                body = "\n".join(read_cited(target))
+            except OSError as err:
+                reason = f"illisible : {err.strerror or err}"
+        cache[path] = (reason, body)
+    return cache[path]
+
+
+def list_goes_on(block, at):
+    """Vrai quand la liste d'un bloc continue après la puce `block` : aucune ligne qui suit celle de la
+    position `at` (la fin de sa dernière phrase citée) ne commence hors retrait (ce serait une ligne qui
+    n'est pas une puce, collée à elle)."""
+    return all(line[:1].isspace() for line in block[at:].split("\n")[1:] if line)
+
+
+def block_item(block, start, label, heading, source, unparsed, wrong, skipped):
+    """Juge la puce `block` (première ligne `start`) de la liste du bloc `heading` (ligne de l'en-tête,
+    chemin cité) : chaque phrase citée qui suit « - Série <n>[, <suite>] : », et celles qui la suivent
+    (« « … » ; « … » »), doit être dans la série <n> ; une puce d'une autre forme est dite dans `unparsed`.
+    `source` : (racine, fichiers suivis, cache, lecteur de l'index) de `decisions_file`. Rend (le nombre de
+    phrases relues, vrai quand la liste continue après la puce, la place où finit sa suite : une citation
+    ordinaire avant elle, « - Série 5, reprise de Q3 de `…` : « … » », n'est pas jugée une seconde fois)."""
+    head_line, path = heading
+    # Une puce qui commence par une citation de son propre fichier, suivie de sa phrase (« - Série 5 de
+    # `…/DECISIONS.md` : « … » »), est une citation ordinaire, que `CITATION` relit contre ce fichier pour sa
+    # première phrase ; ses phrases suivantes se jugent ici contre le même fichier. Une citation plus loin
+    # dans la suite (« - Série 4 (cf. Q2 de `…`) : « … » ») ne compte pas.
+    own = CITATION.match(block, BULLET.match(block).end())
+    if own and QUOTE_START.match(block, own.end()):
+        quotes, cut = quotes_from(block, quoted_after(block, own.end()))
+        own_path, own_id = own.group("path"), own.group("id")
+        own_number = int(own.group("serie")) if own.group("serie") else None
+        if cut and unparsed is not None:
+            unparsed.append(f"{label}:{start} : « {flat(block)[:80]} » : non relue (une phrase citée ne se ferme pas)")
+        reason, body = decisions_file(own_path, *source)
+        for quote, end in quotes[1:]:
+            last = start + block.count("\n", 0, end)
+            where = f"{label}:{start} : « {flat(own.group(0))} »"
+            key = (flat(own.group(0)), flat(quote))
+            if reason:
+                skipped.append((start, last, f"{where} : refusé, non lu ({reason})", key))
+                continue
+            said = judge_citation(own_path, body, own_id, own_number, quote)
+            if said:
+                wrong.append((start, last, f"{where} : {said}", key))
+        return len(quotes[1:]), list_goes_on(block, quotes[-1][1]) if quotes else True, 0
+    item = BLOCK_ITEM.match(block)
+    quotes, cut = quotes_from(block, quoted_after(block, item.end()) if item else None)
+    if not quotes or cut:
+        if unparsed is not None:
+            why = "une phrase citée ne se ferme pas" if cut else "pas de la forme « - Série <n> : « … » »"
+            unparsed.append(f"{label}:{start} : « {flat(block)[:80]} » du bloc de `{path}` : non relue ({why})")
+    if not quotes:
+        # Une paraphrase peut couler sur une ligne sans retrait : la liste continue après elle.
+        return 0, True, item.end() if item else 0
+    number = int(item.group("serie"))
+    where = f"{label}:{start} : « Série {number} » du bloc de `{path}`"
+    reason, body = decisions_file(path, *source)
+    for quote, end in quotes:
+        last = start + block.count("\n", 0, end)
+        key = (f"bloc : série {number} de `{path}`", flat(quote))
+        if reason:
+            skipped.append((head_line, last, f"{where} : refusé, non lu ({reason})", key))
+            continue
+        said = judge_citation(path, body, None, number, quote)
+        if said:
+            wrong.append((head_line, last, f"{where} : {said}", key))
+    return len(quotes), list_goes_on(block, quotes[-1][1]), item.end()
+
+
+def quotes_from(block, found):
+    """Les phrases citées d'une puce à partir de la première, `found` ((phrase, place de son guillemet
+    fermant), ou None), et celles qui la suivent (« « … » ; « … » »), puis vrai quand une phrase suivante
+    s'ouvre sans se fermer."""
+    quotes, cut = [], False
+    while found:
+        quotes.append(found)
+        following = NEXT_QUOTE.match(block, found[1] + 1)
+        found = closed_quote(block, following.end()) if following else None
+        cut = bool(following) and found is None
+    return quotes, cut
+
+
+def check_citations(text, label, root, known, cache, read=None, unparsed=None):
     """Les citations de décisions d'un texte : (fausses, refusées, relues), chaque constat un quadruplet
     (première ligne, dernière ligne, « <label>:<n> : « <citation> » : … », clé), la dernière ligne étant
     celle de la fin de la phrase citée quand il y en a une, la clé la citation et sa phrase citée entière,
-    blancs réduits (le hook y reconnaît une citation que `HEAD` portait déjà). `cache` garde, par fichier
-    de décisions cité, ce qu'`admitted` en a dit et son texte. Le fichier cité, une fois admis, se lit sur
-    le disque sous `root` par le chemin résolu qu'`admitted` a contrôlé ; ou, avec `read` (le hook : le
-    contenu de l'index), par `read(<chemin cité>)`, qui rend son texte ou None, jamais par une commande qui
-    reçoive ce chemin. Dans un worktree, une série écrite au clone principal après le départ de la branche
-    y est absente."""
+    blancs réduits (le hook y reconnaît une citation que `HEAD` portait déjà). Deux formes : « <id> de
+    `<chemin>` » ou « série <n> de `<chemin>` » dans une phrase, et chaque puce « - Série <n>[, <suite>] :
+    « … » » de la liste qui suit un en-tête « Décisions, mot pour mot (`<chemin>`) : » en fin de paragraphe,
+    jusqu'au premier paragraphe qui n'est pas une puce, à un bloc de code en colonne 0, ou après une puce
+    relue suivie d'une ligne collée sans retrait (`block_item`, `list_goes_on`) ; chaque phrase citée d'une
+    puce relue (« « … » ; « … » ») est un constat à part, qui va de la ligne de l'en-tête (son chemin) à la
+    fin de cette phrase, et sa clé porte ce chemin. Une puce qui commence par une citation de son propre
+    fichier (« - Série 5 de `<chemin>` : « … » ») se juge contre ce fichier, chacune de ses phrases ; une
+    citation dans la suite d'une puce du bloc (« - Série 5, reprise de Q3 de `<chemin>` : « … » ») n'est pas
+    jugée une seconde fois. Une puce de la
+    liste d'une autre forme, ou dont une phrase ne se ferme pas, n'est pas relue (ou pas en entier) : avec
+    `unparsed` (une liste), elle y est dite avec sa ligne, sans échec. `cache` garde, par
+    fichier de décisions cité, ce qu'`admitted` en a dit et son texte (`decisions_file`) ; le fichier cité
+    ne se lit jamais par une commande qui reçoive son chemin. Dans un worktree, une série écrite au clone
+    principal après le départ de la branche y est absente."""
     wrong, skipped, seen = [], [], 0
+    heading = None  # (ligne de l'en-tête, chemin cité) du bloc ouvert
+    lines, previous_end = text.split("\n"), 0
     for start, block in paragraphs(text):
+        # Un bloc de code en colonne 0 entre deux paragraphes clôt la liste (`paragraphs` le saute comme des
+        # lignes vides) ; un bloc en retrait fait partie d'une puce.
+        if heading and any(line[:3] in FENCE for line in lines[previous_end:start - 1]):
+            heading = None
+        previous_end = start + block.count("\n")
+        suite_end = 0
+        if heading and BULLET.match(block):
+            read_here, still_open, suite_end = block_item(block, start, label, heading,
+                                                          (root, known, cache, read), unparsed, wrong, skipped)
+            seen += read_here
+            heading = heading if still_open else None
+        else:
+            heading = None
         for m in CITATION.finditer(block):
+            # Une citation dans la suite d'une puce du bloc : sa phrase est celle de la puce, déjà jugée.
+            if m.start() < suite_end:
+                continue
             seen += 1
             path, cited_id = m.group("path"), m.group("id")
             number = int(m.group("serie")) if m.group("serie") else None
@@ -447,19 +663,7 @@ def check_citations(text, label, root, known, cache, read=None):
             first = start + block.count("\n", 0, m.start())
             last = start + block.count("\n", 0, end)
             where = f"{label}:{first} : « {flat(m.group(0))} »"
-            if path not in cache:
-                target, reason = admitted(path, root, known)
-                body = None
-                if target and read is not None:
-                    body = read(path)
-                    reason = None if body is not None else "absent de l'index"
-                elif target:
-                    try:
-                        body = "\n".join(read_cited(target))
-                    except OSError as err:
-                        reason = f"illisible : {err.strerror or err}"
-                cache[path] = (reason, body)
-            reason, body = cache[path]
+            reason, body = decisions_file(path, root, known, cache, read)
             key = (flat(m.group(0)), None if quote is None else flat(quote))
             if reason:
                 skipped.append((first, last, f"{where} : refusé, non lu ({reason})", key))
@@ -467,6 +671,292 @@ def check_citations(text, label, root, known, cache, read=None):
             said = judge_citation(path, body, cited_id, number, quote)
             if said:
                 wrong.append((first, last, f"{where} : {said}", key))
+        head = BLOCK_HEAD.search(block)
+        if head:
+            heading = (start + block.count("\n", 0, head.start()), head.group("path"))
+    return wrong, skipped, seen
+
+
+def cited_lines(path, root, known, cache, read=None):
+    """(la raison de ne pas lire le fichier cité, ses lignes) : `cache` le garde par chemin cité, dans la forme
+    de celui des renvois (raison, lignes, chemin résolu). Admis, il se lit sur le disque par le chemin résolu
+    qu'`admitted` a contrôlé, ou, avec `read` (le hook : le contenu de l'index), par `read(<chemin cité>)`."""
+    if path not in cache:
+        target, reason = admitted(path, root, known)
+        lines = None
+        if target and read is not None:
+            body = read(path)
+            reason = None if body is not None else "absent de l'index"
+            lines = None if body is None else body.split("\n")
+            if lines and lines[-1] == "":
+                lines.pop()
+        elif target:
+            try:
+                lines = read_cited(target)
+            except OSError as err:
+                reason = f"illisible : {err.strerror or err}"
+        cache[path] = (reason, lines, target)
+    return cache[path][:2]
+
+
+def check_names(text, label, root, known, cache):
+    """Les paires « `nom` (`chemin`) » d'un texte : (absentes, non lues, relues). Seul un second terme qui a
+    l'air d'un chemin (un `/` ou une extension de fichier, sans « :<ligne> », la forme d'un renvoi) se relit ; il passe
+    par `admitted` (refusé : non lu, sans échec), puis le nom doit paraître en mot entier dans le fichier (un
+    nom qualifié, sinon par son dernier membre, comme pour un renvoi), sinon « absent »."""
+    wrong, skipped, seen = [], [], 0
+    for start, block in paragraphs(text):
+        for m in NAME_PAIR.finditer(block):
+            name, path = m.group("name"), m.group("path")
+            if LINE_SUFFIX.search(path) or not PATH_SHAPED.fullmatch(path) or path.startswith("//") \
+                    or "/" not in path and not FILE_NAME.search(path) and path not in known:
+                continue
+            seen += 1
+            where = f"{label}:{start + block.count(chr(10), 0, m.start())} : « {m.group(0)} »"
+            reason, lines = cited_lines(path, root, known, cache)
+            if reason:
+                skipped.append(f"{where} : non lu ({reason})")
+            elif not resolved(lines, name)[1]:
+                wrong.append(f"{where} : absent : {name} n'est pas dans {path}")
+    return wrong, skipped, seen
+
+
+def search_expression(mode, pattern):
+    """(l'expression Python du motif de `grep`, None), lu jeton par jeton dans une liste de formes admises, ou
+    (None, la raison de ne pas le relire) au premier jeton hors de la liste. Admis, dans les deux modes : un
+    signe ordinaire, `.`, une classe entre crochets (sans barre oblique inverse, `[` ni `[:`), une barre
+    oblique inverse suivie d'un signe de ponctuation (ce signe), l'alternative et les groupes (en mode simple,
+    `\\|` et `\\(` `\\)`, ses `|`, `(`, `)`, `+`, `?`, `{`, `}` étant des signes ordinaires ; en mode étendu,
+    `|`, `(` et `)`), `^` en tête et `$` en fin (en mode étendu, partout). Jamais de répétition (`*`, `+`,
+    `?`, `{` en mode étendu ; `*`, `\\+`, `\\?`, `\\{` en mode simple) : sans elle, le temps d'une
+    expression ne dépend que du nombre de ses chemins (les alternatives de ses groupes multipliées), borné
+    à `SEARCH_PATHS_MAX`. Une barre oblique inverse suivie d'un signe hors de `SEARCH_ESCAPED_BASIC` (ou
+    `SEARCH_ESCAPED_E`) : une lettre, un chiffre (`\\d`, `\\b`, une référence arrière), `\\<` ou `\\>`, que
+    `grep` et Python lisent autrement, est refusée aussi, comme un `^` ou un `$` du mode simple hors de tête
+    ou de fin."""
+    extended, out, k = mode == "-E", [], 0
+    # Une pile de groupes ouverts : [chemins des alternatives finies, chemins de l'alternative en cours].
+    stack = [[0, 1]]
+
+    def group_open():
+        stack.append([0, 1])
+        out.append("(?:")
+
+    def alternative():
+        stack[-1][0] += stack[-1][1]
+        stack[-1][1] = 1
+        out.append("|")
+
+    while k < len(pattern):
+        char, following = pattern[k], pattern[k + 1:k + 2]
+        if char == "\\":
+            if not following:
+                return None, "motif qui finit par une barre oblique inverse", 0
+            if not extended and following in "+?{}":
+                return None, "répétition (ce script ne relit que les motifs sans répétition)", 0
+            if following not in (SEARCH_ESCAPED_E if extended else SEARCH_ESCAPED_BASIC):
+                return None, f"« \\{following} », que grep et Python lisent autrement", 0
+            if not extended and following == "|":
+                alternative()
+            elif not extended and following == "(":
+                group_open()
+            elif not extended and following == ")":
+                if len(stack) == 1:
+                    return None, "groupe fermé sans être ouvert", 0
+                done, current = stack.pop()
+                stack[-1][1] *= done + current
+                out.append(")")
+            else:
+                out.append(re.escape(following))
+            k += 2
+            continue
+        if char == "[":
+            first = k + 1 + (following == "^")
+            first += pattern[first:first + 1] == "]"
+            close = pattern.find("]", first)
+            body = pattern[k:close + 1]
+            if close < 0 or "\\" in body or "[" in body[1:]:
+                return None, "classe entre crochets que ce script ne lit pas", 0
+            out.append(body)
+            k = close + 1
+            continue
+        if char == "*" or extended and char in "+?{":
+            return None, "répétition (ce script ne relit que les motifs sans répétition)", 0
+        if extended and char == "|":
+            alternative()
+        elif extended and char == "(":
+            group_open()
+        elif extended and char == ")":
+            if len(stack) == 1:
+                return None, "groupe fermé sans être ouvert", 0
+            done, current = stack.pop()
+            stack[-1][1] *= done + current
+            out.append(")")
+        elif char == "." or char == "^" and (extended or k == 0) or char == "$" and (extended or k == len(pattern) - 1):
+            out.append(char)
+        elif char in "^$":
+            # En mode simple, un `^` hors de tête ou un `$` hors de fin : ancre ou signe selon le grep.
+            return None, f"« {char} » hors de tête ou de fin, que les grep lisent autrement", 0
+        else:
+            out.append(re.escape(char))
+        if stack[-1][1] > SEARCH_PATHS_MAX:
+            return None, f"motif de plus de {SEARCH_PATHS_MAX} chemins", 0
+        k += 1
+    if len(stack) != 1:
+        return None, "groupe ouvert sans être fermé", 0
+    if stack[0][0] + stack[0][1] > SEARCH_PATHS_MAX:
+        return None, f"motif de plus de {SEARCH_PATHS_MAX} chemins", 0
+    return "".join(out), None, stack[0][0] + stack[0][1]
+
+
+def search_matcher(mode, pattern):
+    """(la fonction qui dit si une ligne porte le motif, lu comme `grep` le lirait (`-F` littéral, `-E` étendu,
+    sinon simple), None, ses chemins), ou (None, la raison de ne pas le relire, 0) : `search_expression` en
+    donne les formes admises ; un motif littéral compte 0 chemin (sa recherche ne revient jamais en arrière)."""
+    if len(pattern) > SEARCH_PATTERN_MAX:
+        return None, f"motif de plus de {SEARCH_PATTERN_MAX} signes", 0
+    if mode == "-F":
+        return (lambda line: pattern in line), None, 0
+    expression, why, paths = search_expression(mode, pattern)
+    if expression is None:
+        return None, why, 0
+    try:
+        compiled = re.compile(expression)
+    except re.error as err:
+        return None, f"motif illisible : {err}", 0
+    return (lambda line: compiled.search(line) is not None), None, paths
+
+
+def parse_search(cmd):
+    """(mode, motif, fichiers) d'une commande `grep -c [-E|-F] "<motif>" <fichiers>` lue sans shell, ou (None,
+    la raison de ne pas la relire). Une commande qui porte une substitution (`$nom`, `${`, `$(`), un `\\$` ou une
+    barre oblique inverse en fin de ligne, que le shell et `shlex` liraient autrement entre guillemets doubles,
+    n'est pas relue ; un `$` suivi d'un blanc, d'un guillemet ou de la fin (`"pass$"`) reste un `$`. Une
+    commande coupée sur plusieurs lignes n'est pas relue non plus : le retour à la ligne d'un motif cité
+    n'est pas dans le motif que `grep` reçoit."""
+    if re.search(r"\\\$|\$(?![\s\"']|$)", cmd) or "\n" in cmd:
+        return None, "commande que le shell lirait autrement ($ suivi d'un signe, ou coupée sur plusieurs lignes)"
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return None, "commande illisible"
+    options = []
+    while len(words) > 1 and words[1] in SEARCH_OPTIONS:
+        options.append(words.pop(1))
+    if words[:1] != ["grep"] or "-c" not in options or len(set(options)) != len(options) \
+            or {"-E", "-F"} <= set(options) or len(words) < 3:
+        return None, "pas de la forme grep -c [-E|-F] \"<motif>\" <fichiers>"
+    pattern, files = words[1], words[2:]
+    if pattern.startswith("-"):
+        return None, "option que ce script ne lit pas"
+    if any(SEARCH_UNSAFE.search(name) for name in files):
+        return None, "fichier nommé par un joker, un tube, une option ou une substitution"
+    mode = "-E" if "-E" in options else "-F" if "-F" in options else None
+    return (mode, pattern, files), None
+
+
+def recount(lines, matches, deadline):
+    """Le nombre de lignes qui portent le motif, ou None passé l'heure `deadline`, regardée à chaque ligne et à
+    la fin (le travail d'une ligne est borné d'avance par `SEARCH_WORK_MAX`)."""
+    found = 0
+    for line in lines:
+        if time.monotonic() > deadline:
+            return None
+        found += matches(line)
+    return None if time.monotonic() > deadline else found
+
+
+def search_segments(block):
+    """Les morceaux d'un paragraphe qui citent des recherches : (place de leur début, texte), de chaque ligne
+    « Recherche : » ou « Tests qui lisent la fonction : » à la suivante ou à la fin du paragraphe."""
+    starts, at = [], 0
+    for line in block.split("\n"):
+        if SEARCH_LINE.match(line):
+            starts.append(at)
+        at += len(line) + 1
+    return [(a, block[a:b]) for a, b in zip(starts, starts[1:] + [len(block)])]
+
+
+def file_too_big(target, lines):
+    """Vrai quand le fichier cité dépasse `SEARCH_FILE_MAX` octets : la taille sur le disque du chemin résolu
+    qu'`admitted` a contrôlé, lue avant le fichier, ou, sans lui, ses lignes lues (dans l'index) comptées en
+    octets."""
+    if lines is None:
+        try:
+            return target.stat().st_size > SEARCH_FILE_MAX
+        except OSError:
+            return False
+    return sum(len(line.encode("utf-8")) + 1 for line in lines) > SEARCH_FILE_MAX
+
+
+def search_key(match):
+    """Ce qui fait une recherche citée, d'un `SEARCH` trouvé : sa commande et ses comptes écrits, blancs
+    réduits (le hook y reconnaît une recherche que `HEAD` portait déjà, même si sa ligne change autour)."""
+    return flat(match.group("cmd")), flat(match.group("counts"))
+
+
+def search_keys(text):
+    """Les recherches citées d'un texte (`search_key` de chacune, avec leur nombre), sans rien recompter."""
+    found = Counter()
+    for _, block in paragraphs(text or ""):
+        for _, segment in search_segments(block):
+            found.update(search_key(m) for m in SEARCH.finditer(segment))
+    return found
+
+
+def check_searches(text, label, root, known, cache, read=None, dated=True):
+    """Les recherches citées d'un texte : (fausses, non relues, relues), chaque constat (première ligne,
+    dernière ligne, texte), de la ligne de la commande à celle de son compte écrit. Chaque `grep -c [-E|-F]
+    "<motif>" <fichiers>` suivi de « — <n> » (un compte par fichier) d'une ligne « Recherche : » ou « Tests qui
+    lisent la fonction : » (jusqu'à la suivante ou à la fin de son paragraphe) est recompté par le script
+    lui-même, sans lancer aucune commande : chaque fichier passe par `admitted` et se lit comme un renvoi (dans
+    l'index, avec `read`). Une autre forme, un motif hors des formes admises (`search_expression`), un fichier
+    trop gros ou un recompte trop long sont « non relue », sans échec. `dated` (lancement à la main) dit un
+    compte différent « à relancer, le fichier a peut-être changé depuis » ; sans lui (le hook, contre
+    l'index), c'est un « compte faux »."""
+    wrong, skipped, seen = [], [], 0
+    for start, block in paragraphs(text):
+        for at, segment in search_segments(block):
+            for m in SEARCH.finditer(segment):
+                first = start + block.count("\n", 0, at + m.start())
+                last = start + block.count("\n", 0, at + m.end())
+                where = f"{label}:{first} : `{flat(m.group('cmd'))}`"
+                written = [int(c) for c in re.findall(r"\d+", m.group("counts"))]
+                parsed, why = parse_search(m.group("cmd"))
+                if parsed and len(written) != len(parsed[2]):
+                    parsed, why = None, f"{len(written)} compte(s) écrit(s) pour {len(parsed[2])} fichier(s)"
+                matches, paths = None, 0
+                if parsed:
+                    matches, why, paths = search_matcher(parsed[0], parsed[1])
+                if not matches:
+                    skipped.append((first, last, f"{where} : non relue ({why})"))
+                    continue
+                deadline, said = time.monotonic() + SEARCH_SECONDS, []
+                for path, count in zip(parsed[2], written):
+                    target, reason = admitted(path, root, known)
+                    if not reason and read is None and file_too_big(target, None):
+                        reason = f"fichier de plus de {SEARCH_FILE_MAX} octets"
+                    lines = None
+                    if not reason:
+                        reason, lines = cited_lines(path, root, known, cache, read)
+                    if not reason and file_too_big(target, lines):
+                        reason = f"fichier de plus de {SEARCH_FILE_MAX} octets"
+                    # Le travail d'avance : les chemins du motif à chaque place de la plus longue ligne.
+                    if not reason and paths * max(map(len, lines), default=0) > SEARCH_WORK_MAX:
+                        reason = f"recompte de plus de {SEARCH_WORK_MAX} essais (chemins du motif par longueur de ligne)"
+                    found = None if reason else recount(lines, matches, deadline)
+                    if found is None:
+                        said, why = None, reason or f"recompte de plus de {SEARCH_SECONDS:g} s"
+                        break
+                    if found != count:
+                        said.append(f"{path} : " + (f"compte différent : écrit {count}, lu {found} ; à relancer, le "
+                                                    "fichier a peut-être changé depuis" if dated else
+                                                    f"compte faux : écrit {count}, lu {found}"))
+                if said is None:
+                    skipped.append((first, last, f"{where} : non relue ({why})"))
+                    continue
+                seen += 1
+                wrong += [(first, last, f"{where} : {s}", search_key(m)) for s in said]
     return wrong, skipped, seen
 
 
@@ -486,7 +976,10 @@ def main(argv=None, root=None):
         return 2
     wrong, skipped, seen, unread, cache = [], [], 0, [], {}
     # Les citations de décisions, comptées à part ; leur cache garde le texte entier des fichiers cités.
-    cited_wrong, cited_skipped, cited_seen, cited_cache = [], [], 0, {}
+    cited_wrong, cited_skipped, cited_seen, cited_cache, cited_unparsed = [], [], 0, {}, []
+    # Les noms cités avec leur fichier et les recherches citées, comptés à part.
+    names_wrong, names_skipped, names_seen = [], [], 0
+    search_wrong, search_skipped, search_seen, search_failed = [], [], 0, 0
     # Avec --fix : ce qui est corrigé (ou le serait, avec --essai), ce qui est laissé, les fichiers non écrits.
     fixed, left, unwritten = [], [], []
     for name in args:
@@ -521,20 +1014,42 @@ def main(argv=None, root=None):
             left += [f"laissé : {said}" + (f" ({why})" if why else "") for said, why, es in fixes
                      if not es or refusal]
         wrong += w
-        w, s, n = check_citations(text, name, root, known, cited_cache)
+        w, s, n = check_citations(text, name, root, known, cited_cache, unparsed=cited_unparsed)
         cited_wrong += [said for _, _, said, _ in w]
         cited_skipped += [said for _, _, said, _ in s]
         cited_seen += n
+        # Les noms cités avec leur fichier, et les recherches citées, sur le même cache que les renvois.
+        w, s, n = check_names(text, name, root, known, cache)
+        names_wrong, names_skipped, names_seen = names_wrong + w, names_skipped + s, names_seen + n
+        w, s, n = check_searches(text, name, root, known, cache)
+        search_wrong += [said for _, _, said, _ in w]
+        search_failed += len({(first, key) for first, _, _, key in w})
+        search_skipped += [said for _, _, said in s]
+        search_seen += n
     shown = fixed + left + unwritten if fix else wrong
-    for line in shown + cited_wrong + skipped + cited_skipped + unread:
+    for line in (shown + names_wrong + search_wrong + cited_wrong + skipped + names_skipped + search_skipped
+                 + cited_skipped + cited_unparsed + unread):
         print(line)
     print(f"{len(wrong)} renvoi(s) faux, {len(skipped)} refusé(s) non lu(s), sur {seen} relu(s)")
+    print(f"{len(names_wrong)} nom(s) absent(s), {len(names_skipped)} non lu(s), sur {names_seen} relu(s)")
+    print(f"{search_failed} recherche(s) au compte différent, {len(search_skipped)} non relue(s), "
+          f"sur {search_seen} relue(s)")
+    # Une famille dont rien n'a été vérifié (aucun relu, ou tous refusés) : son « 0 faux » ne vérifie rien.
+    for family, total, refused in (("renvois", seen, len(skipped)), ("noms", names_seen, len(names_skipped)),
+                                   ("recherches", search_seen, 0)):
+        if total == refused:
+            print(f"{family} : aucun relu")
     if fix:
         print(f"{len(fixed)} renvoi(s) {'à corriger (essai, rien écrit)' if trial else 'corrigé(s)'}, "
               f"{len(left)} laissé(s), {len(unwritten)} fichier(s) non écrit(s)")
     print(f"{len(cited_wrong)} citation(s) de décisions fausse(s), {len(cited_skipped)} refusée(s) non lue(s), "
           f"sur {cited_seen} relue(s)")
-    return 2 if unread else 1 if wrong or cited_wrong else 0
+    if cited_unparsed:
+        print(f"{len(cited_unparsed)} ligne(s) du bloc des décisions non relue(s)")
+    # Rien de vérifié (aucune citation, ou toutes refusées) : un « 0 fausse » ne passe pas pour une vérification.
+    if cited_seen == len(cited_skipped):
+        print("aucune citation relue : le compte des citations de décisions ne vérifie rien")
+    return 2 if unread else 1 if wrong or cited_wrong or names_wrong or search_wrong else 0
 
 
 def fix_targets(fixes):

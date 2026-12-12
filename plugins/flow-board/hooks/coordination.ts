@@ -2,7 +2,7 @@
 // tient le siège) y écrit ses consignes, une entrée par consigne ; le mod de chaque manager le relit
 // toutes les 5 secondes et applique lui-même ce qui vise sa mission, une fois.
 //
-// Module pur, sans import du modèle : `register.tsx` lit et écrit le fichier, ce module dit ce qu'il
+// Module pur, sans import du modèle : `siege-coo.ts` lit le fichier (`readCoordination`) et `register.tsx` l'écrit, ce module dit ce qu'il
 // contient et ce qu'une écriture peut en retirer. Il porte aussi les textes fixes des réveils d'un manager
 // et la cible d'un réveil que Claude envoie lui-même (`wakeTarget`).
 //

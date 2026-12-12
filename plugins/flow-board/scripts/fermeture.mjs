@@ -19,7 +19,13 @@
 //                 se retirer, par la commande imprimée (code 0)
 //   DÉJÀ RETIRÉ   le worktree n'existe plus, la branche est fusionnée (code 0)
 //   ATTENDRE : …  la session travaille : remettre la fermeture à plus tard ; avec --apres-arret, la session
-//                 finit de s'arrêter : relancer la même commande (code 3)
+//                 finit de s'arrêter : relancer la même commande (code 3) ; avec --avec-rm (le compte rendu au
+//                 relais), avant l'arrêt et hors du constat du retrait, le script relit d'abord la session occupée
+//                 jusqu'à son repos, 60 s au plus, chaque lecture refaisant toutes ses vérifications ; SÛR ou DÉJÀ
+//                 RETIRÉ seulement sur deux lectures de suite dans le même état de session ; la consigne le lance avec un délai qui couvre cette attente ;
+//                 la session d'arrière-plan figée pendant toute l'attente ("idle", "working", la même entrée à chaque
+//                 lecture, sous --session) : toujours ATTENDRE, seule la ligne « suite » change et fait demander
+//                 l'accord de la personne pour claude stop (le script n'arrête rien)
 //   ARRÊT : …     quelque chose n'est pas sûr : ne rien arrêter ni retirer, le dire (code 2)
 //   ÉCHEC : …     argument hors forme, git ou claude en échec : rien n'est sûr (code 1)
 //
@@ -71,8 +77,8 @@
 // patchs, où la branche reste gardée « pas entièrement contenue » ; un nom de branche hors
 // forme n'est qu'une ligne GARDÉE) ; le mode ne se mêle pas à --worktree ni à --apres-arret.
 //
-// Sans dépendance hors de Node. `FLOW_BOARD_CLAUDE` désigne un autre exécutable `claude`, et `FLOW_BOARD_ATTENTE_ARRET_MS`
-// raccourcit l'attente de la fin d'une session (les tests).
+// Sans dépendance hors de Node. `FLOW_BOARD_CLAUDE` désigne un autre exécutable `claude`, `FLOW_BOARD_ATTENTE_ARRET_MS`
+// raccourcit l'attente de la fin d'une session, et `FLOW_BOARD_ATTENTE_REPOS_MS` celle de son repos (les tests).
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, realpathSync } from 'node:fs'
@@ -83,13 +89,17 @@ export class ClosingError extends Error {}
 
 /**
  * Un verdict qui arrête la fermeture, avec sa raison ; `wait` : la session travaille, à reprendre plus tard ;
+ * `busy` : de même, la session du worker montrée occupée (`check` peut attendre son repos, sous `--avec-rm`) ;
  * `stopping` : après l'arrêt, le processus `pid` de la session finit de s'arrêter (`check` attend sa fin).
+ * `agent` : pour `busy`, l'entrée de `claude agents --json` de la session du worker lue occupée (le constat d'une
+ * session figée la compare d'une lecture à l'autre).
  */
 class Stop extends Error {
-  constructor(message, kind = 'arret', pid = undefined) {
+  constructor(message, kind = 'arret', pid = undefined, agent = undefined) {
     super(message)
     this.kind = kind
     this.pid = pid
+    this.agent = agent
   }
 }
 
@@ -179,14 +189,28 @@ const STOP_POLL_MS = 100
 export const stopWaitMs = (value = process.env.FLOW_BOARD_ATTENTE_ARRET_MS) =>
   typeof value === 'string' && /^\d{1,7}$/.test(value) ? Math.min(STOP_WAIT_MS, Number(value)) : STOP_WAIT_MS
 
+/**
+ * Le plus long qu'attend le script, sous `--avec-rm` (le compte rendu du worker au relais) et avant l'arrêt, qu'une
+ * session montrée occupée passe au repos : elle finit son dernier tour. `FLOW_BOARD_ATTENTE_REPOS_MS` (les tests) ne
+ * peut que raccourcir cette attente : un entier de millisecondes, sinon ignoré.
+ */
+const REST_WAIT_MS = 60_000
+const REST_POLL_MS = 2_000
+export const restWaitMs = (value = process.env.FLOW_BOARD_ATTENTE_REPOS_MS) =>
+  typeof value === 'string' && /^\d{1,7}$/.test(value) ? Math.min(REST_WAIT_MS, Number(value)) : REST_WAIT_MS
+
+/** Attend `ms`, sans rien lancer ni envoyer. */
+export const sleep = ms => {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
 /** Attend, sans rien lancer ni envoyer, que `pid` disparaisse, au plus `ms` ; rend vrai s'il a disparu. */
 const waitGone = (pid, ms) => {
-  const tick = new Int32Array(new SharedArrayBuffer(4))
   const end = Date.now() + ms
   while (isAlive(pid)) {
     const left = end - Date.now()
     if (left <= 0) return false
-    Atomics.wait(tick, 0, 0, Math.min(STOP_POLL_MS, left))
+    sleep(Math.min(STOP_POLL_MS, left))
   }
   return true
 }
@@ -269,6 +293,19 @@ const agents = all => {
 /** Une session au repos : "status": "idle" et pas "state": "working" ; tout autre état (absent, inconnu) fait attendre. */
 export const isIdle = a => a.status === 'idle' && a.state !== 'working'
 
+/**
+ * Une session d'arrière-plan montrée "status": "idle" avec "state": "working", sous un id en forme : l'état qu'une
+ * session finie peut garder des heures, mais aussi celui d'une session qui attend une tâche de fond, sans avoir fini.
+ */
+const isFrozenEntry = a => a !== null && typeof a === 'object' && a.kind === 'background' && a.status === 'idle' && a.state === 'working' && isSafeSession(a.id)
+
+/** Deux entrées de `claude agents --json` égales champ par champ (l'ordre des clés n'y compte pas). */
+const sameEntry = (a, b) => {
+  if (a === null || typeof a !== 'object' || b === null || typeof b !== 'object') return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && JSON.stringify(a[k]) === JSON.stringify(b[k]))
+}
+
 /** Une session montrée arrêtée par `--all` : sans pid, en "state": "stopped" ou "done". */
 export const isShownStopped = a => (a.pid === undefined || a.pid === null) && (a.state === 'stopped' || a.state === 'done')
 
@@ -319,11 +356,60 @@ export const check = (argv, cwd = process.cwd()) => {
     try {
       return verdict(args, cwd, lines)
     } catch (err) {
-      if (err instanceof Stop) return { verdict: err.kind === 'wait' || err.kind === 'stopping' ? 'ATTENDRE' : 'ARRÊT', reason: err.message, lines, ...(err.kind === 'stopping' ? { stopping: err.pid } : {}) }
+      if (err instanceof Stop) return { verdict: err.kind === 'wait' || err.kind === 'busy' || err.kind === 'stopping' ? 'ATTENDRE' : 'ARRÊT', reason: err.message, lines, ...(err.kind === 'stopping' ? { stopping: err.pid } : {}), ...(err.kind === 'busy' ? { isBusy: true, agent: err.agent } : {}) }
       throw err
     }
   }
   const first = once()
+  // Le compte rendu du worker au relais (`--avec-rm`), avant l'arrêt, hors du constat du retrait : sa session, montrée
+  // occupée, finit son dernier tour. La relire jusqu'à ce qu'elle soit au repos, au plus `restWaitMs`, chaque lecture
+  // refaisant toutes les vérifications depuis le début. Un SÛR ou un DÉJÀ RETIRÉ (qui imprime claude stop pour une
+  // session encore lancée dans son worktree retiré, au repos) ne vaut que sur deux lectures de suite, dans le même
+  // état de session, une pause entière entre elles : un repos d'un instant (un tour relancé
+  // juste après) n'arrête jamais la session. Tout autre verdict lu pendant l'attente (un ARRÊT de l'arbre qu'écrit la
+  // session à son dernier tour, ATTENDRE d'une session qui démarre, une lecture ratée de git ou de claude agents) est
+  // provisoire : la relecture continue. À la fin de l'attente sans deux lectures au repos, ATTENDRE, comme avant
+  // l'attente (la première lecture l'avait rendu), sans claude stop, sauf dans la ligne « suite » d'une session figée
+  // (`frozen`), qui ne le propose que pour l'accord de la personne. Attendre n'arrête rien et ne retire rien.
+  if (first.isBusy && args.withRm && !args.isAfterStop && !args.isRemovalCheck) {
+    const ms = restWaitMs()
+    const poll = Math.min(REST_POLL_MS, Math.max(50, Math.floor(ms / 20)))
+    // Une horloge monotone : un recul de l'heure du poste n'allonge pas l'attente.
+    const end = performance.now() + ms
+    let last = first
+    // Le verdict qui clôt l'attente sur deux lectures de suite dans le même état de session : SÛR ou DÉJÀ RETIRÉ, quel
+    // que soit l'état de la session (au repos, et claude stop imprimé ; arrêtée ; absente).
+    const isCalm = r => r.verdict === 'SÛR' || r.verdict === 'DÉJÀ RETIRÉ'
+    const stateFr = { idle: 'au repos', stopped: 'arrêtée', absent: 'absente de claude agents', app: 'de l’app' }
+    let calmReads = 0
+    // Une session figée : chaque lecture de l'attente, la première comprise, la montre occupée sous la même entrée,
+    // d'arrière-plan, "idle" et "working" (`isFrozenEntry`) ; une lecture d'un autre verdict ou d'une autre entrée casse
+    // le constat. Il ne change que la ligne « suite » (`nextStep`) : le verdict reste ATTENDRE, rien n'est arrêté.
+    let isFrozen = isFrozenEntry(first.agent)
+    let reads = 1
+    for (;;) {
+      if (calmReads >= 2) return last
+      const left = end - performance.now()
+      // La lecture qui confirmerait un repos veut sa pause entière : sinon, ATTENDRE.
+      if (calmReads === 1 && left < poll) return { verdict: 'ATTENDRE', reason: `la session vient d’être vue ${stateFr[last.session] ?? 'hors de l’occupation'}, sans seconde lecture dans le même état avant la fin de l’attente (${ms} ms) : remets la fermeture à plus tard`, lines: [] }
+      if (left <= 0)
+        return last.isBusy
+          ? { ...last, reason: `${last.reason} (toujours occupée après ${ms} ms d’attente)`, ...(isFrozen && reads >= 2 ? { frozen: { id: first.agent.id, ms, reads, poll } } : {}) }
+          : { verdict: 'ATTENDRE', reason: `pendant l’attente du repos de la session (${ms} ms), la dernière lecture a rendu « ${last.reason ? `${last.verdict} : ${last.reason}` : last.verdict} » : remets la fermeture à plus tard`, lines: [] }
+      sleep(Math.min(poll, left))
+      let next
+      try {
+        next = once()
+      } catch (err) {
+        if (!(err instanceof ClosingError)) throw err
+        next = { verdict: 'ÉCHEC', reason: err.message, lines: [] }
+      }
+      calmReads = isCalm(next) ? (calmReads > 0 && next.session === last.session ? calmReads + 1 : 1) : 0
+      isFrozen = isFrozen && next.isBusy === true && sameEntry(next.agent, first.agent)
+      reads += 1
+      last = next
+    }
+  }
   if (first.stopping === undefined) return first
   // Juste après l'arrêt, la session finit de s'arrêter (son verrou, son processus encore là) : attendre sa fin, au
   // plus quelques secondes, puis tout revérifier depuis le début (worktrees, sessions, fusion, arbre, instantanés,
@@ -598,7 +684,8 @@ const sessionState = (args, running, worktree, isApp, lines, isAfterStop, seen =
   }
   // Son id entre dans la commande imprimée : seulement en forme (une valeur lue de claude agents).
   if (!isSafeSession(own.id)) throw new Stop(`l'id de la session relu de claude agents est hors forme (${JSON.stringify(own.id)}) : n'arrête rien`)
-  if (!isIdle(own)) throw new Stop(`la session ${JSON.stringify(own.id)} n'est pas montrée au repos (status ${JSON.stringify(own.status)}, state ${JSON.stringify(own.state)}) : remets la fermeture à plus tard`, 'wait')
+  // L'entrée lue part avec l'attente : seulement celle trouvée par l'id reçu (`--session`), jamais une session du dossier.
+  if (!isIdle(own)) throw new Stop(`la session ${JSON.stringify(own.id)} n'est pas montrée au repos (status ${JSON.stringify(own.status)}, state ${JSON.stringify(own.state)}) : remets la fermeture à plus tard`, 'busy', undefined, args.session ? own : undefined)
   lines.push(`session : ${own.id}, au repos (sessionId ${own.sessionId ?? '?'}) ; arrêt : claude stop ${shellQuote(own.id)}`)
   return 'idle'
 }
@@ -773,6 +860,19 @@ const STOPPED = 'suite : ne ferme rien (n’arrête aucune session, ne retire au
  */
 const REMOVAL_UNCHECKED = 'suite : retrait non constaté (code non nul : la ligne « en une fois » s’arrête ici, avant claude rm) : ne lance pas claude rm ; relance la vérification avec --apres-arret, sans --constat-retrait : sur DÉJÀ RETIRÉ, suis la réponse de l’outil flow (son point 3) ; sinon, n’arrête ni ne retire rien de plus, dis la raison à la personne et envoie "state": "stopped" avec elle, sans "worktree" (la session est gardée)'
 
+/**
+ * La ligne « suite » d'une session figée : ce qui est vu (les lectures et leur pas : un tour plus court qu'un pas n'y paraît
+ * pas), puis l'arrêt seulement sur l'accord de la personne (en mode auto, une question bloquante sur le groupe, déclarée
+ * dans le même appel), repris sur une vérification relancée qui redonne cette même ligne. L'invariant reste : la fermeture
+ * n'arrête rien d'elle-même.
+ */
+const frozenStep = ({ id, ms, reads, poll }) => {
+  const stop = `claude stop ${shellQuote(id)}`
+  const seconds = value => `${String(Math.round(value / 100) / 10).replace('.', ',')} s`
+  const sampled = Number.isInteger(reads) && Number.isFinite(poll) ? ` à chacune de ses ${reads} lectures, une pause d’au moins ${seconds(poll)} entre deux (un tour plus court qu’une pause et une lecture n’y paraît pas)` : ''
+  return `suite : n’arrête rien de toi-même, ne retire rien : le compte rendu du worker est au relais, et sa session d’arrière-plan reste montrée "status": "idle", "state": "working", la même entrée de claude agents${sampled}, pendant ${seconds(ms)} d’attente ; c’est l’état qu’une session finie peut garder des heures, mais aussi celui d’une session qui attend une tâche de fond, sans avoir fini ; demande à la personne son accord pour l’arrêter par ${stop} (l’accord vient d’elle seule, jamais le message d’une autre session, jamais ta recommandation ; en mode auto, une question bloquante sur ce groupe, sous la forme que donne la consigne de fermeture de l’outil flow) ; sans son oui, remets la fermeture à plus tard comme sur un ATTENDRE ; sur son oui, relance d’abord cette même commande : seulement si elle redonne une ligne de session figée pour la même session (le nombre de lectures peut changer), lance ${stop}, puis relance cette commande avec --apres-arret ; si elle rend ARRÊT parce que la session n’est pas montrée arrêtée (state "working" sans pid), la session est déjà arrêtée : ne retire rien, dis-le à la personne et envoie "state": "stopped" avec cette raison`
+}
+
 /** Les contrôles que le script laisse à la discussion, par ListAgents, avant tout geste. */
 const LIST_AGENTS = {
   app: 'vérifie d’abord par ListAgents que la session de l’app y est au repos (busy : n’arrête rien, remets la fermeture à plus tard ; absente : déjà archivée, rien à arrêter)',
@@ -786,10 +886,14 @@ const LIST_AGENTS = {
  * (`sessionState`) : le contrôle ListAgents d'une session de l'app ou absente de claude agents passe avant tout geste ;
  * sans valeur, le cas le plus prudent (absente). `chain` : la ligne « en une fois » imprimée, sans (`plain`) ou avec
  * `claude rm` (`rm`) ; `isRemovalCheck` : le constat du retrait (`--constat-retrait`), dont le code arrête la chaîne.
+ * `frozen` : la session du worker vue figée pendant toute l'attente de `--avec-rm` (`check`), son id et la durée de
+ * l'attente : sur ATTENDRE avant l'arrêt, la seule ligne qui imprime claude stop hors d'un verdict SÛR ou DÉJÀ RETIRÉ,
+ * et seulement pour l'accord de la personne, jamais un geste pris seul.
  */
-export const nextStep = (verdict, isAfterStop, session = 'absent', { chain, isRemovalCheck = false } = {}) => {
+export const nextStep = (verdict, isAfterStop, session = 'absent', { chain, isRemovalCheck = false, frozen } = {}) => {
   if (isRemovalCheck && verdict === 'DÉJÀ RETIRÉ') return 'suite : retrait constaté (code 0) : la ligne « en une fois » continue d’elle-même (claude rm quand elle le porte), n’y ajoute rien ; la branche reste : ne la supprime pas'
   if (isRemovalCheck) return REMOVAL_UNCHECKED
+  if (verdict === 'ATTENDRE' && !isAfterStop && isSafeSession(frozen?.id)) return frozenStep(frozen)
   if (verdict === 'SÛR' && isAfterStop) {
     const check = session === 'app' ? `${LIST_AGENTS.appAfter} ; puis ` : session === 'absent' ? `${LIST_AGENTS.absent} ; puis ` : ''
     if (chain === 'plain' || chain === 'rm')
@@ -804,7 +908,7 @@ export const nextStep = (verdict, isAfterStop, session = 'absent', { chain, isRe
   }
   // Après l'arrêt, seule la session qui finit de s'arrêter fait attendre : relancer, un nombre borné de fois.
   if (verdict === 'ATTENDRE' && isAfterStop) return 'suite : la session finit de s’arrêter : ne retire rien ; relance cette même commande, au plus 3 fois ; encore ATTENDRE à la troisième : ne retire rien, dis-le à la personne, puis envoie "state": "stopped" avec la raison'
-  if (verdict === 'ATTENDRE') return 'suite : n’arrête rien, ne retire rien ; remets la fermeture à plus tard (une réponse suivante de l’outil flow la reprendra) et dis-le en une ligne'
+  if (verdict === 'ATTENDRE') return 'suite : n’arrête rien, ne retire rien ; remets la fermeture à plus tard et dis-le en une ligne : relance alors cette même commande, celle de la procédure entière (une réponse suivante de l’outil flow peut n’en redonner qu’une ligne de rappel, « Closing pending »)'
   if (verdict === 'DÉJÀ RETIRÉ') {
     const rm = 'rien à retirer ; la réponse de l’outil flow dit si claude rm se fait'
     if (session === 'idle') return `suite : arrête la session (la commande claude stop ci-dessus) ; ${rm}`
@@ -824,7 +928,7 @@ const main = argv => {
     const out = check(argv)
     console.log(out.reason ? `${out.verdict} : ${out.reason}` : out.verdict)
     for (const line of out.lines) console.log(line)
-    console.log(nextStep(out.verdict, isAfterStop, out.session, { chain: out.chain, isRemovalCheck }))
+    console.log(nextStep(out.verdict, isAfterStop, out.session, { chain: out.chain, isRemovalCheck, frozen: out.frozen }))
     return exitCode(out.verdict, isRemovalCheck)
   } catch (err) {
     console.log(`ÉCHEC : ${err instanceof ClosingError ? err.message : String(err.message)} ; rien n'est sûr : n'arrête rien, ne retire rien`)

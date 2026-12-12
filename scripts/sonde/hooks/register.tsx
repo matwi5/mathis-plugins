@@ -10,7 +10,7 @@
 // tout de suite ou après <s> secondes. Et les essais du COO de flow-board : `/sonde-envoyer-a` (un message à
 // une autre discussion, `$.session.send`), `/sonde-compacte` (`$.session.compact`), et, réglés par
 // l'environnement, une note ajoutée au contexte de chaque message (`SONDE_CONTEXTE`) et l'effort de chaque
-// requête réécrit (`SONDE_EFFORT`). `/sonde-modele <alias>` envoie les requêtes suivantes du fil principal sur
+// requête réécrit (`SONDE_EFFORT`), ou une note d'une taille donnée (`SONDE_CONTEXTE_SIGNES`). `/sonde-modele <alias>` envoie les requêtes suivantes du fil principal sur
 // ce modèle, `/sonde-modele` seul les ramène sur celui de la session (essai de Fable 5.2).
 // Sous l'id de la session qui l'a lancée (`SONDE_LANCEUR`, posé par `scripts/sonde.py`), la sonde refuse
 // `/sonde-envoi` (avec ou sans `--commande`), `/sonde-envoyer-a`, `/sonde-compacte`, le modèle imposé par
@@ -149,16 +149,39 @@ function short(s: unknown) {
 // Les essais du COO, réglés par l'environnement (`scripts/sonde.py --env`) : `SONDE_CONTEXTE` ajoute une
 // note au contexte de chaque message (le modèle la lit-il au tour même ?), `SONDE_EFFORT` réécrit
 // l'effort de chaque requête du fil principal (`turn.step`). Lus une fois par processus.
-type Essais = { contexte?: string; effort?: string };
+// `SONDE_CONTEXTE_SIGNES=<n>` ajoute à la place une note d'exactement <n> signes (`noteDeTaille`) : jusqu'à quelle
+// taille le moteur montre-t-il entier un contexte joint par un mod ? `SONDE_CONTEXTE_LETTRE=<un signe>` remplit
+// la note de ce signe au lieu de « x » (un « é » de deux octets distingue un seuil en signes d'un seuil en octets).
+type Essais = { contexte?: string; effort?: string; signes?: number; lettre?: string };
 let essais: Promise<Essais> | null = null;
 function essaisOf($: any): Promise<Essais> {
   if (!essais) {
-    essais = Promise.all([$.env.get("SONDE_CONTEXTE"), $.env.get("SONDE_EFFORT")]).then(([contexte, effort]: (string | undefined)[]) => ({
+    essais = Promise.all([$.env.get("SONDE_CONTEXTE"), $.env.get("SONDE_EFFORT"), $.env.get("SONDE_CONTEXTE_SIGNES"), $.env.get("SONDE_CONTEXTE_LETTRE")]).then(([contexte, effort, signes, lettre]: (string | undefined)[]) => ({
       contexte: contexte || undefined,
       effort: effort || undefined,
+      signes: signes && /^[1-9][0-9]{0,6}$/.test(signes) ? Number(signes) : undefined,
+      // Un seul signe du plan de base, ni espace ni contrôle : la note garde sa taille en signes.
+      lettre: lettre && /^[^\s\p{C}]$/u.test(lettre) && lettre.length === 1 ? lettre : undefined,
     }));
   }
   return essais;
+}
+
+// Une note d'exactement `n` signes, faite de lignes de 1 000 signes : la ligne k commence par « REPERE <k> »
+// (k × 1 000 signes lus avant sa fin), et la note finit par « FIN <n> ». Le plus grand repère et la fin que le
+// modèle dit lire montrent jusqu'où le moteur lui a donné la note.
+export function noteDeTaille(n: number, lettre = "x"): string {
+  const fin = `FIN ${n}`;
+  if (n <= fin.length) return fin.slice(0, n);
+  const corps = n - fin.length;
+  const lignes: string[] = [];
+  let taille = 0;
+  for (let k = 1; taille + 1000 <= corps; k++) {
+    const tete = `REPERE ${k} `;
+    lignes.push(tete + lettre.repeat(999 - tete.length) + "\n");
+    taille += 1000;
+  }
+  return lignes.join("") + lettre.repeat(corps - taille) + fin;
 }
 
 // Un id de session (le nom du transcript) : un UUID ; tout autre premier mot est un nom, tel que
@@ -212,9 +235,10 @@ export const register = (on: any) => {
   on("prompt.submit", async ($: any, e: any, next: any) => {
     await log($, "prompt.submit", { origin: e.origin, turnId: e.turnId, command: e.command, isMeta: e.isMeta, text: short(e.text), context: e.context?.length });
     // Essai 1 : une note ajoutée au contexte d'un message (pas d'une commande), que le modèle doit lire.
-    const { contexte } = await essaisOf($);
-    const sent = contexte && !e.command ? { ...e, context: [...(e.context ?? []), `Note de la sonde : le mot du jour est « ${contexte} ».`] } : e;
-    if (sent !== e) await log($, "contexte:ajouté", { mot: contexte });
+    const { contexte, signes, lettre } = await essaisOf($);
+    const note = signes ? noteDeTaille(signes, lettre) : contexte ? `Note de la sonde : le mot du jour est « ${contexte} ».` : null;
+    const sent = note && !e.command ? { ...e, context: [...(e.context ?? []), note] } : e;
+    if (sent !== e) await log($, "contexte:ajouté", signes ? { signes: note!.length } : { mot: contexte });
     const r = await next(sent);
     await log($, "prompt.submit:after", { turnId: e.turnId, drop: r?.drop, text: short(r?.text), context: r?.context?.length });
     return r;

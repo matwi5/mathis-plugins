@@ -207,6 +207,13 @@ const MERGE_MATRIX = {
     'valeur abîmée': covered('nom-du-worktree-note.test.mjs', 'fusion de deux copies, une valeur abîmée'),
     'deux ordres': covered('nom-du-worktree-note.test.mjs', 'fusion de deux copies, dans les deux ordres'),
   },
+  keepReopened: {
+    'date illisible': covered('matrice-fusion.test.ts', 'matrice · reopened · date illisible'),
+    'date future': covered('matrice-fusion.test.ts', 'matrice · reopened · date future'),
+    'valeur absente': covered('matrice-fusion.test.ts', 'matrice · reopened · valeur absente'),
+    'valeur abîmée': covered('matrice-fusion.test.ts', 'matrice · reopened · valeur abîmée'),
+    'deux ordres': covered('matrice-fusion.test.ts', 'matrice · reopened · deux ordres'),
+  },
   keepManagerReports: {
     'date illisible': covered('depot-manager.test.ts', 'une marque hors forme n’est pas reprise'),
     'date future': why('sans objet : le plus ancien des deux dépôts reste, une date future ne l’emporte donc jamais sur une date en forme ; au-delà de la borne de isTime, la marque est hors forme (testé avec les dates illisibles)'),
@@ -426,4 +433,24 @@ test('la référence gardée d’un worker est bornée à la lecture du relais, 
   assert.ok(codeOf(RELAY, 'soundOwnRef').includes('ownAddressForm(address, form)'), 'soundOwnRef ne borne plus l’adresse')
   // L'effacement retire le fichier d'entrée entier (aucun champ n'y est effacé seul) : la famille des entrées de relais.
   assert.ok(read('hooks/erase-run.ts').includes('relayEntryFilesOf'), 'erase-run.ts ne retire plus les fichiers d’entrée du relais')
+})
+
+// --- La trace des alertes de silence déjà données (SilenceTrace, une clé du magasin par mission) ---------------
+// Écrite par la seule discussion qui tient la mission, après une alerte entrée, et relue par elle : chaque champ est
+// borné à la lecture, en un seul point (`soundSilenceTrace`), réécrit par `nextSilenceTrace`, et la clé part avec la
+// mission (`missionFamilyKey` d'`erase-run.ts`). Un champ ajouté au type sans sa borne fait échouer ce test.
+
+const SILENCE = read('hooks/silence.ts')
+
+test('chaque champ de la trace des alertes de silence est borné à la lecture, réécrit à l’écriture, et sa clé part avec la mission', () => {
+  const trace = keysOf(SILENCE, 'SilenceTrace')
+  const alert = keysOf(SILENCE, 'SilenceAlert')
+  assert.deepEqual(trace, ['v', 'run', 'by', 'at', 'alerts'], `champs lus : ${trace.join(', ')}`)
+  assert.deepEqual(alert, ['group', 'send', 'lastAt'], `champs lus : ${alert.join(', ')}`)
+  const sound = codeOf(SILENCE, 'soundSilenceTrace')
+  for (const k of trace) assert.ok(sound.includes(`x.${k}`), `soundSilenceTrace ne borne plus ${k}`)
+  for (const k of alert) assert.ok(new RegExp(`\\{[^}]*\\b${k}\\b[^}]*\\} = a`).test(sound), `soundSilenceTrace ne relit plus ${k}`)
+  const next = codeOf(SILENCE, 'nextSilenceTrace')
+  for (const k of ['v: 1', 'run: run.id', 'by,', 'at: now', 'alerts:']) assert.ok(next.includes(k), `nextSilenceTrace n’écrit plus ${k}`)
+  assert.ok(codeOf(read('hooks/erase-run.ts'), 'missionFamilyKey').includes('silenceKey(runId)'), 'l’effacement d’une mission ne retire plus sa trace des alertes de silence')
 })

@@ -678,9 +678,10 @@ def private_path(top, name):
     return path, path.with_name(path.name + ".lock")
 
 
-def commit_tree(top, rel, mode, head, blob, phase):
+def commit_tree(top, rel, mode, head, blob, phase, what="la série"):
     """L'arbre du commit : celui de `head` où `rel` vaut `blob`, construit dans un index privé où le hook
-    pre-commit tourne ; DecisionError (code 3) si le hook refuse ou si l'arbre change autre chose."""
+    pre-commit tourne ; DecisionError (code 3) si le hook refuse ou si l'arbre change autre chose. `what`
+    nomme l'ajout dans les messages (`scripts/journal.py` : « l'entrée »)."""
     index, index_lock = private_path(top, "decision-index")
     try:
         git(top, "read-tree", head, index=index)
@@ -698,7 +699,7 @@ def commit_tree(top, rel, mode, head, blob, phase):
     changed = [n for n in git(top, "diff-tree", "-z", "--name-only", "-r", head, tree).stdout.decode("utf-8")
                .split("\0") if n]
     if changed != [rel] or out(top, "rev-parse", f"{tree}:{rel}") != blob:
-        raise DecisionError(f"l'arbre à commiter ne change pas que {rel} au blob de la série (le hook a-t-il changé "
+        raise DecisionError(f"l'arbre à commiter ne change pas que {rel} au blob de {what} (le hook a-t-il changé "
                             f"l'index ?) : {', '.join(changed)} ; {phase['text']}", code=3)
     return tree
 
@@ -717,11 +718,12 @@ def take_index_lock(top, phase):
                         code=3)
 
 
-def swap_head_and_index(top, rel, mode, head, head_blob, blob, new, subject, phase):
+def swap_head_and_index(top, rel, mode, head, head_blob, blob, new, subject, phase, what="la série"):
     """Sous `index.lock` : vérifie que l'index partagé porte encore `head_blob` pour `rel` (aucune entrée
     quand `head_blob` est None, pour une création), écrit l'index où `rel` vaut `blob`, remplace HEAD par
     `new` s'il vaut encore `head`, puis installe l'index. Rend False si HEAD a bougé (rien n'est changé) ;
-    DecisionError (code 3) si l'index a été touché."""
+    DecisionError (code 3) si l'index a été touché. `what` nomme l'ajout dans les messages, comme pour
+    `commit_tree`."""
     staged_copy, staged_copy_lock = private_path(top, "decision-index-partage")
     index, lock, fd = take_index_lock(top, phase)
     installed = False
@@ -743,8 +745,8 @@ def swap_head_and_index(top, rel, mode, head, head_blob, blob, new, subject, pha
             raise DecisionError(f"git update-ref a échoué : {moved.stderr.decode('utf-8', 'replace').strip()} ; "
                                 f"{phase['text']}", code=3)
         phase["commit"] = new
-        phase["text"] = f"la série est commitée ({new[:12]}), mais l'index partagé n'a pas été mis à jour : il indexe " \
-                        f"le retrait de la série ; pour le réparer : git update-index --add --cacheinfo {mode},{blob},{rel}"
+        phase["text"] = f"{what} est commitée ({new[:12]}), mais l'index partagé n'a pas été mis à jour : il indexe " \
+                        f"le retrait de {what} ; pour le réparer : git update-index --add --cacheinfo {mode},{blob},{rel}"
         try:
             os.write(fd, staged_copy.read_bytes())
             os.fsync(fd)

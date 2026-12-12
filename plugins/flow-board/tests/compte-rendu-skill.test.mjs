@@ -31,6 +31,17 @@ test('le compte rendu fait ce que les décisions de la mission lui demandent, sa
     assert.ok(sources.includes(part), `absent : « ${part} »`)
 })
 
+// La borne en lignes que l'outil flow tient (depot-manager.ts) : le skill et le README la disent avec les mêmes valeurs.
+test('le skill et le README disent la borne et les sections non comptées de depot-manager.ts', () => {
+  const code = readFileSync(new URL('../hooks/depot-manager.ts', import.meta.url), 'utf8')
+  const max = Number(/export const REPORT_LINES_MAX = (\d+)/.exec(code)[1])
+  const sections = [.../export const UNCOUNTED_SECTIONS = \[([^\]]*)\]/.exec(code)[1].matchAll(/'([^']+)'/g)].map(m => m[1])
+  assert.equal(sections.length, 2)
+  assert.ok(skill.includes(`Le rapport entier tient en ${max} lignes au plus, titres compris : ses lignes non vides, hors des sections ${sections.map(s => `« ${s} »`).join(' et ')}`), 'le skill ne dit pas la règle du code')
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8').split('\n').find(l => l.startsWith('- sections fixes : '))
+  assert.ok(readme.includes(`le tout tient en ${max} lignes au plus, hors des lignes de « ${sections[0]} »`) && readme.includes(`et de « ${sections[1]} », lignes non vides et titres compris`), 'le README ne dit pas la règle du code')
+})
+
 test('le compte rendu a une borne chiffrée, et « Trouvé » se range par thème', () => {
   assert.ok(skill.includes('Le rapport entier tient en 60 lignes au plus, titres compris'), 'borne absente')
   assert.ok(skill.includes('plutôt que de couper'), 'la borne ne dit pas de regrouper')
@@ -148,13 +159,15 @@ test('le compte rendu a une section « Entrées triées », après « Fait », a
 })
 
 // Au compte rendu d'une mission sans groupes, le rapport déjà écrit dans un fichier avait été donné par `reportPath`,
-// que l'outil refuse au manager, puis recollé en entier dans `report` : le skill dit d'avance de passer par `report`.
-test('le compte rendu se donne par « report », jamais par « reportPath », que l’outil refuse ici', () => {
+// que l'outil refusait au manager, puis recollé en entier dans `report` : le manager le donne maintenant par son chemin,
+// un fichier de son dossier temporaire, sans `group` ni `report` dans le même appel.
+test('le compte rendu se donne par « report », ou par « reportPath » d’un fichier de CLAUDE_JOB_DIR', () => {
   const at = skill.indexOf('{"report": "<le rapport entier>"}')
   assert.ok(at > 0, 'l’envoi par report manque')
-  const sentence = skill.slice(at, skill.indexOf('.', skill.indexOf('le refuse ici', at)))
-  assert.ok(sentence.includes('jamais par `reportPath` : l\'outil ne lit un chemin que d\'un worker'), 'pas de reportPath au compte rendu : absent')
-  assert.ok(sentence.includes('le refuse ici, même pour un rapport déjà écrit dans un fichier'), 'le refus de l’outil n’est pas dit')
+  const sentence = skill.slice(at, skill.indexOf('.', skill.indexOf('sans que tu le recopies', at)))
+  assert.ok(sentence.includes('`{"reportPath": "<chemin>"}` sans `group` et sans `report` dans le même appel'), 'la forme par le chemin manque')
+  assert.ok(sentence.includes('ton dossier temporaire (`CLAUDE_JOB_DIR`'), 'la racine admise n’est pas dite')
+  assert.ok(sentence.includes('pendant le compte rendu seulement'), 'la phase n’est pas dite')
 })
 
 // Le 18/11, le compte rendu en auto avait dit seulement en fin de texte la question COURSE-05 encore ouverte et le
@@ -224,8 +237,34 @@ test('le compte rendu range à part les choix des cases d’autonomie et liste l
   assert.ok(decided.includes('## Phrases fusionnées sans relecture'), 'le titre des phrases fusionnées manque')
   for (const part of ['« Réglage : Relecture après la fusion : <fichier> »', 'à relire avant la livraison', 'Sans un tel choix : « Rien. ».'])
     assert.ok(decided.includes(part), `absent : « ${part} »`)
+  // Les phrases elles-mêmes ne vont plus que dans la section suivante : la section des fusions sans relecture ne nomme
+  // que le fichier et le groupe, et y renvoie, pour qu'aucune phrase ne soit recopiée deux fois.
+  const merged = skill.slice(skill.indexOf('## Phrases fusionnées sans relecture'), skill.indexOf('## Phrases changées des règles communes'))
+  assert.ok(merged.includes('- <fichier> : fusionné sans ta relecture (groupe <G>) ; ses phrases : « Phrases changées des règles communes ».'), 'la section des fusions sans relecture ne renvoie pas à la section neuve')
+  assert.ok(merged.includes('ses phrases ajoutées ou retirées vont dans la section suivante, jamais recopiées ici'), 'la section des fusions sans relecture recopie encore les phrases')
+  assert.ok(!merged.includes('« <phrase ajoutée> »'), 'la section des fusions sans relecture garde le gabarit des phrases')
   const sources = skill.slice(skill.indexOf('## 1. Rassembler les faits'), skill.indexOf('## 2. Rédiger'))
   assert.ok(sources.includes('(la zone sensible en tête, puis « Tranché par réglage », puis une origine par groupe)'), 'les faits ne nomment pas le groupe des cases')
+})
+
+// Chaque phrase ajoutée ou retirée d'un fichier chargé dans toutes les sessions, case cochée ou non, relue ou non :
+// une section fixe juste après « Phrases fusionnées sans relecture », relue sur le diff de la mission limité à ces chemins.
+test('le compte rendu cite toujours les phrases changées des règles communes, dans leur section fixe', () => {
+  const order = ['## Décidé sans toi', '## Phrases fusionnées sans relecture', '## Phrases changées des règles communes', '## Ce qui s\'est mal passé']
+  const template = skill.slice(skill.indexOf('```'), skill.lastIndexOf('```'))
+  const at = order.map(title => template.indexOf(title))
+  assert.ok(at.every(i => i >= 0), `une section manque : ${order.filter((_, k) => at[k] < 0).join(', ')}`)
+  assert.ok(at.every((i, k) => k === 0 || i > at[k - 1]), 'la section neuve n’est pas juste après « Phrases fusionnées sans relecture »')
+  const section = template.slice(at[2], at[3])
+  for (const part of [
+    '- <fichier> : « <phrase ajoutée> » (ajoutée) ; « <phrase retirée> » (retirée).',
+    'Toujours, que la case « Relecture après la fusion » soit cochée ou non et que tu aies relu ces phrases ou non',
+    "`git diff <base>..HEAD -- config/rules ':(glob)**/CLAUDE.md'`",
+    "`git rev-list -1 --first-parent --before='<début de la mission> UTC' HEAD`, la date entre apostrophes avec sa zone",
+    "Ces lignes comptent dans les 60 lignes du rapport : au-delà d'une dizaine de phrases, regroupe-les par fichier",
+    'Aucune phrase changée : « Rien. ».',
+  ])
+    assert.ok(section.includes(part), `absent : « ${part} »`)
 })
 
 test('la suite de « Autres » et la définition des sensibles n’y reprennent pas les choix de réglage', () => {

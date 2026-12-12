@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Contrôles d'un plugin du dépôt, dans l'ordre, arrêtés au premier échec (sauf l'arbre « Architecture »).
+"""Contrôles d'un plugin du dépôt, dans l'ordre, arrêtés au premier échec (sauf l'arbre « Architecture », et
+les contrôles statiques de --quick, tous passés avant un seul verdict).
 
     scripts/check.sh <plugin>...           tous les contrôles des plugins nommés (scripts\\check.cmd sous Windows)
     scripts/check.sh --all                 tous les plugins (et la sonde, et la suite Python du dépôt)
@@ -15,9 +16,14 @@
                                            retire les blocs /** */ détachés (sauf un ajout glissé sous un
                                            commentaire de HEAD, qu'il signale), sans rien contrôler
     scripts/check.sh --test <fichier>... <plugin>  ces seuls fichiers de test (nom nu ou chemin), terminal seulement,
-                                           après la règle des caractères invisibles sur le plugin et ces fichiers
+                                           après la règle des caractères invisibles sur le plugin et ces fichiers,
+                                           et celle des renvois aux tickets sur ceux de ces fichiers qui sont dans le plugin
     scripts/check.sh --test <fichier>... --contre <ref> <plugin>  ces tests contre hooks/ du plugin à <ref>, sans toucher à l'arbre
-    scripts/check.sh --quick <plugin>...   pré-contrôle rapide : contrôles statiques, tsc, tests Node et fichiers de test touchés face à HEAD
+    scripts/check.sh --test <fichier>... --hooks-de <dossier> <plugin>  ces tests contre un hooks/ pris dans un dossier de
+                                           travail (sous la racine du dépôt ou CLAUDE_JOB_DIR, fichiers ordinaires seulement),
+                                           sans rien écrire dans l'arbre, l'index ni le dossier
+    scripts/check.sh --quick <plugin>...   pré-contrôle rapide : contrôles statiques (tous passés avant un seul verdict qui
+                                           nomme chaque échec), tsc, tests Node et fichiers de test touchés face à HEAD
     scripts/check.sh --tsc <plugin>...     le seul `tsc` des plugins (types du moteur copiés dans un worktree)
 
 Les contrôles d'un plugin, chacun seulement s'il s'applique :
@@ -52,7 +58,7 @@ Les contrôles d'un plugin, chacun seulement s'il s'applique :
    fichier par fichier (`scripts/exports-admis.json`) ;
    la taille, en octets, de chaque fichier de code de `hooks/` : en échec au-delà de 1 048 576 octets,
    le plafond du moteur (« is over 1048576 bytes and was not read » : le mod ne se charge plus), en
-   avertissement sous 16 384 octets de marge (une ligne « AVERTISSEMENT : … » après le verdict d'une
+   avertissement sous 65 536 octets de marge (une ligne « AVERTISSEMENT : … » après le verdict d'une
    réussite, juste avant la ligne « ÉCHEC : … » d'un échec, sans changer le code de sortie) ; le
    pre-commit la mesure sur la version indexée ;
    la forme du CHANGELOG : chaque entrée (`## <version> — <date>`) précédée d'une ligne `---`, versions
@@ -102,12 +108,19 @@ point) n'est pas écrit comme fait : ni `Status:` « fait » ou « done », ni c
 `- [x] ` hors bloc de code (« Status: ready-for-agent », cases vides), et, s'il dit « très sensible » sur sa
 ligne « Zone sensible : oui », il porte une ligne « Invariant relu : … » hors bloc de code ;
 puis, même pour un commit de documentation seule et hors d'une fusion, les citations de décisions
-(« <id> de `<chemin>/DECISIONS.md` », « série <n> de `…` », et la phrase citée après deux-points) des
+(« <id> de `<chemin>/DECISIONS.md` », « série <n> de `…` », et la phrase citée après deux-points ; les
+puces « - Série <n> : « … » » d'un bloc « Décisions, mot pour mot (`<chemin>`) : », relues dès que leur
+ligne, leur en-tête ou une ligne entre eux change) des
 tickets, specs et fichiers de décisions indexés de `travail/` qui touchent une ligne ajoutée ou changée
 face à `HEAD` (ou qui borde une ligne retirée) se relisent par `renvois.check_citations` (`citations_added`), le fichier cité lu dans
 l'index : une fausse est refusée dans un ticket ou une spec, avertie sans refus dans un fichier de
 décisions, sauf une que `HEAD` portait déjà (même citation, même phrase citée entière), même quand sa
-ligne change (un critère coché) ;
+ligne change (un critère coché) ; de même, chaque `grep -c … — <n>` d'une ligne « Recherche : » ou
+« Tests qui lisent la fonction : » qui touche une ligne que le commit ajoute ou change (pas une ligne qui
+borde une suppression) est recompté contre l'index par
+`renvois.check_searches` (`searches_added`), sans lancer de commande : un compte faux refuse le commit d'un
+ticket ou d'une spec, avertit dans un fichier de décisions, et une ligne déjà commitée n'est jamais recomptée, ni
+une recherche que `HEAD` portait déjà (même commande, mêmes comptes) sur une ligne qui change autour d'elle ;
 puis, même pour un commit de documentation seule, la version indexée d'une règle ou d'une référence commune,
 d'une règle de projet (`.claude/rules/*.md`), de `.gitignore` ou d'un test de `scripts/tests` passe les contrôles
 des règles du dépôt (point 8) ;
@@ -245,9 +258,10 @@ DEFERRED = []
 # (avant la ligne « ÉCHEC : … » sur un échec), le code de sortie inchangé (`warn`).
 WARNINGS = []
 # Le plafond du moteur : il ne lit pas un module de hooks de plus de 1 048 576 octets (« is over 1048576
-# bytes and was not read ») et le mod ne se charge plus ; sous 16 384 octets de marge, un avertissement.
+# bytes and was not read ») et le mod ne se charge plus ; sous 65 536 octets de marge, un avertissement,
+# assez tôt pour qu'un découpage du module ait le temps de s'organiser.
 MODULE_CEILING = 1_048_576
-MODULE_MARGIN = 16_384
+MODULE_MARGIN = 65_536
 MODULE_SUFFIXES = {".ts", ".tsx", ".js", ".mjs", ".cjs"}
 # Les lignes qui disent un échec dans la sortie d'une commande : `(fail)` de `claude plugin test`,
 # `not ok` et `✖` de `node --test`, `error TS` de `tsc`. Une sortie coupée à sa fin les cachait :
@@ -529,7 +543,9 @@ def retried_once(launch):
 MEASURES = re.compile(r"^brief .+ : -?\d+ signes, marge -?\d+$", re.M)
 
 
-def step(title, args, timeout, summary=None, base=None):
+def step(title, args, timeout, summary=None, base=None, explain=None):
+    """Lance une commande et lève `Failed` sur son échec ; `explain(sortie)` ajoute au message d'échec ce
+    qu'il sait dire de plus (`not_loaded_hint` sous `--contre`), avant le chemin du journal gardé."""
     log(f"→ {title}")
     code, out, retried = retried_once(lambda: run(args, timeout) if base is None else run(args, timeout, base=base))
     if code != 0:
@@ -537,11 +553,60 @@ def step(title, args, timeout, summary=None, base=None):
         path = keep_log(title, out)
         if path:
             log(f"  sortie entière : {path}")
-        raise Failed(f"{title} : échec (code {code})" + retried + failing_tests(out) + kept_log(path))
+        hint = explain(out) if explain else ""
+        raise Failed(f"{title} : échec (code {code})" + retried + failing_tests(out) + hint + kept_log(path))
     found = re.findall(summary, out) if summary else []
     log(f"  ok{' (' + found[-1] + ')' if found else ''}")
     for line in MEASURES.findall(out):
         log(f"  {line}")
+
+
+# Un fichier de test que le moteur n'a pas pu charger : `claude plugin test` imprime son nom seul sur une
+# ligne (« tests/x.test.ts: »), puis « (fail) the file did not load », puis, indentée, la raison quand il
+# la donne (« Export named 'X' not found in module '<copie>/hooks/model.ts'. », vu avec Claude Code 2.1.332).
+TEST_FILE_LINE = re.compile(r"^(\S[^:]*\.test\.tsx?):\s*$")
+NOT_LOADED = "(fail) the file did not load"
+COPY_MODULE = re.compile(r"'[^']*/(hooks/[^']+)'")
+# La raison d'un export absent : la seule pour qui le conseil nomme « cet export » (une erreur de syntaxe à la
+# référence n'en a pas).
+MISSING_EXPORT = re.compile(r"^Export named '[^']+' not found\b")
+
+
+def not_loaded(out):
+    """Les fichiers de test qu'une sortie de `claude plugin test` dit non chargés : (fichier, raison), la
+    raison étant la ligne indentée qui suit, chemin de la copie temporaire réduit à `hooks/…`, ou None
+    quand la sortie n'en porte pas ; un fichier sans nom lisible au-dessus vaut « un fichier de test »."""
+    lines = out.splitlines()
+    found = []
+    for i, line in enumerate(lines):
+        if line.strip() != NOT_LOADED:
+            continue
+        name = next((m.group(1) for m in (TEST_FILE_LINE.match(lines[j]) for j in range(i - 1, -1, -1)) if m), "un fichier de test")
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        reason = COPY_MODULE.sub(r"'\1'", nxt.strip()) if nxt[:1].isspace() and nxt.strip() else None
+        found.append((name, reason))
+    return found
+
+
+def not_loaded_hint(sha):
+    """Le complément du message d'échec sous `--contre` (`explain` de `step`) : pour chaque fichier non
+    chargé à `sha`, ce fait en clair, la raison du moteur quand sa sortie la porte (sans en inventer une),
+    et le conseil de mettre à part les tests qui n'en dépendent pas : un test qui ne se chargeait pas sur
+    l'ancien code avait été coché comme preuve, sans preuve du rouge."""
+    def explain(out):
+        parts = []
+        for name, reason in not_loaded(out):
+            if reason and MISSING_EXPORT.search(reason):
+                parts.append(f"{name} ne s'est pas chargé contre hooks/ à {sha[:8]} : {reason.rstrip('.')} ; "
+                             "mettre les tests qui ne dépendent pas de cet export dans un fichier à part, prouvable par --contre")
+            elif reason:
+                parts.append(f"{name} ne s'est pas chargé contre hooks/ à {sha[:8]} : {reason.rstrip('.')} ; "
+                             "mettre les tests qui ne dépendent pas de ce qui manque à cette référence dans un fichier à part, prouvable par --contre")
+            else:
+                parts.append(f"{name} ne s'est pas chargé contre hooks/ à {sha[:8]} (la sortie du moteur n'en donne pas la raison) ; "
+                             "mettre les tests qui ne dépendent pas de ce qui manque à cette référence dans un fichier à part, prouvable par --contre")
+        return "".join(f" ; {p}" for p in parts)
+    return explain
 
 
 def tool(name):
@@ -628,13 +693,17 @@ def admitted_from(text, name):
     return {k: v for k, v in files.items() if isinstance(v, int)}
 
 
-def ticket_refs(plugin, admitted_path=None):
+def ticket_refs(plugin, admitted_path=None, only=None):
     """Les renvois aux tickets et aux décisions d'un plugin au-delà des admis (`renvois-admis.json`,
-    ou la liste `admitted_path`, celle de la copie de l'index au hook pre-commit)."""
+    ou la liste `admitted_path`, celle de la copie de l'index au hook pre-commit) ; avec `only` (des
+    chemins), dans ces seuls fichiers du plugin (les fichiers nommés de `--test`)."""
     problems = []
     admitted = admitted_counts(admitted_path or ADMITTED_REFS)
+    kept = None if only is None else {Path(p).resolve() for p in only}
     for path, rel in files_of(plugin):
         if path.suffix not in CODE_SUFFIXES | {".md"}:
+            continue
+        if kept is not None and path.resolve() not in kept:
             continue
         found = []
         for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
@@ -1238,8 +1307,13 @@ def invisible_chars(plugin):
 
 def invisible_in(path, label):
     """Les caractères invisibles ou séparateurs bruts d'un fichier, nommé `label` dans les messages."""
+    return invisible_in_text(path.read_text(encoding="utf-8", errors="replace"), label)
+
+
+def invisible_in_text(text, label):
+    """Les caractères invisibles ou séparateurs bruts d'un texte, nommé `label` dans les messages."""
     problems = []
-    for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").split("\n"), 1):
+    for n, line in enumerate(text.split("\n"), 1):
         for m in INVISIBLE.finditer(line):
             code = ord(m.group(0))
             problems.append(f"{label}:{n} : caractère invisible brut U+{code:04X}, "
@@ -1247,16 +1321,18 @@ def invisible_in(path, label):
     return problems
 
 
-def check_invisibles_before_tests(plugin, paths, hooks_at=None):
+def check_invisibles_before_tests(plugin, paths, hooks_at=None, given=None):
     """`--test` : la règle des caractères invisibles sur les sources du plugin (tests compris) et sur les
     fichiers de test nommés hors du plugin, avant de lancer les tests ; un U+2028 brut ne donnait sinon
     que « (fail) the file did not load ». Avec `hooks_at` (`--contre`), `hooks/` est relu à ce commit,
-    le code que la copie chargera, au lieu de celui de l'arbre."""
+    et avec `given` (`--hooks-de`), dans le dossier donné : le code que la copie chargera, au lieu de
+    celui de l'arbre."""
     log("→ caractères invisibles bruts (sources du plugin et tests nommés)")
     root = plugin.resolve()
     outside = [p for p in paths if root not in p.parents]
-    problems = [] if hooks_at is None else invisibles_at(plugin, hooks_at)
-    problems += [p for p in invisible_chars(plugin) if hooks_at is None or not p.startswith(f"{plugin.name}/hooks/")]
+    replaced = hooks_at is not None or given is not None
+    problems = invisibles_at(plugin, hooks_at) if hooks_at is not None else invisibles_given(given) if given is not None else []
+    problems += [p for p in invisible_chars(plugin) if not replaced or not p.startswith(f"{plugin.name}/hooks/")]
     problems += [q for p in outside for q in invisible_in(p, p.as_posix())]
     if problems:
         log("\n".join(f"  {p}" for p in problems))
@@ -1407,13 +1483,11 @@ def check_changelog(plugin):
         log("  ok")
 
 
-def static_checks(plugin):
-    """Les contrôles statiques ; rend les fichiers absents de l'arbre « Architecture » et ses lignes sans
-    commentaire (`architecture_bare`), qui ne coupent pas les contrôles suivants (un fichier de test nouveau arrêtait toute la suite) mais échouent à la
-    fin (`fail_deferred`)."""
+def check_ticket_refs(plugin, refs):
+    """Le verdict de la règle des renvois aux tickets et aux dossiers de travail sur les renvois `refs`
+    (`ticket_refs`) : leur détail sous l'étape, puis l'échec, ou, pour un plugin de `PENDING`, le seul
+    signalement ; la même phrase pour `--quick`, la suite complète et `--test` (`single_test`)."""
     pending = PENDING.get(plugin.name)
-    log("→ renvois aux tickets et aux dossiers de travail")
-    refs = ticket_refs(plugin)
     if refs and pending:
         log(f"  {len(refs)} à reprendre, signalés sans échec ({pending}) :")
         for p in refs:
@@ -1423,6 +1497,29 @@ def static_checks(plugin):
         raise Failed(f"{plugin.name} : {len(refs)} renvoi(s) aux tickets ou aux dossiers de travail")
     else:
         log("  ok")
+
+
+def static_checks(plugin, every=False):
+    """Les contrôles statiques ; rend les fichiers absents de l'arbre « Architecture » et ses lignes sans
+    commentaire (`architecture_bare`), qui ne coupent pas les contrôles suivants (un fichier de test nouveau arrêtait toute la suite) mais échouent à la
+    fin (`fail_deferred`). Lève `Failed` au premier contrôle en échec ; avec `every` (`--quick`), tous les
+    contrôles tournent d'abord, puis un seul `Failed` nomme chacun de ceux qui ont échoué, l'arbre
+    « Architecture » compris (sinon perdu) : un worker relançait `--quick` une fois par échec à découvrir.
+    Un seul échec garde son message tel quel."""
+    failures = []
+
+    def checked(control):
+        try:
+            control()
+        except Failed as err:
+            if not every:
+                raise
+            failures.append(str(err))
+            log("  en échec : les autres contrôles statiques continuent")
+
+    log("→ renvois aux tickets et aux dossiers de travail")
+    checked(lambda: check_ticket_refs(plugin, ticket_refs(plugin)))
+    pending = PENDING.get(plugin.name)
     log("→ arbre « Architecture » du README")
     gaps = architecture_gaps(plugin)
     deferred = [f"{g} : absent de l'arbre « Architecture » du README (scripts/check.sh --fix {plugin.name} "
@@ -1439,23 +1536,34 @@ def static_checks(plugin):
         deferred = []
     elif deferred:
         log("\n".join(f"  {p}" for p in deferred))
-        log("  signalé, en échec à la fin : les autres contrôles continuent")
+        log("  signalé, en échec à la fin (ou avec l'échec d'un autre contrôle statique de --quick) : les autres contrôles continuent")
     else:
         log("  ok")
-    log("→ termes retirés")
-    retired = retired_terms(plugin)
-    log("→ renvois de section vers les règles et les références communes")
-    sections = section_refs(plugin)
-    log("→ règles du code (Math.min/max étalé, doc détachée, caractères invisibles bruts, valeurs relues brutes, exports morts)")
-    rules = retired + sections + code_rules(plugin) + invisible_chars(plugin) + raw_interpolations(plugin) + dead_exports(plugin)
-    if rules:
-        log("\n".join(f"  {p}" for p in rules))
-        raise Failed(f"{plugin.name} : {len(rules)} terme(s) retiré(s) ou entorse(s) aux règles du code")
-    log("  ok")
-    check_module_sizes(plugin)
-    check_export_terms(plugin)
-    check_changelog(plugin)
-    check_versions(plugin)
+
+    def code_rules_check():
+        log("→ termes retirés")
+        retired = retired_terms(plugin)
+        log("→ renvois de section vers les règles et les références communes")
+        sections = section_refs(plugin)
+        log("→ règles du code (Math.min/max étalé, doc détachée, caractères invisibles bruts, valeurs relues brutes, exports morts)")
+        rules = retired + sections + code_rules(plugin) + invisible_chars(plugin) + raw_interpolations(plugin) + dead_exports(plugin)
+        if rules:
+            log("\n".join(f"  {p}" for p in rules))
+            raise Failed(f"{plugin.name} : {len(rules)} terme(s) retiré(s) ou entorse(s) aux règles du code")
+        log("  ok")
+
+    checked(code_rules_check)
+    checked(lambda: check_module_sizes(plugin))
+    checked(lambda: check_export_terms(plugin))
+    checked(lambda: check_changelog(plugin))
+    checked(lambda: check_versions(plugin))
+    if failures:
+        if deferred:
+            failures.append(deferred_message(deferred))
+        if len(failures) == 1:
+            raise Failed(failures[0])
+        # « | » entre deux contrôles : un message (celui de la taille des modules) porte déjà des « ; ».
+        raise Failed(f"{label_of(plugin)} : {len(failures)} contrôles statiques en échec : " + " | ".join(failures))
     return deferred
 
 
@@ -1491,12 +1599,17 @@ def check_module_sizes(plugin):
     log(f"  {len(near)} sous la marge, avertissement à la fin" if near else "  ok")
 
 
+def deferred_message(deferred):
+    """Le message d'échec des défauts de l'arbre « Architecture » signalés sans couper la suite."""
+    return f"{len(deferred)} défaut(s) de l'arbre « Architecture » (fichier absent, ligne sans commentaire)"
+
+
 def fail_deferred(deferred):
     """L'échec, en fin de contrôles, des défauts signalés sans couper la suite."""
     if deferred:
         log("\nSignalés plus haut, sans arrêter les contrôles :")
         log("\n".join(f"  {p}" for p in deferred))
-        raise DeferredFailed(f"{len(deferred)} défaut(s) de l'arbre « Architecture » (fichier absent, ligne sans commentaire)")
+        raise DeferredFailed(deferred_message(deferred))
 
 
 # --- versions -----------------------------------------------------------------
@@ -2002,7 +2115,7 @@ def plugin_tests(plugin, claude, label):
 
 
 # Un fichier de test qui porte cette ligne dépend du mode de stockage de flow-board, que le mod tire de
-# l'emplacement de son dossier (`claudeHome` de hooks/register.tsx : sous un dossier `.claude/`, le
+# l'emplacement de son dossier (`claudeHome` de hooks/socle-session.ts : sous un dossier `.claude/`, le
 # fichier commun des missions ; ailleurs, `$.store`) et qu'un test ne peut pas fixer lui-même. Chaque
 # lancement de `claude plugin test` le relance donc sur une copie posée dans l'autre mode : un test
 # vert dans un mode et rouge dans l'autre s'y voit.
@@ -2042,17 +2155,20 @@ def plugin_copy(plugin, copy, keep):
             other.unlink()
 
 
-def mode_copy(plugin, tmp, want, keep, hooks_at=None):
+def mode_copy(plugin, tmp, want, keep, hooks_at=None, given=None):
     """La copie du plugin (`plugin_copy`, fichiers de test `keep`) posée dans `tmp` pour que le mod y
     prenne le mode de stockage `want` : sous `tmp/.claude/plugins/` pour le mode fichier, `tmp/` pour
     `$.store` ; refusée quand `tmp` lui-même donne l'autre mode. Avec `hooks_at` (un commit résolu par
-    `resolve_ref`), son dossier `hooks/` est celui de ce commit (`hooks_from`)."""
+    `resolve_ref`), son dossier `hooks/` est celui de ce commit (`hooks_from`) ; avec `given` (un
+    `HooksDir` de `--hooks-de`), celui de ce dossier (`write_hooks`)."""
     copy = (tmp / plugin.name) if want == "$.store" else (tmp / ".claude" / "plugins" / plugin.name)
     if storage_mode(copy.parent) != want:
         raise Failed(f"copie pour le mode {want} impossible : {copy} donne le mode {storage_mode(copy.parent)}")
     plugin_copy(plugin, copy, keep)
     if hooks_at:
         hooks_from(plugin, copy, hooks_at)
+    elif given is not None:
+        write_hooks(copy, given)
     return copy
 
 
@@ -2107,11 +2223,159 @@ def hooks_from(plugin, copy, sha):
         target.write_bytes(res.stdout)
 
 
-def other_storage_tests(plugin, ran_at, claude, label, targets, hooks_at=None, outside=()):
+class HooksDir:
+    """Un `hooks/` pris dans un dossier de travail (`--hooks-de`), validé par `hooks_dir` : `shown`, le
+    dossier tel que les messages le nomment ; `files`, ses fichiers (chemin relatif → octets), lus une
+    seule fois à la validation, la copie s'écrivant depuis ce qui a été lu (`write_hooks`)."""
+
+    def __init__(self, shown, files):
+        self.shown = shown
+        self.files = files
+
+
+def hooks_roots():
+    """Les racines sous lesquelles `--hooks-de` accepte un dossier : celle du dépôt, et `CLAUDE_JOB_DIR`
+    (le dossier d'une session de fond) quand il est posé en chemin absolu ; une valeur vide ou relative
+    (qui se résoudrait sous le dossier courant) n'en ouvre aucune."""
+    roots = [REPO.resolve()]
+    job = os.environ.get("CLAUDE_JOB_DIR", "")
+    if job and Path(job).is_absolute():
+        roots.append(Path(job).resolve())
+    return roots
+
+
+# L'attribut Windows d'un point de reparse (`stat.FILE_ATTRIBUTE_REPARSE_POINT`), et le bit « name surrogate » de son
+# étiquette (`st_reparse_tag`), posé sur ceux qui renvoient à un autre chemin (jonction, lien symbolique), pas sur
+# un fichier OneDrive ou dédupliqué, qui porte aussi l'attribut.
+REPARSE_POINT = 0x400
+NAME_SURROGATE = 0x20000000
+
+
+def link_like(st):
+    """Vrai pour le `lstat` d'un lien symbolique ou d'un point de reparse Windows qui renvoie à un autre chemin :
+    une jonction (`mklink /J`) a le mode d'un dossier et `os.walk` y descend, mais son attribut et son étiquette
+    la trahissent (jamais posés hors de Windows) ; un fichier OneDrive, point de reparse qui ne renvoie nulle
+    part, passe."""
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & REPARSE_POINT
+                                            and getattr(st, "st_reparse_tag", 0) & NAME_SURROGATE)
+
+
+def entry_stat(path):
+    """Le `lstat` d'une entrée du dossier de `--hooks-de` (à part pour que les tests le simulent)."""
+    return os.lstat(path)
+
+
+def read_regular(path, label):
+    """Les octets d'un fichier ordinaire, ouvert sans suivre de lien et sans attendre (`O_NOFOLLOW`,
+    `O_NONBLOCK` quand le poste les a), son type revérifié sur le descripteur ouvert : un fichier changé
+    en lien ou en tube entre le relevé et la lecture est refusé, une erreur de lecture aussi."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as err:
+        raise Failed(f"{label} : illisible ({err.strerror}), refusé")
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Failed(f"{label} : pas un fichier ordinaire, refusé")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+    except OSError as err:
+        raise Failed(f"{label} : illisible ({err.strerror}), refusé")
+    finally:
+        os.close(fd)
+
+
+def hooks_dir(arg):
+    """Le dossier de `--hooks-de`, validé avant toute copie : un chemin absolu, ou relatif à la racine du
+    dépôt, qui n'est pas un lien, existe, est un dossier et se résout strictement sous une racine de
+    `hooks_roots` ; parcouru sans suivre de lien, il ne doit porter que des dossiers et des fichiers
+    ordinaires (un lien symbolique ou un point de reparse Windows, même vers l'intérieur, un tube ou un
+    dossier illisible est refusé), et au moins un fichier. Rend un `HooksDir` ; lève `Failed` sinon,
+    sans rien écrire. Il ne lit que ces fichiers, jamais rien d'autre, et n'écrit jamais dans le dossier
+    donné."""
+    given = Path(arg)
+    path = given if given.is_absolute() else REPO / given
+    where = f"--hooks-de {arg}"
+    try:
+        top = entry_stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        raise Failed(f"{where} : absent")
+    except OSError as err:
+        raise Failed(f"{where} : illisible ({err.strerror}), refusé")
+    if link_like(top):
+        raise Failed(f"{where} : un lien symbolique ou un point de reparse, refusé (un dossier ordinaire)")
+    if not path.exists():
+        raise Failed(f"{where} : absent")
+    if not path.is_dir():
+        raise Failed(f"{where} : pas un dossier")
+    real = path.resolve()
+    roots = hooks_roots()
+    if not any(root in real.parents for root in roots):
+        raise Failed(f"{where} : {real} est hors de la racine du dépôt{' et de CLAUDE_JOB_DIR' if len(roots) > 1 else ''}, refusé")
+    temp = Path(tempfile.gettempdir()).resolve()
+    if temp == real or real in temp.parents:
+        # La copie et les journaux gardés s'écrivent sous le dossier temporaire : ils tomberaient dans le dossier donné.
+        raise Failed(f"{where} : le dossier temporaire du poste ({temp}) est dans ce dossier, où la copie s'écrirait, refusé")
+    repo = REPO.resolve()
+    shown = real.relative_to(repo).as_posix() if repo in real.parents else str(real)
+    files = {}
+
+    def unreadable(err):
+        # Un dossier que le parcours ne peut pas lister se refuse : sauté, il laissait une copie incomplète.
+        try:
+            name = Path(err.filename).relative_to(real).as_posix() if err.filename else "?"
+        except ValueError:
+            name = str(err.filename)
+        raise Failed(f"{where} : {'le dossier' if name == '.' else name} illisible ({err.strerror}), refusé")
+    for folder, dirs, names in os.walk(real, onerror=unreadable, followlinks=False):
+        dirs.sort()
+        for name in sorted(dirs + names):
+            entry = Path(folder) / name
+            rel = entry.relative_to(real).as_posix()
+            try:
+                st = entry_stat(entry)
+            except OSError as err:
+                raise Failed(f"{where} : {rel} illisible ({err.strerror}), refusé")
+            mode = st.st_mode
+            if link_like(st):
+                raise Failed(f"{where} : {rel} est un lien symbolique ou un point de reparse, refusé (seuls des fichiers ordinaires)")
+            if stat.S_ISDIR(mode):
+                continue
+            if not stat.S_ISREG(mode):
+                raise Failed(f"{where} : {rel} n'est pas un fichier ordinaire, refusé")
+            files[rel] = read_regular(entry, f"{where} : {rel}")
+    if not files:
+        raise Failed(f"{where} : vide (aucun fichier), refusé")
+    return HooksDir(shown, files)
+
+
+def write_hooks(copy, given):
+    """Remplace `hooks/` de la copie par les fichiers de `given` (un `HooksDir`), écrits depuis les octets
+    déjà lus ; n'écrit que dans la copie."""
+    shutil.rmtree(copy / "hooks", ignore_errors=True)
+    for rel, data in given.files.items():
+        target = copy / "hooks" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+
+def invisibles_given(given):
+    """La règle des caractères invisibles sur les sources du `HooksDir` `given`, le code que la copie
+    chargera, chacune nommée `<dossier>/<fichier>`."""
+    return [p for rel, data in sorted(given.files.items()) if Path(rel).suffix in INVISIBLE_SUFFIXES
+            for p in invisible_in_text(data.decode("utf-8", errors="replace"), f"{given.shown}/{rel}")]
+
+
+def other_storage_tests(plugin, ran_at, claude, label, targets, hooks_at=None, outside=(), given=None):
     """Relance les fichiers marqués `BOTH_STORAGES` (parmi `targets`, et parmi les fichiers `outside`
     hors du plugin, copiés dans `tests/` comme à la première passe) sur une copie du plugin dans le
     mode de stockage qu'ils n'ont pas eu à `ran_at`, le dossier d'où ils viennent de tourner (avec
-    `hooks_at`, `hooks/` pris à ce commit, comme la première passe)."""
+    `hooks_at`, `hooks/` pris à ce commit, avec `given`, celui du dossier de `--hooks-de`, comme la
+    première passe)."""
     marked = both_storage_tests(plugin, targets)
     extra = [p for p in outside if BOTH_STORAGES in p.read_text(encoding="utf-8")]
     if not marked and not extra:
@@ -2119,11 +2383,12 @@ def other_storage_tests(plugin, ran_at, claude, label, targets, hooks_at=None, o
     want = "$.store" if storage_mode(ran_at) == "fichier" else "fichier"
     tmp = Path(tempfile.mkdtemp(prefix="check-stockage-"))
     try:
-        copy = mode_copy(plugin, tmp, want, set(marked), hooks_at)
+        copy = mode_copy(plugin, tmp, want, set(marked), hooks_at, given)
         place_outside(copy, extra)
         rel = " ".join([f"{shown_dir(plugin)}/{t.as_posix()}" for t in marked]
                        + [p.relative_to(REPO.resolve()).as_posix() for p in extra])
-        step(f"claude plugin test {rel} ({label}, stockage {want})", [claude, "plugin", "test", copy], 900, r"\d+ pass")
+        step(f"claude plugin test {rel} ({label}, stockage {want})", [claude, "plugin", "test", copy], 900, r"\d+ pass",
+             explain=not_loaded_hint(hooks_at) if hooks_at else None)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -2150,7 +2415,7 @@ def no_link(path, name):
     return path
 
 
-def single_test(plugin, names, against=None):
+def single_test(plugin, names, against=None, hooks_de=None):
     """Les fichiers de test nommés, avec le Claude Code du terminal : les `.test.mjs` par `node --test`
     en place ; les `.test.ts`/`.test.tsx` par `claude plugin test` sur une copie temporaire du plugin
     qui n'a que ces fichiers de test (les aides de `tests/` sans `.test.` restent), faute de filtre,
@@ -2159,15 +2424,26 @@ def single_test(plugin, names, against=None):
     les tests restant ceux de l'arbre : la preuve d'un test rouge sans écrire dans l'arbre ; un `.test.mjs`
     nommé est alors refusé. Un `.test.ts`/`.test.tsx` hors du plugin (un test de diagnostic gardé dans
     `travail/<sujet>/tests/`, qui casserait le pre-commit des autres discussions posé dans le plugin) est
-    copié dans `tests/` de la copie, sous son nom (`outside_tests`)."""
+    copié dans `tests/` de la copie, sous son nom (`outside_tests`). Avec `hooks_de` (`--hooks-de
+    <dossier>`), le `hooks/` des deux copies est le contenu de ce dossier de travail, validé par
+    `hooks_dir` avant toute copie (sous la racine du dépôt ou `CLAUDE_JOB_DIR`, fichiers ordinaires
+    seulement) ; un `.test.mjs` nommé est alors refusé, comme `--contre`, qui ne va pas avec lui."""
+    if against is not None and hooks_de is not None:
+        raise Failed("--hooks-de ou --contre, pas les deux : chacun remplace hooks/ de la copie")
     paths = list(dict.fromkeys(test_file(plugin, name) for name in names))
     outside = outside_tests(plugin, paths)
     node = [p for p in paths if p.name.endswith(".test.mjs")]
-    if against is not None and node:
-        raise Failed("--contre ne s'applique qu'aux tests du moteur (.test.ts, .test.tsx) : un .test.mjs tourne en "
-                     "place, sans copie du plugin (" + ", ".join(p.name for p in node) + ")")
+    for option, value in (("--contre", against), ("--hooks-de", hooks_de)):
+        if value is not None and node:
+            raise Failed(f"{option} ne s'applique qu'aux tests du moteur (.test.ts, .test.tsx) : un .test.mjs tourne en "
+                         "place, sans copie du plugin (" + ", ".join(p.name for p in node) + ")")
     sha = resolve_ref(against) if against is not None else None
-    check_invisibles_before_tests(plugin, paths, sha)
+    given = hooks_dir(hooks_de) if hooks_de is not None else None
+    check_invisibles_before_tests(plugin, paths, sha, given)
+    if plugin not in TOOLS.values():
+        # La sonde (`TOOLS`) n'a jamais eu cette règle dans ses autres contrôles : `--test` ne la lui ajoute pas.
+        log("→ renvois aux tickets et aux dossiers de travail (fichiers nommés)")
+        check_ticket_refs(plugin, ticket_refs(plugin, only=paths))
     if node:
         # Comme `node_tests` : sans les variables `GIT_*` d'un hook ou d'un alias git qui le lancerait.
         step("node --test " + " ".join(p.relative_to(plugin.parent.parent).as_posix() for p in node),
@@ -2178,8 +2454,8 @@ def single_test(plugin, names, against=None):
     claude = tool("claude")
     code, out = run([claude, "--version"], 60)
     version = out.strip().split(" ")[0] if code == 0 else "?"
-    label = f"terminal {version}" + (f", hooks à {against}" if sha else "")
-    engine_subset(plugin, {p.relative_to(plugin) for p in engine if p not in outside}, claude, label, sha, outside)
+    label = f"terminal {version}" + (f", hooks à {against}" if sha else "") + (f", hooks de {given.shown}" if given else "")
+    engine_subset(plugin, {p.relative_to(plugin) for p in engine if p not in outside}, claude, label, sha, outside, given=given)
 
 
 def outside_tests(plugin, paths):
@@ -2209,20 +2485,22 @@ def outside_tests(plugin, paths):
     return found
 
 
-def engine_subset(plugin, targets, claude, label, sha=None, outside=()):
+def engine_subset(plugin, targets, claude, label, sha=None, outside=(), given=None):
     """Les seuls fichiers de test du moteur `targets` (chemins depuis le plugin) d'un plugin ou de sa copie
     de l'index, et les fichiers `outside` (hors du plugin, contrôlés par `outside_tests`) copiés dans son
     `tests/` sous leur nom, par `claude plugin test` sur une copie temporaire qui n'a qu'eux (les aides de
     `tests/` sans `.test.` restent), posée en mode fichier (`FIRST_STORAGE`), puis la relance des fichiers
-    marqués en `$.store` ; avec `sha`, le `hooks/` des copies est celui de ce commit (`hooks_from`)."""
+    marqués en `$.store` ; avec `sha`, le `hooks/` des copies est celui de ce commit (`hooks_from`), avec
+    `given` (un `HooksDir`), celui du dossier de `--hooks-de` (`write_hooks`)."""
     rel = " ".join([f"{shown_dir(plugin)}/{t.as_posix()}" for t in sorted(targets)]
                    + [p.relative_to(REPO.resolve()).as_posix() for p in outside])
     tmp = Path(tempfile.mkdtemp(prefix="check-test-"))
     try:
-        copy = mode_copy(plugin, tmp, FIRST_STORAGE, targets, sha)
+        copy = mode_copy(plugin, tmp, FIRST_STORAGE, targets, sha, given)
         place_outside(copy, outside)
-        step(f"claude plugin test {rel} ({label}, stockage {FIRST_STORAGE})", [claude, "plugin", "test", copy], 900, r"\d+ pass")
-        other_storage_tests(plugin, copy, claude, label, targets, sha, outside)
+        step(f"claude plugin test {rel} ({label}, stockage {FIRST_STORAGE})", [claude, "plugin", "test", copy], 900, r"\d+ pass",
+             explain=not_loaded_hint(sha) if sha else None)
+        other_storage_tests(plugin, copy, claude, label, targets, sha, outside, given)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -2475,8 +2753,9 @@ def pinned_tests(plugin, cached=False):
 
 
 def quick_check(plugin):
-    """Le pré-contrôle rapide d'un plugin : ses contrôles statiques (l'arbre « Architecture » signalé
-    dans `DEFERRED`, en échec à la fin), `tsc`, tous ses tests Node (`*.test.mjs`, qui relisent les
+    """Le pré-contrôle rapide d'un plugin : ses contrôles statiques, tous passés avant un seul verdict
+    (`static_checks` en mode `every` ; l'arbre « Architecture » seul en défaut signalé dans `DEFERRED`,
+    en échec à la fin, ou nommé dans ce verdict quand un autre contrôle statique échoue), `tsc`, tous ses tests Node (`*.test.mjs`, qui relisent les
     sources), puis, en un seul lancement (terminal), ses fichiers de test du moteur touchés, ceux qui
     nomment une valeur exportée de `hooks/` changée (`named_tests`) et ceux qui épinglent un texte
     retiré de `hooks/` (`pinned_tests`), annoncés à part, sans plafond, puis le relevé « à relire
@@ -2487,7 +2766,7 @@ def quick_check(plugin):
     if plugin in TOOLS.values():
         check_export_terms(plugin)
     else:
-        DEFERRED.extend(static_checks(plugin))
+        DEFERRED.extend(static_checks(plugin, every=True))
     typecheck(plugin)
     node_tests(plugin)
     tests = [t for t in touched_tests(plugin) if not t.endswith(".test.mjs")]
@@ -3452,16 +3731,17 @@ def check_tickets(paths, merging=False):
     log("  ok")
 
 
-def added_lines(before, after):
+def added_lines(before, after, borders=True):
     """Les numéros (à partir de 1) des lignes du texte `after` qu'il ajoute ou change face à `before`, et
     celles qui bordent une suppression (la ligne d'avant et celle d'après) : une ligne retirée au milieu
-    d'une phrase citée change la citation sans rien ajouter."""
+    d'une phrase citée change la citation sans rien ajouter. Sans `borders`, les seules lignes ajoutées ou
+    changées (une recherche citée sur une ligne qui borde une suppression n'a pas changé)."""
     old, new = (before or "").split("\n"), (after or "").split("\n")
     added = set()
     for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
         if tag in ("replace", "insert"):
             added.update(range(j1 + 1, j2 + 1))
-        elif tag == "delete":
+        elif tag == "delete" and borders:
             added.update(n for n in (j1, j1 + 1) if 1 <= n <= len(new))
     return added
 
@@ -3553,6 +3833,50 @@ def citations_added(paths, sources=None):
     return problems
 
 
+def searches_added(paths):
+    """Les recherches citées fausses (`renvois.check_searches`) des lignes que le commit ajoute ou change face à
+    `HEAD` dans les textes indexés de `travail/` : chaque `grep -c … — <n>` d'une ligne « Recherche : » ou
+    « Tests qui lisent la fonction : » ajoutée est recompté contre l'index (ce que le commit enregistre), par
+    le script lui-même ; une ligne déjà commitée n'est jamais recomptée, et une recherche que le script ne sait
+    pas relire ne refuse rien. Les fichiers cités, admis par les gardes de `renvois.admitted`, se lisent par
+    l'empreinte de leur contenu, jamais par une commande qui reçoive leur chemin."""
+    if not paths:
+        return []
+    known, blobs = renvois.tracked(REPO), index_blobs()
+    if known is None or blobs is None:
+        raise Failed("git ls-files a échoué : recherches citées non relues")
+
+    def read(cited):
+        sha = blobs.get(cited)
+        return git_show(REPO, sha) if sha else None
+
+    sources, problems, cache = staged_sources(), [], {}
+    for path in paths:
+        text = git_show(REPO, f":{path}")
+        if text is None:
+            continue
+        before = git_show(REPO, f"HEAD:{sources.get(path, path)}")
+        added = added_lines(before, text, borders=False)
+        if not added:
+            continue
+        wrong, _, _ = renvois.check_searches(text, path, REPO, known, cache, read, dated=False)
+        # Une recherche va de la ligne de sa commande à celle de son compte écrit ; une recherche que HEAD
+        # portait déjà, même commande et mêmes comptes, n'est pas recomptée quand sa ligne change autour d'elle
+        # (un renvoi renuméroté, un mot ajouté) : son compte, daté, a pu vieillir sans être faux à l'écriture.
+        already, counted = renvois.search_keys(before), set()
+        for first, last, said, key in wrong:
+            if not added.intersection(range(first, last + 1)):
+                continue
+            if (first, key) not in counted:
+                counted.add((first, key))
+                if already[key] > 0:
+                    already[key] -= 1
+                    counted.add((first, key, "déjà"))
+            if (first, key, "déjà") not in counted:
+                problems.append(said)
+    return problems
+
+
 def check_citations(paths):
     """Les citations de décisions ajoutées : une fausse refuse le commit dans un ticket ou une spec ; dans un
     fichier de décisions, elle avertit sans refuser (décision du 20/11/2026 : une série recopie mot pour
@@ -3569,6 +3893,15 @@ def check_citations(paths):
         raise Failed(f"{len(problems)} citation(s) de décisions fausse(s) : l'id, la série ou la phrase citée "
                      "n'est pas dans le fichier de décisions nommé (dans un worktree, une série écrite au clone "
                      "principal après le départ de la branche y manque : fusionner la branche principale)")
+    log("  ok")
+    log("→ recherches citées ajoutées (grep -c … — <n>, recomptées contre l'index)")
+    for problem in searches_added(recorded):
+        warn(f"{problem} (fichier de décisions : recopié tel quel, pas refusé)")
+    problems = searches_added([p for p in paths if p not in recorded])
+    if problems:
+        log("\n".join(f"  {p}" for p in problems))
+        raise Failed(f"{len(problems)} recherche(s) citée(s) au compte faux : le compte écrit n'est pas celui que "
+                     "donne la recherche sur les fichiers indexés ; la relancer et recopier son résultat")
     log("  ok")
 
 
@@ -3836,9 +4169,17 @@ def main():
     parser.add_argument("--contre", metavar="REF",
                         help="avec --test : lance ces tests de l'arbre de travail contre hooks/ du plugin à cette référence, "
                              "dans la copie temporaire, sans toucher à l'arbre")
+    parser.add_argument("--hooks-de", metavar="DOSSIER", dest="hooks_de",
+                        help="avec --test : lance ces tests contre un hooks/ pris dans ce dossier de travail (sous la racine "
+                             "du dépôt ou CLAUDE_JOB_DIR, fichiers ordinaires seulement), dans la copie temporaire, sans "
+                             "rien écrire dans l'arbre, l'index ni le dossier")
     args = parser.parse_args()
     if args.contre is not None and not args.test:
         parser.error("--contre ne va qu'avec --test (scripts/check.sh --test <fichiers> --contre <ref> <plugin>)")
+    if args.hooks_de is not None and not args.test:
+        parser.error("--hooks-de ne va qu'avec --test (scripts/check.sh --test <fichiers> --hooks-de <dossier> <plugin>)")
+    if args.hooks_de is not None and args.contre is not None:
+        parser.error("--hooks-de ou --contre, pas les deux : chacun remplace hooks/ de la copie")
     known = {p.parent.parent.name for p in PLUGINS.glob("*/.claude-plugin/plugin.json")} | set(TOOLS) | {SCRIPTS}
     if args.test:
         args.test, args.plugins = split_tests(args.test, args.plugins, known)
@@ -3871,7 +4212,7 @@ def main():
         if args.test:
             if len(names) != 1:
                 parser.error("--test : nommer un seul plugin")
-            single_test(target(names[0]), args.test, args.contre)
+            single_test(target(names[0]), args.test, args.contre, args.hooks_de)
             log(f"\n{'Les tests sont passés' if len(args.test) > 1 else 'Le test est passé'}.")
             return
         if args.tsc:

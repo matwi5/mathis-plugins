@@ -116,7 +116,7 @@ export const retroTranscripts = (closed: Run, listed: readonly { path: string; i
  * Les missions livrées dont la clôture attend encore leur discussion (constat du 24/11/2026 : une discussion arrêtée
  * ne l'applique jamais, et la mission reste active à son nom) : active, pas archivée, visée par une demande de clôture
  * bien formée (`entries` : les entrées lues du fichier de coordination) qui porte le résultat d'une livraison, que le
- * COO n'a pas notée faite, et pas encore appliquée (la règle d'`isCloseApplied` de `register.tsx` : ni livraison finie
+ * COO n'a pas notée faite, et pas encore appliquée (la règle d'`isCloseApplied` de `siege-coo.ts` : ni livraison finie
  * ou marquée, `isDeliveryOver`, ni travail relancé depuis le rapport parti, `isReportShipped`). Le geste « clore » du
  * COO, sans résultat de livraison, n'y entre pas.
  */

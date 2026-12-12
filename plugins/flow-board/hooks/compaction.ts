@@ -7,7 +7,8 @@
 // - Une valeur que le mod ne connaît pas est omise, jamais inventée.
 // - `/compact` se propose une fois `/to-tickets` fini dans une mission à groupes (ou une rétro, une fois ses
 //   pistes découpées en tickets), tant qu'aucun groupe n'est lancé et que la discussion ne s'est pas
-//   compactée depuis ; en auto, le mod l'envoie lui-même à ce moment, une fois (`compactionMoment`).
+//   compactée depuis ; en auto, le mod l'envoie lui-même à ce moment, une fois (`compactionMoment`), et aussi à
+//   la fin de la spec, avant `/to-tickets`, une fois par phase de spec (`specCompactionMoment`, sans pendant manuel).
 // - Le COO garde des renvois (feuille de route, fichier de coordination, missions suivies par id, questions
 //   ouvertes), jamais un état recopié : sa mémoire est dans des fichiers.
 // - La rétro d'une discussion compactée relit son transcript : ce qui précède la dernière compaction
@@ -15,7 +16,7 @@
 
 import type { Board, Run, SessionRegistry } from '../types'
 import { SKILLS } from './catalog.ts'
-import { groupDone, nextLaunchFor } from './model.ts'
+import { type OutsideHold, type SuggestOpts, autoDecision, groupDone, nextLaunchFor } from './model.ts'
 import { linkedSessionsOf } from './link.ts'
 import { activeRun, currentPhase } from './basics.ts'
 import { lastCompactionAt } from './registry.ts'
@@ -27,7 +28,8 @@ export type CompactionGroup = { id: string; name: string; done: number; total: n
 export type CompactionRole =
   | {
       kind: 'orchestrator'
-      run: { id: string; title: string; phase: string }
+      /** `skill` : le skill de la phase en cours (le compte rendu change la consigne d'après la compaction). */
+      run: { id: string; title: string; phase: string; skill?: string }
       groups: readonly CompactionGroup[]
       /** Les autres workers de la mission (pistes confiées par une phase), hors groupes. */
       sessions?: readonly string[]
@@ -75,7 +77,7 @@ export const compactionRoleOf = (board: Board | null | undefined, reg: SessionRe
   const sessions = linkedSessionsOf(run).ids.filter(id => !ofGroups.has(id))
   return {
     kind: 'orchestrator',
-    run: { id: run.id, title: run.title, phase: SKILLS[phase.skill]?.label ?? phase.skill },
+    run: { id: run.id, title: run.title, phase: SKILLS[phase.skill]?.label ?? phase.skill, skill: phase.skill },
     groups,
     ...(sessions.length > 0 ? { sessions } : {}),
     ...(reg?.transcript ? { transcript: reg.transcript } : {}),
@@ -126,7 +128,13 @@ export const compactionInstructions = (role: CompactionRole): string => {
   if (role.sessions && role.sessions.length > 0) lines.push(`- Other workers: ${role.sessions.join(', ')}.`)
   lines.push(
     '- Keep the paths of DECISIONS.md, of the spec and of the work plans (travail/tasks/…), and the questions still open with the user, word for word.',
-    '- After the compaction, reread the state of the mission with the flow tool (mcp__flow-board__flow) before acting.',
+    // La spec écrite (la compaction de l'auto à sa fin, ou une à la main pendant elle) : le découpage repart des fichiers.
+    ...(role.run.skill === 'to-spec'
+      ? ['- The spec phase: keep the path of spec.md, the path of DECISIONS.md, every blocking question still open, word for word, and the request of the mission (its demande.md when the mission has one, else the request as the user gave it); after the compaction, reread the spec in its file before /to-tickets, never from the summary.']
+      : []),
+    role.run.skill === 'compte-rendu'
+      ? '- After the compaction, ask the flow tool (mcp__flow-board__flow) for the facts of the report again with {"step": "facts"}: its answer gives the whole block of facts, recomputed, with the state of the mission; never search your own transcript for them.'
+      : '- After the compaction, reread the state of the mission with the flow tool (mcp__flow-board__flow) before acting.',
     `- Keep this line as is: "This discussion was compacted: for the retro, reread its transcript ${role.transcript ?? `(${TRANSCRIPT_HINT})`}."`,
   )
   return lines.join('\n')
@@ -171,7 +179,23 @@ export const compactionMoment = (run: Run): { key: string; at: number } | null =
 }
 
 /**
- * Le contexte d'un worker au-delà duquel il se compacte à la clôture d'un ticket (passé à « done » : revue
+ * Le second moment où l'auto compacte un manager : la spec finie (`/to-spec`, tout écrit dans `spec.md` et
+ * `DECISIONS.md`), quand la suite que l'auto enverrait maintenant est `/to-tickets` (`autoDecision` : pas encore
+ * marquée, retenue par aucune question bloquante de la phase, de `to-tickets` ni sans cible). En auto seulement :
+ * le manuel garde la suggestion du seul découpage fini (`compactionMoment`). Rend la clé de l'action (une par phase
+ * de spec, par son rang) et la date de la fin de la spec ; null sinon.
+ */
+export const specCompactionMoment = (run: Run, opts: SuggestOpts = {}, outside?: ReadonlyMap<string, readonly OutsideHold[]>): { key: string; at: number } | null => {
+  const phase = currentPhase(run)
+  if (phase.skill !== 'to-spec' || phase.status !== 'done' || phase.finishedAt === undefined) return null
+  const next = autoDecision(run, opts, false, outside)
+  if (next.kind !== 'send' || next.action.kind !== 'command' || next.action.skill !== 'to-tickets') return null
+  const rank = run.phases.slice(0, run.cursor + 1).filter(p => p.skill === 'to-spec').length
+  return { key: `compact:to-spec#${rank}`, at: phase.finishedAt }
+}
+
+/**
+ * Le contexte d'un worker au-delà duquel il se compacte à la clôture d'un ticket (passé à « done », au commit qui suit quand c'est par son fichier : revue
  * rendue, correctifs commités), au lieu que la compaction automatique (600 000, `autoCompactWindow` de
  * `config/settings.shared.json`, gardée comme filet) tombe en plein ticket : 5 compactions en plein travail
  * au lieu de 14, coût 94,8 pour 100 sans rien, d'après l'étude des seuils d'un worker du 02/11/2026 (317 sessions Claude Code, dont 64 workers).
@@ -227,6 +251,20 @@ export const workerCompactStep = (s: {
   return typeof s.tokens === 'number' && s.tokens >= WORKER_COMPACT_TOKENS ? 'compact' : 'drop'
 }
 
+/**
+ * L'annonce de compaction d'un ticket passé « done » par l'écriture de son fichier attend le commit qui porte ce
+ * statut (la règle des lots écrit « fait » avant le commit du ticket) : `pending`, les tickets ainsi clos et pas encore
+ * annoncés (en mémoire : perdus à un rechargement, rien ne s'annonce, le côté prudent) ; `closedByFile`, ceux que cet
+ * outil vient de clore par un fichier ; `isMainCommit`, un commit réussi du fil principal relayé par cet outil, après
+ * ses fichiers. Rend les tickets à annoncer maintenant (tous ceux qui attendaient, au premier commit) et ceux qui
+ * attendent encore. Un `set` (ou Asana) annonce sans passer par ici. Limite : un ticket hors zone sensible commité
+ * avant sa revue, sans correctif, porte « fait » au commit du ticket suivant, déjà commencé : rien ne s'annonce alors.
+ */
+export const closureStep = (pending: readonly string[], closedByFile: readonly string[], isMainCommit: boolean): { announce: string[]; pending: string[] } => {
+  const waiting = [...new Set([...pending, ...closedByFile])]
+  return isMainCommit ? { announce: waiting, pending: [] } : { announce: [], pending: waiting }
+}
+
 /** Ce que lit le worker dont un ticket passe « done » au-delà du seuil : finir son tour avant le ticket suivant. */
 export const workerCompactNotice = (ticket: string, tokens: number): string =>
   `flow-board: ticket ${ticket} is done and this discussion's context holds ${Math.round(tokens / 1000)}k tokens, past the ${WORKER_COMPACT_TOKENS / 1000}k threshold of a worker. Finish closing it (its commit, its status, its review counts), then end your turn before starting the next ticket: set no ticket « doing » and launch no review or subagent. The dashboard then compacts this discussion with instructions that keep your place, and sends you a message to go on.`
@@ -249,6 +287,46 @@ export const workerResumeText = (done: string, next: string | null | undefined, 
  */
 export const resumeAfterDrop = (doing: readonly string[] | null, next: string | undefined, isTimedOut = false): string | null | undefined | false =>
   doing !== null && doing.length > 0 ? (isTimedOut ? false : null) : next
+
+/**
+ * La relance d'un worker de groupe à la fin d'un tour de son fil principal, hors compaction annoncée (qui garde son
+ * chemin) : rien quand un tour est ouvert, qu'une tâche de fond ou un spécialiste tourne, que sa dernière réponse attend
+ * la personne (`answerAwaitsPerson`), que son relais ne se lit pas (`doing` null) ou porte son compte rendu, qu'une
+ * question ouverte vise son groupe ou un de ses tickets, ou qu'aucun ticket ne reste ouvert (ni « doing » au relais, ni
+ * suivant dans le groupe). Sinon : les tickets à nommer (`doing` quand il y en a, sinon le suivant) et la clé qui borne
+ * la relance à une par état (ces tickets et le dernier signal de l'entrée de relais) ; null quand cette clé est celle de
+ * la dernière relance (`lastKey`) : un worker qui s'arrête de nouveau sans rien signaler n'est pas relancé en boucle, et
+ * l'alerte de silence du manager prend le relais.
+ */
+export const workerNudgeOf = (s: {
+  isTurnOpen: boolean
+  isBusy: boolean
+  isAnswerAsking: boolean
+  doing: readonly string[] | null
+  next: string | undefined
+  hasReport: boolean
+  hasQuestion: boolean
+  lastSignalAt: number | undefined
+  lastKey: string | null
+}): { tickets: string[]; isDoing: boolean; key: string } | null => {
+  if (s.isTurnOpen || s.isBusy || s.isAnswerAsking || s.doing === null || s.hasReport || s.hasQuestion) return null
+  const isDoing = s.doing.length > 0
+  const tickets = isDoing ? [...s.doing].sort() : s.next !== undefined ? [s.next] : []
+  if (tickets.length === 0) return null
+  const key = `${tickets.join('+')}@${typeof s.lastSignalAt === 'number' && Number.isFinite(s.lastSignalAt) ? s.lastSignalAt : 'none'}`
+  return key === s.lastKey ? null : { tickets, isDoing, key }
+}
+
+/**
+ * Le message de cette relance (`workerNudgeOf`), envoyé par le mod du worker à sa propre session : il nomme le ticket à
+ * reprendre quand il est seul, et dit quoi faire quand le worker attend une réponse de son manager (une question partie
+ * par SendMessage n'est pas encore une question ouverte de la mission) : finir son tour sans appel d'outil, ce qui ne
+ * signale rien et ne le fait pas relancer une seconde fois.
+ */
+export const workerNudgeText = (tickets: readonly string[], isDoing: boolean): string => {
+  const named = tickets.length === 1 ? `ticket ${tickets[0]}` : 'the tickets you set « in progress »'
+  return `flow-board: your turn ended while ${named} of your group ${tickets.length === 1 ? 'is' : 'are'} still open, with no background task and no open question on your group. ${isDoing ? `Go on with ${named} where you are` : `Go on with ${named}, from step 1 of section 2 of your procedure`} (reread the procedure and DECISIONS.md first if your context lost them). If you are waiting for your manager's answer, end your turn again without calling any tool: you are not nudged twice for the same state.`
+}
 
 /** Le toast du bouton « ⇣ Compacter d'abord ». */
 export const COMPACT_FIRST_TOAST = '/compact est dans le prompt : flow-board ajoute ses consignes de compaction, ajoute les tiennes si tu veux, puis Entrée'
