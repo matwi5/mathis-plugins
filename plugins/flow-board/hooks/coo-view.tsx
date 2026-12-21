@@ -19,6 +19,7 @@ import { titleOf, type RoadmapTitles } from './titles.ts'
 import { complementsOf } from './complement.ts'
 import { SECURITY_UNREAD_FR, securityToggleLabel, securityToggleTarget, type SecurityReview } from './security-setting.ts'
 import { AUTONOMY_CASES, type AutonomyCaseId } from './autonomy-setting.ts'
+import { leadModeOf, type DefaultModeState } from './default-mode-setting.ts'
 
 /**
  * Un morceau de texte d'une ligne, avec son style. `mark` : un signe vivant à la place du texte, qui en est le texte de
@@ -75,6 +76,10 @@ export type CooDo =
   | { kind: 'piste-tick'; piste: string }
   | { kind: 'pistes-tick-all'; pistes: string[] }
   | { kind: 'pistes-cut'; print: string }
+  | { kind: 'piste-drop-ask'; piste: string; texts: number }
+  | { kind: 'piste-drop-confirm'; piste: string }
+  | { kind: 'piste-drop-cancel' }
+  | { kind: 'plugin-pistes' }
   | { kind: 'pistes-where'; where: 'repo' | 'poste' }
   | { kind: 'archive'; ids: string[]; print: string }
   | { kind: 'card-remove'; card: string; at?: number }
@@ -83,6 +88,8 @@ export type CooDo =
   | { kind: 'autonomy-confirm'; case: AutonomyCaseId }
   | { kind: 'autonomy-off'; case: AutonomyCaseId }
   | { kind: 'autonomy-cancel' }
+  | { kind: 'default-mode-auto' }
+  | { kind: 'default-mode-manual' }
   | { kind: 'cut-auto'; mission: string }
   | { kind: 'auto-ask'; mission: string }
   | { kind: 'auto-confirm'; mission: string }
@@ -90,6 +97,7 @@ export type CooDo =
   | { kind: 'night-confirm' }
   | { kind: 'night-stop' }
   | { kind: 'propose' }
+  | { kind: 'pistes-advice' }
 /** Une page de la vue Coordination. */
 export type CooPage = 'overview' | 'ideas' | 'pending' | 'pistes' | 'settings'
 /** Les cinq pages, dans l'ordre des pastilles, avec leur nom. */
@@ -265,8 +273,10 @@ const missionHead = (m: CooMission, tag = ''): CooPart[] => {
  * en pause garde son auto allumé : il se coupe aussi), dont le clic écrit une entrée que le mod de la mission
  * applique, sans jamais rien allumer ; « ⚡ Auto » sur une mission en manuel ouverte dans une discussion, puis
  * « Confirmer » et « Annuler », dont le second clic écrit l'enregistrement que la discussion de la mission prend.
+ * « ⚡ Auto » est coloré quand le mode par défaut se lit « auto » pour une mission ouverte à la main jamais allumée ;
+ * un relevé sans l'état du réglage ne colore rien.
  */
-const missionActions = (m: CooMission, ask: string | undefined): { actions?: CooAction[] } => {
+const missionActions = (m: CooMission, ask: string | undefined, mode?: DefaultModeState): { actions?: CooAction[] } => {
   if (m.status === 'done') return {}
   if (m.mode === 'auto') return { actions: [{ key: `coo-cut-auto-${m.id}`, label: `✋${NB}Couper l’auto`, act: { kind: 'cut-auto', mission: m.id } }] }
   if (!m.isOpen) return {}
@@ -277,7 +287,7 @@ const missionActions = (m: CooMission, ask: string | undefined): { actions?: Coo
         { key: `coo-auto-cancel-${m.id}`, label: 'Annuler', act: { kind: 'auto-ask', mission: m.id } },
       ],
     }
-  return { actions: [{ key: `coo-auto-on-${m.id}`, label: `⚡${NB}Auto`, act: { kind: 'auto-ask', mission: m.id } }] }
+  return { actions: [{ key: `coo-auto-on-${m.id}`, label: `⚡${NB}Auto`, act: { kind: 'auto-ask', mission: m.id }, ...(mode === 'auto' && m.isHandOpenedNeverAuto ? { isPrimary: true as const } : {}) }] }
 }
 
 /** La surveillance de nuit allumée, comme la montrent la vue Coordination et le bandeau du COO (libellé validé par la personne). */
@@ -566,7 +576,7 @@ const laneRows = (s: CooStatement, m: CooMission, things: { rows: CooRow[]; coun
     ...(things.count > 0 ? [{ text: `·${NB}${things.count}${NB}pour${NB}toi`, color: C.amber, bold: true }] : []),
   ]
   return [
-    { key: `coo-mission-${m.id}`, kind: 'line', frame: lane, parts: missionHead(m, runTag(s, m.id)), ...missionActions(m, s.autoAsk), isActsLast: true },
+    { key: `coo-mission-${m.id}`, kind: 'line', frame: lane, parts: missionHead(m, runTag(s, m.id)), ...missionActions(m, s.autoAsk, s.defaultMode), isActsLast: true },
     { key: `coo-mission-${m.id}-state`, kind: 'line', frame: lane, parts: stateParts },
     // La frise : sa station en cours ne pulse pas quand la mission est en pause, close ou que sa discussion est arrêtée.
     ...(m.stations.length > 0
@@ -607,7 +617,7 @@ const pageRows = (s: CooStatement, page: CooPage, shown: CooShown, security: Sec
     case 'pistes':
       return [...retroPickRows(s), ...pistesWaitingRows(s)]
     case 'settings':
-      return [...roadmapPlaceRows(s.roadmap, s.whereAsk === true), ...securitySettingRows(security), ...autonomyRows(s.autonomy)]
+      return [...roadmapPlaceRows(s.roadmap, s.whereAsk === true), ...securitySettingRows(security), ...defaultModeRows(s.defaultMode), ...autonomyRows(s.autonomy)]
   }
 }
 
@@ -753,6 +763,31 @@ const autonomyRows = (a: CooAutonomy | undefined): CooRow[] => {
     }),
     { key: 'coo-autonomy-always', kind: 'line', parts: [{ text: 'Toujours posées : suppression sans retour ou exposition, faille laissée sans correctif, chemin Fable, invariant affaibli.', dim: true }] },
   ], settingFrame('autonomy'))
+}
+
+/**
+ * Le mode par défaut des missions, sur la page « Réglages » (textes validés par la personne) : le titre, la phrase grise
+ * avec les deux boutons « Auto » et « Manuel », le mode gardé seul coloré (aucun avant le premier choix, ni quand le
+ * réglage est illisible ou sans endroit), puis la ligne d'état quand il y a lieu : ambre pour un réglage illisible (le
+ * rectangle aussi), grise pour un projet sans endroit où le garder. Un clic écrit sans confirmation. Rien sans relevé.
+ */
+const defaultModeRows = (state: DefaultModeState | undefined): CooRow[] => {
+  if (state === undefined) return []
+  const isUnread = state === 'unread-form' || state === 'unread-read'
+  const button = (mode: 'auto' | 'manual', label: string): CooAction => ({ key: `coo-default-mode-${mode}`, label, act: { kind: mode === 'auto' ? 'default-mode-auto' : 'default-mode-manual' }, ...(state === mode ? { isPrimary: true as const } : {}) })
+  const line: CooPart[] | null = isUnread
+    ? [{ text: '⚠', color: C.amber, bold: true }, { text: state === 'unread-form' ? 'Mode par défaut illisible : manuel partout. Choisis-le de nouveau.' : 'Mode par défaut illisible : manuel partout.', color: C.amber }]
+    : state === 'nowhere'
+      ? [{ text: "Ce projet n'a pas d'endroit où garder ce réglage.", dim: true }]
+      : null
+  return framed(
+    [
+      { key: 'coo-default-mode', kind: 'heading', parts: [{ text: 'Mode par défaut des missions', bold: true }] },
+      { key: 'coo-default-mode-line', kind: 'line', parts: [{ text: "Le mode mis en avant quand une mission se crée. Allumer l'auto reste ton clic.", dim: true }], actions: [button('auto', 'Auto'), button('manual', 'Manuel')] },
+      ...(line ? [{ key: 'coo-default-mode-state', kind: 'line' as const, parts: line }] : []),
+    ],
+    isUnread ? { id: 'default-mode', color: C.amber } : settingFrame('default-mode'),
+  )
 }
 
 /**
@@ -926,10 +961,15 @@ const planRows = (s: CooStatement): CooRow[] => {
   return rows
 }
 
-/** Les deux lancements d'une carte, le mode recommandé en tête, coloré ; jamais en auto une carte en xhigh. */
-const launchButtons = (c: CooCard): CooAction[] => {
-  const button = (mode: LaunchMode): CooAction => ({ key: `coo-card-${mode}-${c.id}`, label: `▶${NB}Lancer${NB}en${NB}${MODE_FR[mode]}`, act: { kind: 'launch', card: c.id, mode, at: c.at }, ...(mode === c.mode ? { isPrimary: true as const } : {}) })
-  const modes: LaunchMode[] = c.effort === 'xhigh' ? ['manual'] : c.mode === 'auto' ? ['auto', 'manual'] : ['manual', 'auto']
+/**
+ * Les deux lancements d'une carte : en tête et coloré, le mode que donne le mode par défaut du projet (`leadModeOf`) ;
+ * jamais en auto une carte en xhigh. Chaque bouton lance dans son propre mode : le réglage ne change que l'ordre et la
+ * couleur, jamais le mode gardé de la carte ni ce que fait un clic.
+ */
+const launchButtons = (c: CooCard, state?: DefaultModeState): CooAction[] => {
+  const lead = leadModeOf(state, c)
+  const button = (mode: LaunchMode): CooAction => ({ key: `coo-card-${mode}-${c.id}`, label: `▶${NB}Lancer${NB}en${NB}${MODE_FR[mode]}`, act: { kind: 'launch', card: c.id, mode, at: c.at }, ...(mode === lead ? { isPrimary: true as const } : {}) })
+  const modes: LaunchMode[] = c.effort === 'xhigh' ? ['manual'] : lead === 'auto' ? ['auto', 'manual'] : ['manual', 'auto']
   return modes.map(button)
 }
 
@@ -978,7 +1018,7 @@ const cardRows = (s: CooStatement): CooRow[] => {
       ...(c.state.kind === 'ready'
         ? {
             actions: [
-              ...launchButtons(c),
+              ...launchButtons(c, s.defaultMode),
               ...c.alts.map(a => ({ key: `coo-card-alt-${c.id}-${a}`, label: `→${NB}/${a}`, act: { kind: 'card-start' as const, card: c.id, start: a } })),
               // La rétro d'une mission qui attend « ✓ Archiver » (livrée, ou close sans livraison) : il archive la mission, et sa carte part avec elle.
               ...(c.of && delivered?.list.some(d => d.id === c.of) ? [archiveAction(`coo-card-archive-${c.id}`, `✓${NB}Archiver`, [c.of], delivered.print)] : []),
@@ -1085,16 +1125,35 @@ const retroPickOf = (s: CooStatement, p: CooRetroPicks): CooRow[] => {
 }
 
 /**
+ * Le bouton « 📋 Pistes pour mathis-plugins (N) », tant que l'écrivain de leur fichier y a lu à sa dernière application
+ * des pistes à transmettre ; aucun pour un fichier illisible, d'un autre projet, qui a perdu ce que la dernière écriture
+ * y avait mis, dont la trace est illisible, ou pas encore lu.
+ */
+const pluginPistesActions = (s: CooStatement): CooAction[] => {
+  const p = s.pluginPistes
+  if (!p || p.state !== 'read' || p.pending <= 0) return []
+  return [{ key: 'coo-plugin-pistes-go', label: `📋${NB}Pistes${NB}pour${NB}mathis-plugins${NB}(${p.pending})`, act: { kind: 'plugin-pistes' as const } }]
+}
+
+/**
  * La section « Pistes en attente », commune à toutes les rétros qui relisent la liste : ses seules pistes « pas encore
- * validée », rangées par fichier (une ligne de fichier avant chaque rang), chacune avec sa case, son état, sa rétro, ses
- * fichiers, sa carte et son dernier commentaire ; « ☑ Tout cocher » en tête tant qu'une case montrée est vide ; une
+ * validée », rangées par fichier (une ligne de fichier avant chaque rang), chacune avec sa case, son bouton « Écarter » (et,
+ * sous elle, la ligne « Écarter cette piste ? » quand la question est ouverte sur elle), son état, sa rétro, ses fichiers, sa
+ * carte et son dernier commentaire ; « ☑ Tout cocher » en tête tant qu'une case montrée est vide ; une
  * ligne compte les pistes validées, en ticket ou en exécution, pas montrées ; « ✂ Découper la sélection » en bas. Chaque
- * fichier, sa ligne et ses pistes, dans un rectangle vert d'eau ; les lignes de compte et le découpage sous eux.
+ * fichier, sa ligne et ses pistes, dans un rectangle vert d'eau ; les lignes de compte et le découpage sous eux. Sur le titre
+ * de la section, « ✦ Avis du COO » tant qu'une piste « pas encore validée » reste dans la liste, montrée ou non, puis le
+ * bouton des pistes pour mathis-plugins (`pluginPistesActions`), seul sur sa ligne sans la section.
  */
 const pistesWaitingRows = (s: CooStatement): CooRow[] => {
   const w = s.pistesWaiting
-  if (!w) return []
-  const rows: CooRow[] = [{ key: 'coo-pistes', kind: 'heading', parts: [{ text: `Pistes en attente · ${w.rows.length + w.more}`, bold: true }] }]
+  const plugin = pluginPistesActions(s)
+  // Sans section de la liste d'attente, le bouton des pistes pour mathis-plugins paraît seul sur sa ligne.
+  if (!w) return plugin.length > 0 ? [{ key: 'coo-plugin-pistes', kind: 'line', parts: [], actions: plugin }] : []
+  // « ✦ Avis du COO » tant qu'il reste une piste « pas encore validée », montrée ou non, avant le bouton des pistes pour mathis-plugins.
+  const advice: CooAction[] = (w.pending ?? 0) > 0 ? [{ key: 'coo-pistes-advice', label: `✦${NB}Avis${NB}du${NB}COO`, act: { kind: 'pistes-advice' as const } }] : []
+  const head = [...advice, ...plugin]
+  const rows: CooRow[] = [{ key: 'coo-pistes', kind: 'heading', parts: [{ text: `Pistes en attente · ${w.rows.length + w.more}`, bold: true }], ...(head.length > 0 ? { actions: head } : {}) }]
   const unticked = w.rows.filter(r => r.isTickable && !r.isTicked)
   if (unticked.length > 0)
     rows.push({
@@ -1128,8 +1187,27 @@ const pistesWaitingRows = (s: CooStatement): CooRow[] => {
         { text: neutralLine(r.stateText), color: r.state === 'pending' ? C.amber : C.teal },
         { text: extra, dim: true },
       ],
-      ...(r.isTickable ? { actions: [{ key: `coo-piste-tick-${r.id}`, label: r.isTicked ? '☑' : '☐', act: { kind: 'piste-tick' as const, piste: r.id }, isPlain: true as const }] } : {}),
+      ...(r.isTickable
+        ? {
+            actions: [
+              { key: `coo-piste-tick-${r.id}`, label: r.isTicked ? '☑' : '☐', act: { kind: 'piste-tick' as const, piste: r.id }, isPlain: true as const },
+              { key: `coo-piste-drop-${r.id}`, label: 'Écarter', act: { kind: 'piste-drop-ask' as const, piste: r.id, texts: r.texts } },
+            ],
+          }
+        : {}),
     })
+    // La question « Écarter cette piste ? » ouverte sur cette piste, au texte montré : sa ligne suit la piste, dans son cadre.
+    if (r.isAsked)
+      rows.push({
+        key: `coo-piste-drop-ask-${r.id}`,
+        kind: 'line',
+        frame: box,
+        parts: [{ text: 'Écarter cette piste ?' }],
+        actions: [
+          { key: `coo-piste-drop-confirm-${r.id}`, label: 'Confirmer', act: { kind: 'piste-drop-confirm' as const, piste: r.id }, isPrimary: true as const },
+          { key: 'coo-piste-drop-cancel', label: 'Annuler', act: { kind: 'piste-drop-cancel' as const } },
+        ],
+      })
   }
   if (w.more > 0) rows.push({ key: 'coo-pistes-more', kind: 'line', parts: [{ text: `${w.more} autre(s) piste(s) ouverte(s), pas montrée(s) ici.`, dim: true }] })
   const hidden = w.hidden ?? 0

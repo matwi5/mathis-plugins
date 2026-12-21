@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { REGISTER_PARTS } from './sources.mjs'
 
 const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
-/** Le noyau, lu par chaque worker et relu après une compaction. */
+/** Le noyau, lu par chaque worker ; après une compaction, l'aide-mémoire de reprise le remplace. */
 const procedure = read('reference/procedure-groupe.md')
 const template = read('reference/consignes-revue.md')
 /** La consigne des relecteurs : la ligne de citation du gabarit, seul endroit de la procédure où elle est écrite (la section 7 du noyau y renvoie). */
@@ -21,15 +21,20 @@ const register = ['hooks/register.tsx', 'hooks/decoupage.ts', 'hooks/auto-consig
 const toolSchema = read('hooks/tool-schema.ts')
 
 /**
- * Le fichier de chaque section : le noyau garde celles lues à chaque ticket ; les autres sont dans des
- * annexes du même dossier, sous leurs numéros (décision de la rétro « Économie d'usage » : un noyau et quatre annexes).
+ * Le fichier de chaque section : le noyau garde les sections 1, 3, 7 et 8 ; les autres sont dans des
+ * annexes du même dossier, sous leurs numéros (décision de la rétro « Économie d'usage » : un noyau et quatre
+ * annexes ; puis la section 2, la plus lourde, dans une annexe à elle, pour qu'un worker ne la recharge pas
+ * avec le noyau après chaque compaction).
  */
 const FILE_OF = {
-  1: 'procedure-groupe.md', 2: 'procedure-groupe.md', 3: 'procedure-groupe.md', 7: 'procedure-groupe.md', 8: 'procedure-groupe.md',
+  1: 'procedure-groupe.md', 3: 'procedure-groupe.md', 7: 'procedure-groupe.md', 8: 'procedure-groupe.md',
+  2: 'procedure-groupe-ticket.md',
   4: 'procedure-groupe-fin.md', 5: 'procedure-groupe-fin.md', 6: 'procedure-groupe-fin.md',
   9: 'procedure-groupe-sans-git.md', 10: 'procedure-groupe-autonome.md', 11: 'effort-workers.md',
 }
-const ANNEXES = ['procedure-groupe-fin.md', 'procedure-groupe-cas.md', 'procedure-groupe-sans-git.md', 'procedure-groupe-autonome.md', 'effort-workers.md']
+const ANNEXES = ['procedure-groupe-ticket.md', 'procedure-groupe-fin.md', 'procedure-groupe-cas.md', 'procedure-groupe-sans-git.md', 'procedure-groupe-autonome.md', 'effort-workers.md']
+/** L'aide-mémoire relu après une compaction au lieu du noyau : il n'ajoute aucune règle, d'où sa lecture à part. */
+const reprise = read('reference/procedure-groupe-reprise.md')
 const files = Object.fromEntries(['procedure-groupe.md', ...ANNEXES].map(f => [f, read(`reference/${f}`)]))
 /** La procédure entière, noyau et annexes : une phrase retirée ne reste dans aucun d'eux. */
 const whole = Object.values(files).join('\n')
@@ -95,13 +100,13 @@ test('l’en-tête de la procédure nomme la discussion de la mission qui fait u
   has(head, 'Le manager qui fait lui-même un lot sans groupes suit aussi cette procédure, avec les exceptions que lui donne sa consigne')
 })
 
-test('worker autonome : seulement sur le dire du prompt, choix tranchés après l’advisor et déclarés, le sensible ou douteux posé, revues à leur effort', () => {
+test('worker autonome : seulement sur le dire du prompt, choix écrits puis tranchés après l’avis du consultant et déclarés, le sensible ou douteux posé, revues à leur effort', () => {
   const s = section(10)
   has(
     s,
     'Seulement quand le prompt dit que la session est un worker autonome',
     'la session le tranche elle-même, sans attendre ma réponse',
-    "elle consulte l'advisor quand elle a l'outil `advisor` ; sans lui, elle relit elle-même son choix",
+    "elle l'écrit d'abord (le brouillon de son entrée du fichier de décisions : les options, ce que chacune engage), puis demande l'avis du consultant sur ce brouillon (règle « Demander l'avis du consultant », moment (c)), une fois par ticket",
     'puis le déclare aussitôt dans `{"decided": …}` avec sa raison',
     'ou dont la sensibilité est douteuse, reste une question pour moi : dans le doute, sensible',
     "Ses revues gardent l'effort que leur fixe la règle des revues",
@@ -488,11 +493,13 @@ test('décisions lues par leur entrée, réglages du poste relevés à un essai,
   // Les quatre cas rares de la section 3 (session hors Opus, essai, ticket qui bute, cause réelle hors de la liste du
   // ticket) sont dans une annexe, que le noyau nomme.
   has(section(3), 'Quatre cas se lisent dans `procedure-groupe-cas.md` (dossier de ce fichier), seulement quand ils se présentent', 'un ticket qui bute (deux approches ratées, même erreur)', 'une cause réelle hors de la liste du ticket')
-  // Le ticket qui bute : la définition d'un essai, l'advisor avant la troisième approche, la mise de côté.
+  // Le ticket qui bute : la définition d'un essai, le replan écrit et l'avis du consultant avant la troisième approche, la mise de côté.
   has(
     files['procedure-groupe-cas.md'],
     'un essai est une approche de correction, pas un lancement de tests',
-    'consulter l\'advisor (moment (b) de la règle « Consulter l\'advisor ») et tenter une troisième approche qui suit son avis',
+    'écrire un replan dans le ticket (les deux essais, ce que chacun a écarté, l\'hypothèse neuve), demander l\'avis du consultant sur ce replan (moment (b) de la règle « Demander l\'avis du consultant »',
+    'et tenter une troisième approche qui suit cet avis',
+    'le replan écrit, l\'avis du consultant et la troisième approche qui suit cet avis sont cette replanification',
     'sous un titre « Essais », les trois approches et ce que chacune a donné',
     'avec pour raison « bute après trois approches »',
     'continuer les tickets du groupe qui n\'en dépendent pas, sans reprendre celui-là',
@@ -512,15 +519,17 @@ test('décisions lues par leur entrée, réglages du poste relevés à un essai,
     '`git update-ref refs/worktree/flow-board/<id du ticket> <instantané>`',
     '`git update-ref -d refs/worktree/flow-board/<id du ticket> <instantané>`, une fois vérifié à la main que chaque fichier de l\'instantané est amené à cette version par un commit du ticket',
   )
-  assert.ok(!procedure.includes('git write-tree'), 'le noyau porte encore les étapes à la main de l’instantané')
+  // La section 2, qui cite l'instantané, est sortie du noyau dans son annexe : les deux restent sans les étapes à la main.
+  for (const file of ['procedure-groupe.md', 'procedure-groupe-ticket.md']) assert.ok(!files[file].includes('git write-tree'), `${file} porte encore les étapes à la main de l’instantané`)
   // La commande est celle du texte de lancement (TRUST_COMMAND de catalog.ts), mot pour mot.
   const command = read('hooks/catalog.ts').match(/export const TRUST_COMMAND = `([^`]*)`/)
   assert.ok(command, 'TRUST_COMMAND absent de catalog.ts')
   has(files['procedure-groupe-cas.md'], `par cette commande qui n'affiche que sa valeur (\`python\` sous Windows) : \`${command[1]}\``)
 })
 
-test('pas d’appel final à l’advisor quand les revues du groupe ont tourné', () => {
-  has(section(6), 'Pas d\'appel final à l\'advisor quand les revues du groupe ont tourné : elles en tiennent lieu')
+test('pas de consultant avant le compte rendu, pour aucun worker', () => {
+  has(section(6), 'Pas de consultant avant le compte rendu, pour aucun worker : la session relit elle-même son travail (règle « Relire le diff avant de présenter »)')
+  assert.ok(!section(6).includes('worker sur Sonnet, qui le consulte quand même'), 'la section 6 garde l’exception du worker sur Sonnet')
 })
 
 test('revue du ticket : la session ne charge pas le skill de revue, que le relecteur unique contredisait', () => {
@@ -532,18 +541,28 @@ test('revue du ticket : la session ne charge pas le skill de revue, que le relec
   assert.ok(!section(2).includes('`<revue du ticket>` par l\'outil Skill sur les seuls changements du ticket'), 'le point 4 fait encore charger le skill de revue')
 })
 
-test('worker autonome : l’advisor à deux moments nommés, avant le premier choix déclaré d’un ticket et avant le compte rendu', () => {
+test('worker autonome : l’avis du consultant à un seul moment hors auto, avant le premier choix déclaré d’un ticket, plus avant le compte rendu', () => {
   has(
     section(10),
-    'avant le premier choix de conception qu\'elle déclare dans un ticket, et avant son compte rendu sauf quand les revues du groupe ont tourné (section 6)',
+    'Avant le premier choix de conception qu\'elle déclare dans un ticket, elle l\'écrit d\'abord',
+    'une fois par ticket',
   )
   assert.ok(!section(10).includes('Avant chaque grand choix'), 'la section 10 garde le moment flou « avant chaque grand choix »')
-  // En mode auto, un moment de plus : avant de coder chaque décision prise seule, une fois par décision ; hors auto, rien ne change.
+  // Plus aucun avis avant le compte rendu, ni l'exception du worker sur Sonnet ni l'exemption du worker Fable.
+  assert.ok(!section(10).includes('avant son compte rendu'), 'la section 10 parle encore d’un avis avant le compte rendu')
+  assert.ok(!section(10).includes('advisor'), 'la section 10 nomme encore l’advisor')
+  // Le consultant d'un worker : Fable 5.2 pour un worker sur Opus ou Fable, Opus high passé à l'appel pour un worker sur Sonnet.
   has(
     section(10),
-    'Dans une mission en mode auto, elle le consulte en plus avant de coder chaque décision qu\'elle prend seule (un changement de conception, une question en zone sensible tranchée seule), une fois par décision',
-    'hors auto, les deux moments ci-dessus restent tels quels',
-    'un worker Fable ne le consulte toujours pas',
+    'Le consultant d\'un worker est le spécialiste `agents:consultant`, sur Fable 5.2 medium que fixe son en-tête, pour un worker sur Opus comme pour un worker Fable ; un worker sur Sonnet passe à l\'appel le modèle `opus` et l\'effort `high`',
+    'Sa description est « Consultant · décision <id> »',
+    '« Consultant indisponible : relu par moi-même. »',
+  )
+  // En mode auto, un moment de plus : avant de coder chaque décision prise seule, une fois par décision.
+  has(
+    section(10),
+    'Dans une mission en mode auto, elle le demande en plus avant de coder chaque décision qu\'elle prend seule (un changement de conception, une question en zone sensible tranchée seule, un choix couvert par une case d\'autonomie), une fois par décision',
+    'ne pas poser la question, écrire sa décision, demander l\'avis du consultant, prendre la recommandation',
   )
 })
 
@@ -582,7 +601,7 @@ test('le fichier de décisions se lit par Read à son chemin absolu dans le clon
 
 // Une session avait envoyé au manager un point d'étape sans question réelle, qui le réveillait pour rien.
 test('un worker n’écrit au manager que pour une question dont il attend la réponse, ou son compte rendu', () => {
-  has(section(3), "n'écrit au manager que pour une question dont il attend la réponse, ou pour son compte rendu")
+  has(section(3), "n'écrit au manager que pour une question dont il attend la réponse, ou pour son compte rendu", 'qui réveille le manager pour rien')
 })
 
 // Aucun worker de la rétro « Pistes de rétro en groupes » n'avait ouvert l'index du README de flow-board.
@@ -737,11 +756,12 @@ test('section 2, point 8 : fixed compte les constats corrigés par un commit, et
 
 // Rétro « Économie d'usage » : chaque worker relisait les 58 Ko de la procédure au départ et après chaque
 // compaction, dont une bonne part ne le concerne qu'à un moment précis ou jamais. Le noyau garde les
-// sections lues à chaque ticket ; une ligne nomme, à la place de chaque section déplacée, son annexe.
-test('le noyau garde les sections 1, 2, 3, 7 et 8, et une ligne par section déplacée, avec son fichier et quand la lire', () => {
+// sections 1, 3, 7 et 8 (la section 2, la plus lourde, est sortie à son tour) ; une ligne nomme, à la place
+// de chaque section déplacée, son annexe.
+test('le noyau garde les sections 1, 3, 7 et 8, et une ligne par section déplacée, avec son fichier et quand la lire', () => {
   assert.deepEqual(titlesOf(procedure), [
     '1. Avant le premier ticket',
-    '2. Chaque ticket, un par un et dans l\'ordre',
+    '2. Chaque ticket, un par un et dans l\'ordre (annexe)',
     '3. Règles de travail',
     '7. La consigne des relecteurs',
     '8. Le fichier des choix déjà déclarés',
@@ -749,12 +769,14 @@ test('le noyau garde les sections 1, 2, 3, 7 et 8, et une ligne par section dép
     '10. Worker autonome (annexe)',
     '11. Pour le manager : effort des workers, après leur compte rendu (annexe)',
   ])
+  has(procedure, 'Ce fichier est le noyau de la procédure : il porte les sections 1, 3, 7 et 8.', 'la section 2 (chaque ticket) dans `procedure-groupe-ticket.md`')
+  has(procedure, '## 2. Chaque ticket, un par un et dans l\'ordre (annexe)\n\nÀ lire avant le premier ticket, et à chaque ticket quand le contexte ne la porte plus (après une compaction, par exemple), dans `procedure-groupe-ticket.md`')
   has(procedure, '## 4 à 6. Revue du groupe, revue de sécurité, compte rendu\n\nÀ lire quand le dernier ticket du groupe est commité et relu, dans `procedure-groupe-fin.md`')
   has(procedure, '## 9. Sans git (annexe)\n\nÀ lire seulement quand le prompt dit que le dossier de travail n\'a pas de git, dans `procedure-groupe-sans-git.md`')
   has(procedure, '## 10. Worker autonome (annexe)\n\nÀ lire seulement quand le prompt dit que la session est un worker autonome, dans `procedure-groupe-autonome.md`')
   has(procedure, 'avant de lancer un worker ou d\'appliquer un correctif après son compte rendu, dans `effort-workers.md`')
-  // Le noyau dit lui-même ce qu'il relit après une compaction.
-  has(procedure, 'Après une compaction, relire ce noyau, et `procedure-groupe-fin.md` quand le dernier ticket est commité ; un rapport de relecteur reçu ou attendu avant la compaction se relit par `node <dossier de flow-board>/scripts/rapports-specialistes.mjs <transcript de la session> --prefixe "<nom du relecteur>"`')
+  // Le noyau dit lui-même ce qu'un worker relit après une compaction : l'aide-mémoire, pas lui.
+  has(procedure, 'Après une compaction, relire l\'aide-mémoire `procedure-groupe-reprise.md` (même dossier) au lieu de ce noyau, puis ce qu\'il renvoie à lire, et `procedure-groupe-fin.md` quand le dernier ticket est commité ; un rapport de relecteur reçu ou attendu avant la compaction se relit par `node <dossier de flow-board>/scripts/rapports-specialistes.mjs <transcript de la session> --prefixe "<nom du relecteur>"`')
   has(procedure, 'et par la même commande sur le fichier d\'origine quand le transcript commence par une compaction (il en continue un autre), jamais en fouillant le transcript à la main ; sans nom sûr (une passe « bogues », que `/code-review` de Claude Code nomme elle-même), la même commande sans `--prefixe` les liste tous.')
   // Plus de section déplacée dans le noyau, et chaque annexe ne porte que les siennes.
   for (const [n, file] of Object.entries(FILE_OF)) {
@@ -765,13 +787,35 @@ test('le noyau garde les sections 1, 2, 3, 7 et 8, et une ligne par section dép
   }
 })
 
-// La taille mesurée au découpage (08/11/2026) : le noyau décidé pèse environ 66 % de la procédure d'avant
-// (58 Ko) ; le critère « moins de la moitié » du ticket a été révisé à ce chiffre (option (a) du manager).
-// Il garde la procédure courte : une section ajoutée qui ne sert qu'à un moment va dans une annexe.
-test('le noyau reste sous 40 000 octets, les annexes portant le reste', () => {
+// La taille mesurée au découpage (08/11/2026) : le noyau décidé pesait environ 66 % de la procédure d'avant
+// (58 Ko), sous 40 000 octets ; il en avait atteint 39 822 quand la section 2 (environ 22 400) est sortie
+// dans son annexe. Les plafonds gardent la procédure courte : une section ajoutée qui ne sert qu'à un
+// moment va dans une annexe.
+test('le noyau reste sous 20 000 octets et l’annexe de la section 2 sous 25 000, les annexes portant le reste', () => {
   const bytes = Buffer.byteLength(procedure, 'utf8')
-  assert.ok(bytes < 40_000, `noyau : ${bytes} octets`)
+  assert.ok(bytes < 20_000, `noyau : ${bytes} octets`)
+  const ticket = Buffer.byteLength(files['procedure-groupe-ticket.md'], 'utf8')
+  assert.ok(ticket <= 25_000, `annexe de la section 2 : ${ticket} octets`)
   for (const annex of ANNEXES) has(files[annex], 'Annexe du noyau `procedure-groupe.md` (dans le dossier de ce fichier)')
+})
+
+// Après une compaction, un worker relisait le noyau entier (près de 40 Ko) : un aide-mémoire court le
+// remplace, qui dit où il en est, les commandes, ce qu'il faut redéposer et où lire la suite, sans règle à lui.
+test('l’aide-mémoire de reprise : 3 000 octets au plus, chaque ligne de liste renvoie à la section qui la porte', () => {
+  const bytes = Buffer.byteLength(reprise, 'utf8')
+  assert.ok(bytes <= 3_000, `aide-mémoire : ${bytes} octets`)
+  has(reprise, 'Aide-mémoire du noyau `procedure-groupe.md` (dans le dossier de ce fichier), à relire après une compaction au lieu du noyau. Il n\'ajoute aucune règle : chaque ligne renvoie à la section qui la porte.')
+  for (const title of ['## Retrouver son étape', '## Les commandes de chaque ticket', '## Redéposer ou relire', '## Où lire la suite']) has(reprise, title)
+  for (const line of reprise.split('\n').filter(l => l.startsWith('- '))) {
+    assert.match(line, /section \d|sections \d|tête du noyau|`procedure-groupe-[a-z-]+\.md`/, `ligne sans renvoi : « ${line} »`)
+  }
+  // La commande d'un rapport de relecteur est celle du noyau, à l'identique.
+  const command = '`node <dossier de flow-board>/scripts/rapports-specialistes.mjs <transcript de la session> --prefixe "<nom du relecteur>"`'
+  has(procedure, command)
+  has(reprise, command)
+  // Le fichier de notes s'ouvre sur une table ticket → chemin (section 1), et la tête du noyau dit comment lire la spec et les décisions.
+  has(section(1), 'qui commence par une table ticket → chemin (le fichier de chaque ticket du groupe)')
+  has(procedure, 'La spec et le fichier de décisions se lisent par leurs titres (`grep -n \'^## \'`', 'puis par plages (Read avec `offset` et `limit`), jamais par un `cat` de plusieurs fichiers')
 })
 
 // Les groupes B, C, D, E et G avaient perdu des tours sur l'outil Grep absent d'un worker ou sur une forme
@@ -854,7 +898,8 @@ test('un worker renvoyé appliquer des correctifs amène la branche de travail ;
 test('les accords d’un renommage vivent dans l’annexe des cas, le noyau y renvoie', () => {
   has(section(2), 'Un ticket qui renomme du vocabulaire relève avant sa revue les accords restés à l\'ancien nom (`procedure-groupe-cas.md`).')
   has(files['procedure-groupe-cas.md'], '## Suite du point 3 de la section 2 : les accords d\'un renommage', '`python3 scripts/accords.py <ancien:gn>=<nouveau:gn>... -- <fichiers du ticket>`')
-  assert.ok(!procedure.includes('scripts/accords.py'), 'la commande des accords est encore dans le noyau')
+  // Le point 3 de la section 2 est sorti du noyau dans son annexe : ni l'un ni l'autre ne porte la commande.
+  for (const file of ['procedure-groupe.md', 'procedure-groupe-ticket.md']) assert.ok(!files[file].includes('scripts/accords.py'), `la commande des accords est encore dans ${file}`)
 })
 
 test('fin d’un groupe : un instantané que --clean refuse encore devient une question du compte rendu ; deux formes de commande dites', () => {
@@ -872,4 +917,22 @@ test('fin d’un groupe : un instantané que --clean refuse encore devient une q
   has(section(2), 'et la référence reste (question du compte rendu : section 6)')
   has(files['procedure-groupe-fin.md'], 'les deux `git merge-base --is-ancestor` ci-dessous comprises : leur code se lit dans le résultat de l\'outil (« Exit code 1 » quand elle rend 1, rien quand elle rend 0), sans rien y ajouter')
   has(section(3), 'un programme Python assemblé dans la commande (`python3 -c`) ou lu sur l\'entrée standard (`python3 - <<\'X\'`)')
+})
+
+// Des réveils pour rien : le manager relayait à l'utilisateur les points d'étape d'un worker et répétait une
+// question déjà au tableau de bord, et un worker finissait des tours sans jalon ; un correctif du manager
+// après la fusion d'un groupe partait sans relecture ; une écriture refusée, le dossier partagé avec un
+// worker, avait été oubliée jusqu'à la relance de l'utilisateur.
+test('réveils, correctif du manager et écriture refusée : le worker ne finit un tour qu’à un jalon, le manager ne relaie rien que le tableau de bord porte', () => {
+  const s3 = section(3)
+  has(s3, "- Un worker ne finit un tour qu'à un jalon : une question dont il attend la réponse, un ticket commité, la fin du groupe")
+  // Une phrase à part, hors de la puce « Un worker n'écoute que son manager », qui reste telle quelle.
+  const manager = s3.split('\n').find(l => l.startsWith("- Un worker n'écoute que son manager"))
+  assert.ok(manager, 'la puce « Un worker n’écoute que son manager » a disparu')
+  assert.ok(!manager.includes('jalon'), 'le jalon est entré dans la puce du manager')
+  const s11 = section(11)
+  has(s11, "Le manager ne me relaie pas un point d'étape d'un worker et ne me répète pas une question en attente, que le tableau de bord porte : pour ce qui vient d'un worker, il ne m'écrit que pour une question nouvelle, le retour d'un groupe ou la fin")
+  has(s11, "Un correctif de code que le manager fait lui-même après la fusion d'un groupe suit la procédure du ticket (contrôles, revue, passe « bogues » s'il touche une zone sensible, commit à part)")
+  has(s11, "une écriture que l'outil refuse parce que le dossier est partagé avec une autre session (un worker qui y travaille encore) est notée aussitôt, dans le plan, ou dans `waiting` seulement quand elle attend une réponse de moi", 'et refaite après la fermeture du groupe')
+  has(s3, "l'attente de la notification d'un relecteur ou d'une commande en arrière-plan lancée avec son délai, qui le relance")
 })

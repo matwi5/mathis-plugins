@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { closingProcedure, isGroupId, isNotedWorktree, isQuestionIdForm, isSafeBranch, isSafeId, isScriptPath, isSessionId, isVersionForm, isWorktreePath, linkedPrefix, neutralInPrompt, neutralLine, neutralRelayed, reopenText, shellQuote } from '../hooks/closing.ts'
+import { closingProcedure, isGroupId, isNotedWorktree, isQuestionIdForm, isLaunchScriptPath, isSafeBranch, isSafeId, isScriptPath, isSessionId, isVersionForm, isWorktreePath, legacyHead, linkedPrefix, neutralInPrompt, neutralLine, neutralRelayed, reopenText, shellQuote } from '../hooks/closing.ts'
 import { AUTO_STOPS, applyReport, autoStateOf, emptyBoard, groupFailStop, isFableMark, newRun, startLinkedGroups, stopLabel } from '../hooks/model.ts'
 import { applyRelay, decidedFileText } from '../hooks/relay.ts'
 import { isSeat } from '../hooks/seat.ts'
@@ -8,12 +8,15 @@ import { isNamedTicket } from '../hooks/externes.ts'
 import { isDecisionsPath, isEntryId, isOneLine, isPrint, isQuestionRef, isReportPrint, isRound, isTicketRef, refOf, soundEntry } from '../hooks/coordination.ts'
 import { isSetAsideId } from '../hooks/a-reprendre.ts'
 import { breaksLine } from '../hooks/compaction.ts'
+import { isWorkerTitle } from '../hooks/fiche-lancement.ts'
+import { briefTarget, isPlainPath, launchWords } from '../hooks/approbation.ts'
 import { isSha, neutralQuoted } from '../hooks/coo.ts'
 import { isNightId } from '../hooks/night.ts'
 import { isPisteId } from '../hooks/pistes.ts'
+import { isPluginName } from '../hooks/pistes-plugins.ts'
 import { isPlanUnit } from '../hooks/plan-projet.ts'
 import { isRoadmapId } from '../hooks/roadmap.ts'
-import { isCardEntryId, isCardId, isFolderName, isLaunchId } from '../hooks/launch.ts'
+import { isAppSessionId, isCardEntryId, isCardId, isFolderName, isLaunchId } from '../hooks/launch.ts'
 import { activeRun } from '../hooks/basics.ts'
 import { relayShortId } from '../hooks/link.ts'
 import { modelName } from '../hooks/effort.ts'
@@ -33,6 +36,7 @@ const passing = (accepts: (token: string) => boolean): string[] => entries.filte
 
 const ROOT = '/Users/m/proj'
 const UUID = '178bd61c-0416-4d88-8317-cc583d9f0d47'
+const LAUNCH_SCRIPT = '/opt/poste/.claude/plugins/flow-board/scripts/lancer-worker.mjs'
 const WT = `${ROOT}/.claude/worktrees/groupe-boutique-A`
 const BRANCH = 'worktree-groupe-boutique-A'
 const target = { kind: 'group', id: 'A', name: 'Alpha' } as const
@@ -103,6 +107,8 @@ const FORM_GUARDS: Record<string, FormGuard> = {
   isSafeId: { accepts: isSafeId, valid: 'ab-cd', hostile: token => `ab${token}cd` },
   isQuestionIdForm: { accepts: isQuestionIdForm, valid: 'relance:A#2', hostile: token => `relance:A${token}#2` },
   isSessionId: { accepts: isSessionId, valid: UUID, hostile: token => `178bd61c${token}-0416-4d88-8317-cc583d9f0d47` },
+  // L'id d'app gardé sur la carte d'un lancement, passé ensuite à archive_session.
+  isAppSessionId: { accepts: isAppSessionId, valid: 'local_ab-cd', hostile: token => `local_ab${token}cd` },
   // L'id complet relu au relais, dont l'id court entre dans claude stop et claude rm (la session notée sans la sortie du lancement).
   relayShortId: { accepts: value => relayShortId(value) !== null, valid: UUID, hostile: token => `178bd61c-04${token}16-4d88-8317-cc583d9f0d47` },
   isSafeBranch: { accepts: isSafeBranch, valid: 'feat/ab-cd', hostile: token => `feat/ab${token}cd` },
@@ -111,6 +117,16 @@ const FORM_GUARDS: Record<string, FormGuard> = {
   isWorktreePath: { accepts: value => isWorktreePath(value, ROOT), valid: `${ROOT}/.claude/worktrees/groupe-ab-cd`, hostile: token => `${ROOT}/.claude/worktrees/groupe-ab${token}cd` },
   isFableMark: { accepts: isFableMark, valid: 'fable', hostile: token => `fa${token}ble` },
   isScriptPath: { accepts: isScriptPath, valid: '/opt/poste/.claude/plugins/flow-board/scripts/fermeture.mjs', hostile: token => `/opt/po${token}ste/.claude/plugins/flow-board/scripts/fermeture.mjs` },
+  // Le chemin posé du script de lancement, comparé au signe près à celui d'une commande pour y reconnaître un lancement.
+  isLaunchScriptPath: { accepts: isLaunchScriptPath, valid: '/opt/poste/.claude/plugins/flow-board/scripts/lancer-worker.mjs', hostile: token => `/opt/po${token}ste/.claude/plugins/flow-board/scripts/lancer-worker.mjs` },
+  // Les chemins et les mots d'une commande que flow-board approuve lui-même : aucune entrée n'y passe, dans le chemin
+  // du script, celui du brief, une option ou sa valeur.
+  isPlainPath: { accepts: isPlainPath, valid: '/var/tmp/essai/flow-board-brief-m1-A-17.md', hostile: token => `/var/tmp/es${token}sai/flow-board-brief-m1-A-17.md` },
+  launchWords: { accepts: value => launchWords(value, LAUNCH_SCRIPT) !== null, valid: `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md --effort high`, hostile: token => `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md --eff${token}ort high` },
+  launchWordsBrief: { accepts: value => launchWords(value, LAUNCH_SCRIPT) !== null, valid: `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md`, hostile: token => `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1${token}-A-17.md` },
+  launchWordsScript: { accepts: value => launchWords(value, LAUNCH_SCRIPT) !== null, valid: `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md`, hostile: token => `node ${LAUNCH_SCRIPT}${token} /var/tmp/essai/flow-board-brief-m1-A-17.md` },
+  launchWordsEnd: { accepts: value => launchWords(value, LAUNCH_SCRIPT) !== null, valid: `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md --ajout /var/tmp/essai/ajout.md`, hostile: token => `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md --ajout /var/tmp/essai/ajout.md${token}` },
+  briefTarget: { accepts: value => typeof value === 'string' && briefTarget(value, 'm1', '/var/tmp/essai') !== null, valid: '/var/tmp/essai/flow-board-brief-m1-A-17.md', hostile: token => `/var/tmp/essai/flow-board-brief-m1-A${token}-17.md` },
   isLaunchId: { accepts: isLaunchId, valid: 'lab12cd34', hostile: token => `lab${token}12cd34` },
   isCardId: { accepts: isCardId, valid: 'kab12cd', hostile: token => `kab${token}12cd` },
   isFolderName: { accepts: isFolderName, valid: 'ab-cd', hostile: token => `ab${token}cd` },
@@ -127,6 +143,8 @@ const FORM_GUARDS: Record<string, FormGuard> = {
   isNamedTicket: { accepts: isNamedTicket, valid: 'ab-cd/12', hostile: token => `ab${token}cd/12` },
   isNightId: { accepts: isNightId, valid: 'nab12cd34', hostile: token => `nab${token}12cd34` },
   isPisteId: { accepts: isPisteId, valid: 'ab-cd/A1', hostile: token => `ab${token}cd/A1` },
+  // Le plugin d'une piste pour mathis-plugins, cité dans le prompt remis au COO de mathis-plugins.
+  isPluginName: { accepts: isPluginName, valid: 'flow-board', hostile: token => `flow${token}board` },
   isPlanUnit: { accepts: isPlanUnit, valid: 'A1', hostile: token => `A${token}1` },
   isRoadmapId: { accepts: isRoadmapId, valid: 'I12', hostile: token => `I1${token}2` },
   isCardEntryId: { accepts: isCardEntryId, valid: 'R12', hostile: token => `R1${token}2` },
@@ -142,6 +160,7 @@ const LINE_SAFE: Record<string, (text: string) => boolean> = {
   breaksLine: text => !breaksLine(text),
   isOneLine: text => isOneLine(text, 200),
   isQuestionRef,
+  isWorkerTitle,
 }
 
 // `modelName` choisit le nom de modèle écrit dans la note à Claude (`sentNote`) : de chaque entrée du corpus glissée
@@ -323,11 +342,15 @@ test('neutralLine ne garde de quoi ouvrir une ligne pour aucun point de code, ni
 
 test('linkedPrefix, le début d’un titre de worker cité entre « » dans le prompt, ne garde rien qui ferme cette citation', () => {
   const quotes = ['[', ']', ch(0x27e6), ch(0x27e7), ch(0x301a), ch(0x301b), ch(0xff3b), ch(0xff3d), ch(0xab), ch(0xbb), ch(0x2039), ch(0x203a), ch(0x226a), ch(0x226b), ch(0x300a), ch(0x300b), ch(0x2329), ch(0x232a), ch(0x276e), ch(0x276f)]
-  const leaks = [...entries, ...quotes.map(q => [`guillemet ou crochet ${q}`, q] as [string, string])]
-    .filter(([, token]) => [...linkedPrefix(newRun('implement', 1_000, `avant ${token} après`))].some(c => PROMPT_BREAKERS.has(c.codePointAt(0)!)))
-    .map(([name]) => name)
-  expect(leaks).toEqual([])
-  expect(linkedPrefix(newRun('implement', 1_000, 'Rétro « a » [b]'))).toBe('Rétro a b > ')
+  // `legacyHead`, le début de l'ancien titre (avant « · »), est cité de même dans les textes de fermeture et de reprise.
+  for (const head of [linkedPrefix, legacyHead]) {
+    const leaks = [...entries, ...quotes.map(q => [`guillemet ou crochet ${q}`, q] as [string, string])]
+      .filter(([, token]) => [...head(newRun('implement', 1_000, `avant ${token} après`))].some(c => PROMPT_BREAKERS.has(c.codePointAt(0)!)))
+      .map(([name]) => name)
+    expect([head.name, leaks]).toEqual([head.name, []])
+  }
+  expect(linkedPrefix(newRun('implement', 1_000, 'Rétro « a » [b]'))).toBe('Rétro a b · ')
+  expect(legacyHead(newRun('implement', 1_000, 'Rétro « a » [b] · c'))).toBe('Rétro a b · c')
 })
 
 test('la description d’une fermeture cite le titre de la mission neutralisé, pour un groupe comme pour les pistes d’une phase', () => {

@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { AUTO_GROUP_EFFORT, GROUP_EFFORT, OPUS_APP_ID, OPUS_CLI_ALIAS, OPUS_LAUNCH_FR, SONNET_APP_ID, SONNET_CLI_ALIAS, SONNET_LAUNCH_FR } from '../hooks/effort.ts'
+import { AUTO_GROUP_EFFORT, GROUP_EFFORT, OPUS_CLI_ALIAS, OPUS_LAUNCH_FR, SONNET_CLI_ALIAS, SONNET_LAUNCH_FR } from '../hooks/effort.ts'
+import { APP_WORDS, BY_CARD, LISTED_FORM, LIST_HEAD, listed } from './script-pose.ts'
 
 // Le mod calcule l'effort de chaque groupe et l'écrit sur sa ligne de la demande de lancement : Claude
 // lisait lui-même la règle d'effort, parfois autrement que le mod (3 lancements plus haut, 5 plus bas).
@@ -20,11 +21,14 @@ type Lot = { tickets: Record<string, unknown>[]; groups: Record<string, unknown>
 
 /**
  * La demande de lancement après `presses` ; `isBrief` : le dossier temporaire accepte les briefs (la
- * demande les cite), sinon elle fait rédiger le brief à Claude (le repli) ; `written` reçoit les briefs écrits, par chemin.
+ * demande les cite), sinon elle fait rédiger le brief à Claude (le repli) ; `written` reçoit les briefs écrits, par chemin
+ * (leurs fiches de lancement, écrites à côté, restent dans le faux disque : fiche-lancement.test.ts les lit).
  */
 const launch = async ($: any, on: any, lot: Lot, presses: string[], isBrief = false, written: Record<string, string> = {}): Promise<string[]> => {
   mock.clock(on, { now: NOW })
   const mem: Record<string, unknown> = {}
+  const cards: Record<string, string> = {}
+  const fileAt = (path: string): string | undefined => written[path] ?? cards[path]
   on('skill.prompt', (_$: unknown, e: { text: string }) => ({ text: e.text }))
   on('ui.render', { component: 'AbovePrompt' }, () => ({ type: 'engine', ref: 0 }) as const)
   on('session.id', () => ({ value: 'session-A' }))
@@ -40,19 +44,19 @@ const launch = async ($: any, on: any, lot: Lot, presses: string[], isBrief = fa
   on('env.get', (_$: unknown, e: { name: string }) => ({ value: e.name === 'TMPDIR' && isBrief ? `${TMP}/` : undefined }) as any)
   on('fs.stat', (_$: unknown, e: { path: string }) => {
     if (e.path === TMP) return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: e.path } } as any
-    if (e.path in written) return { value: { kind: 'file', size: written[e.path]!.length, mtimeMs: 0, isLink: false, realPath: e.path } } as any
+    if (fileAt(e.path) !== undefined) return { value: { kind: 'file', size: fileAt(e.path)!.length, mtimeMs: 0, isLink: false, realPath: e.path } } as any
     throw new Error(`absent : ${e.path}`)
   })
   on('fs.exists', () => ({ value: false }) as any)
   on('fs.write', (_$: unknown, e: { path: string; text: string }) => {
     if (isBrief && e.path.includes('flow-board-brief-')) {
-      written[e.path] = e.text
+      ;(e.path.endsWith('.json') ? cards : written)[e.path] = e.text
       return { value: undefined }
     }
     throw new Error(`pas de disque : ${e.path}`)
   })
   on('fs.read', (_$: unknown, e: { path: string }) => {
-    if (e.path in written) return { value: written[e.path] } as any
+    if (fileAt(e.path) !== undefined) return { value: fileAt(e.path) } as any
     throw new Error(`pas de disque : ${e.path}`)
   })
   const filled: string[] = []
@@ -117,7 +121,9 @@ for (const isBrief of [false, true]) {
     const ids = ['A', 'B', 'C', 'D']
     const texts = await launch($, on, LOT, ids.map(id => `launch-linked-${id}`), isBrief)
     const lines: Record<string, string> = Object.fromEntries(ids.map((id, i) => [id, lineOf(texts[i]!, id)]))
-    if (isBrief) for (const text of texts) expect(text).toContain('Briefs écrits par flow-board')
+    if (isBrief) for (const text of texts) expect(text).toContain(LIST_HEAD)
+    // Un groupe ne passe plus par l'app, brief écrit ou non.
+    for (const text of texts) for (const word of APP_WORDS) expect([word, text.includes(word)]).toEqual([word, false])
     expect(lines.A).toMatch(/ — effort calculé : medium$/)
     // Un ticket sensible (ou muet) ne compte plus au lancement : le mod du worker le passe en high pendant ce ticket.
     expect(lines.B).toMatch(/ — effort calculé : medium$/)
@@ -134,7 +140,7 @@ for (const isBrief of [false, true]) {
 }
 
 test('la consigne d’effort : lancer à l’effort calculé, high pour un choix de conception, l’effort pris et tout écart en une ligne ; les critères à la section 11', () => {
-  for (const text of [GROUP_EFFORT(true, undefined, undefined, 'P/reference/effort-workers.md'), AUTO_GROUP_EFFORT(true, 'P/reference/effort-workers.md')]) {
+  for (const text of [GROUP_EFFORT(true, undefined, 'P/reference/effort-workers.md'), AUTO_GROUP_EFFORT(true, 'P/reference/effort-workers.md')]) {
     expect(text).toContain('Effort de chaque session (<effort>) : l’effort calculé sur la ligne de son groupe')
     expect(text).toContain('high si un choix de conception reste à faire')
     expect(text).toContain("Dis-moi en une ligne, pour chaque groupe, l'effort pris et, s'il s'écarte du calcul, pourquoi.")
@@ -147,7 +153,7 @@ test('la consigne d’effort : lancer à l’effort calculé, high pour un choix
     expect(text).not.toContain('Si je réponds')
     expect(text).not.toContain('(Recommandé)')
   }
-  const manual = GROUP_EFFORT(true, undefined, undefined, 'P/reference/effort-workers.md')
+  const manual = GROUP_EFFORT(true, undefined, 'P/reference/effort-workers.md')
   expect(manual).toContain('Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable » le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »).')
   const auto = AUTO_GROUP_EFFORT(false, 'P/reference/effort-workers.md')
   expect(auto).toContain('La mission est en mode auto : jamais Fable ; xhigh vient de la ligne « Jugement » d’un ticket')
@@ -162,7 +168,8 @@ for (const isBrief of [false, true]) {
     const [text = ''] = await launch($, on, LOT, ['launch-fable-A'], isBrief, written)
     expect(lineOf(text, 'A')).toMatch(/ — Fable 5.2 high, imposé$/)
     expect(text).toContain("Effort de la session (<effort>) : high, pour le worker Fable (Fable 5.2 high, choisi par moi au tableau de bord ; ne me pose aucune question sur l'effort).")
-    expect(text).toContain('elle part sur Opus, model "claude-opus-5-5" dans start_session, --model opus dans claude --bg, quel que soit le modèle de cette discussion ou du poste (son mod la passe ensuite sur Fable 5.2 high)')
+    expect(text).toContain(`elle part sur Opus, --model opus dans claude --bg, ${BY_CARD}, quel que soit le modèle de cette discussion ou du poste (son mod la passe ensuite sur Fable 5.2 high)`)
+    for (const word of APP_WORDS) expect([word, text.includes(word)]).toEqual([word, false])
     expect(text).not.toContain('aucun model')
     expect(text).not.toContain('pose-moi une question à boutons')
     expect(text).not.toContain('arrête-toi avant de lancer')
@@ -173,7 +180,7 @@ for (const isBrief of [false, true]) {
       expect(briefs).toHaveLength(1)
       const [path = '', brief = ''] = briefs[0]!
       expect(path).toMatch(/-A-\d+-fable\.md$/)
-      expect(text).toContain(`brief Fable du groupe A : '${path}'`)
+      expect(text).toContain(listed('A', path, true))
       expect(text).not.toContain('brief Opus')
       expect(brief).toContain('tu es le worker Fable du groupe A')
       expect(brief).toMatch(/\{"delegate": "[^"]+", "group": "A", "main": "\[<ref>\]", "model": "fable"\}/)
@@ -197,7 +204,7 @@ for (const isBrief of [false, true]) {
       expect(briefs).toHaveLength(1)
       const [path = '', brief = ''] = briefs[0]!
       expect(path).not.toMatch(/-fable\.md$/)
-      expect(text).toContain(`brief du groupe A : '${path}'`)
+      expect(text).toContain(listed('A', path))
       expect(brief).not.toContain('"model"')
       expect(brief).toContain('tu es le worker du groupe A')
       // Sans ticket de jugement, la session n'est pas un worker autonome (mission hors auto).
@@ -219,7 +226,7 @@ for (const isBrief of [false, true]) {
     if (isBrief) {
       expect(Object.keys(written)).toHaveLength(1)
       expect(Object.keys(written)[0]).not.toMatch(/-fable\.md$/)
-      expect(text).toContain('Briefs écrits par flow-board (un par groupe, à passer tels quels)')
+      expect(text).toContain(LIST_HEAD)
     }
     expect(text).not.toContain('brief Fable du groupe')
     expect(text).not.toContain('Si je réponds Fable 5.2 high : appel')
@@ -227,7 +234,7 @@ for (const isBrief of [false, true]) {
   })
 }
 
-test('« ↗ xhigh » inchangé : le seul brief Opus, xhigh imposé, l’arrêt pour monter l’effort gardé', async ($, on) => {
+test('« ↗ xhigh » : le seul brief Opus, xhigh imposé, sans arrêt pour monter l’effort de la discussion (la fiche du groupe porte le sien)', async ($, on) => {
   const written: Record<string, string> = {}
   const [text = ''] = await launch($, on, LOT, ['launch-xhigh-A'], true, written)
   expect(Object.keys(written)).toHaveLength(1)
@@ -237,7 +244,8 @@ test('« ↗ xhigh » inchangé : le seul brief Opus, xhigh imposé, l’arrêt 
   const answer = await replayDelegate($, Object.values(written)[0]!, false)
   expect(answer).toContain('This discussion works for the mission')
   expect(answer).not.toContain('Fable worker')
-  expect(text).toContain('arrête-toi avant de lancer et demande-moi de passer cette discussion en xhigh')
+  expect(text).toContain(`Son effort part au lancement : --effort xhigh dans claude --bg, ${BY_CARD} ; rien à monter ici.`)
+  for (const word of APP_WORDS) expect([word, text.includes(word)]).toEqual([word, false])
   expect(text).not.toContain('"model": "fable"')
   expect(text).not.toContain('brief Fable')
   expect(text).not.toContain("l'Opus et le Fable")
@@ -246,8 +254,8 @@ test('« ↗ xhigh » inchangé : le seul brief Opus, xhigh imposé, l’arrêt 
 test('un lot mêlant un groupe Sonnet et un groupe avec logique : un seul brief par groupe, sans brief Fable', async ($, on) => {
   const written: Record<string, string> = {}
   const [text = ''] = await launch($, on, FUSION, ['launch-parallel-linked'], true, written)
-  expect(text).toMatch(/(: |; )brief du groupe A : '[^']+'/)
-  expect(text).toMatch(/(: |; )brief du groupe E : '/)
+  expect(text).toMatch(LISTED_FORM('A'))
+  expect(text).toMatch(LISTED_FORM('E'))
   expect(text).not.toContain('brief Fable')
   expect(text).not.toContain('brief Opus')
   expect(Object.keys(written).some(p => p.endsWith('-fable.md'))).toBe(false)
@@ -280,7 +288,8 @@ for (const isBrief of [false, true]) {
     expect(docs).toContain('un groupe qui porte un ticket de jugement ne va jamais à Sonnet). ')
     // La phrase suit la consigne d'effort après une espace, jamais collée à son point final.
     expect(docs).toContain(`. ${SONNET_LAUNCH_FR}`)
-    expect(docs).toContain(`model "${SONNET_APP_ID}"`)
+    // Le modèle est dans la fiche du groupe, que le script passe : plus aucun id de modèle de l'app dans la demande.
+    expect(docs).not.toContain('model "claude-')
     expect(docs).toContain(`--model ${SONNET_CLI_ALIAS} --effort high`)
     // Un ticket à logique, ou muet sur sa logique : Opus, aucun texte Sonnet.
     for (const [text, id] of [[code, 'A'], [mute, 'M']] as const) {
@@ -301,6 +310,9 @@ test('une demande pour plusieurs groupes mêle Sonnet et Opus groupe par groupe'
   expect(lineOf(text, 'A')).toMatch(/ — effort calculé : medium$/)
   expect(lineOf(text, 'E')).toMatch(/ — Sonnet high, sans logique$/)
   expect(text).toContain(SONNET_LAUNCH_FR)
+  // Le modèle et l'effort d'un groupe Sonnet passent par sa fiche, au terminal : rien de l'app.
+  expect(text).toContain(`Un groupe annoncé « Sonnet high » part sur Sonnet : --model sonnet --effort high dans claude --bg, ${BY_CARD} ; les autres groupes partent sur Opus`)
+  for (const word of APP_WORDS) expect([word, text.includes(word)]).toEqual([word, false])
 })
 
 // Un ticket « Jugement : oui » ouvert : la ligne du groupe le dit après l'effort calculé, le groupe ne part jamais
@@ -358,7 +370,8 @@ test('sous un effort imposé, rien du ticket de jugement sur la ligne ; « ↗ x
   const [xhigh = '', fable = ''] = await launch($, on, JUDGED, ['launch-xhigh-J', 'launch-fable-D'])
   expect(lineOf(xhigh, 'J')).toMatch(/ — effort : xhigh, imposé$/)
   expect(lineOf(fable, 'D')).toMatch(/ — Fable 5.2 high, imposé$/)
-  expect(xhigh).toContain('arrête-toi avant de lancer et demande-moi de passer cette discussion en xhigh')
+  expect(xhigh).toContain('Lancée en xhigh, la session est un worker autonome')
+  expect(xhigh).not.toContain('arrête-toi avant de lancer')
   expect(xhigh).toContain("et qu'elle est un worker autonome")
   expect(fable).toContain("qu'elle est un worker Fable")
   expect(fable).not.toContain('Sonnet')
@@ -369,20 +382,20 @@ test('une demande pour plusieurs groupes, sans brief écrit, dit l’autonomie a
   expect(text).toContain("et, si son groupe porte un ticket « Jugement : oui », qu'elle est un worker autonome")
 })
 
-// Un groupe Opus part avec son modèle écrit (l'id dans l'app, l'alias dans le CLI), quel que soit le modèle de la
+// Un groupe Opus part avec son modèle écrit (l'alias de `claude --bg`, que porte sa fiche de lancement), quel que soit le modèle de la
 // discussion ou du poste ; un groupe Sonnet garde sa ligne, un worker Fable part aussi sur Opus, par sa propre phrase (`FABLE_LAUNCH`).
-const OPUS_START = `model "${OPUS_APP_ID}" dans start_session`
-const OPUS_CLI = `--model ${OPUS_CLI_ALIAS} dans claude --bg`
+const OPUS_START = 'model "claude-'
+const OPUS_CLI = `--model ${OPUS_CLI_ALIAS} dans claude --bg, ${BY_CARD}`
 
 for (const isBrief of [false, true]) {
   const form = isBrief ? 'brief écrit' : 'brief à rédiger'
-  test(`un groupe Opus porte le modèle Opus, dans l’app et dans le CLI (${form})`, async ($, on) => {
+  test(`un groupe Opus porte le modèle Opus, que sa fiche de lancement passe, sans rien de l’app (${form})`, async ($, on) => {
     const [code = '', judged = '', xhigh = ''] = [
       ...(await launch($, on, LOT, ['launch-linked-A', 'launch-linked-B', 'launch-xhigh-C'], isBrief)),
     ]
     for (const text of [code, judged, xhigh]) {
       expect(text).toContain(OPUS_LAUNCH_FR)
-      expect(text).toContain(OPUS_START)
+      expect(text).not.toContain(OPUS_START)
       expect(text).toContain(OPUS_CLI)
     }
   })
@@ -392,8 +405,8 @@ for (const isBrief of [false, true]) {
     expect(docs).toContain(SONNET_LAUNCH_FR)
     expect(docs).not.toContain(OPUS_START)
     // R212 : le worker Fable part sur Opus (son mod le passe ensuite sur Fable 5.2 high), sans la phrase des groupes Opus.
-    expect(fable).toContain('model "claude-opus-5-5"')
-    expect(fable).toContain('--model opus')
+    expect(fable).not.toContain(OPUS_START)
+    expect(fable).toContain(`--model opus dans claude --bg, ${BY_CARD}`)
     expect(fable).not.toContain(OPUS_LAUNCH_FR)
   })
 }

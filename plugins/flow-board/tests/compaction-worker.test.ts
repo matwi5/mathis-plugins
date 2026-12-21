@@ -72,11 +72,12 @@ test('entre deux tickets, les consignes du groupe gardent le ticket suivant, la 
   expect(compactionInstructions({ kind: 'group', run: 'run-w', group: 'A' })).not.toMatch(/between two tickets/)
 })
 
-// La procédure est un noyau et des annexes : la compaction fait relire le noyau, et la fin du groupe dans son annexe.
-test('la consigne de compaction d’un worker nomme le noyau de la procédure, et procedure-groupe-fin.md à la fin du groupe', () => {
+// La procédure est un noyau et des annexes : la compaction fait relire l'aide-mémoire de reprise au lieu du noyau, et la fin du groupe dans son annexe.
+test('la consigne de compaction d’un worker nomme l’aide-mémoire de reprise, et procedure-groupe-fin.md à la fin du groupe', () => {
   for (const between of [undefined, { done: 't1', next: 't2' }, { done: 't3' }]) {
     const text = compactionInstructions({ kind: 'group', run: 'run-w', group: 'A', ...(between ? { between } : {}) })
-    expect(text).toContain('its core, reference/procedure-groupe.md of flow-board, to reread after the compaction')
+    expect(text).toContain('its resume memo, reference/procedure-groupe-reprise.md of flow-board, to reread after the compaction')
+    expect(text).not.toContain('its core, reference/procedure-groupe.md of flow-board, to reread after the compaction')
     expect(text).toContain('once the last ticket is committed, reference/procedure-groupe-fin.md (group review, security review, report)')
   }
   // Le dernier ticket fini : la suite est dans l'annexe de fin.
@@ -324,4 +325,153 @@ test('les consignes du groupe gardent les constats de revue pas encore appliqué
   }
   // Le manager et le COO n'ont pas ces lignes : elles tiennent au travail d'un worker.
   expect(compactionInstructions({ kind: 'coo', missions: [] })).not.toContain('review findings not yet applied')
+})
+
+// La relance après compaction qui n'entre pas : le worker reste au repos ; il dépose une note d'arrêt à sa propre
+// entrée du relais, que le manager montre et notifie, et que la fin de son premier tour réussi lève. Invariant : « Le
+// signal d'arrêt d'un worker ne dit jamais arrêté un worker qui travaille (tour ouvert ou qui démarre, message en
+// attente, tâche de fond ou spécialiste vivant), se lève à la fin de son premier tour réussi qui suit, n'est retiré
+// que par la session qui l'a posé, et n'efface ni ne remplace son compte rendu, ses statuts relayés ni aucun autre
+// champ de son entrée que son dernier signal. »
+
+const RESUME_STOP = 'worker arrêté : relance après compaction non entrée'
+const RESUME_TOAST = 'flow-board : la relance du worker après la compaction n’est pas entrée ; écris-lui de continuer.'
+
+/** L'entrée de relais de cette session (fichier ou `$.store`), la plus récente de ses deux copies. */
+const entryOf = (w: { files: Record<string, string>; mem: Record<string, unknown> }): any => {
+  const file = Object.entries(w.files).find(([path]) => path.endsWith('.entry.json') && path.includes('run-w'))?.[1]
+  const fromFile = file !== undefined ? JSON.parse(file).entry : undefined
+  const fromStore = (w.mem['relay:run-w:session-A'] as any)?.entry
+  return [fromFile, fromStore].filter(Boolean).sort((x, y) => y.at - x.at)[0]
+}
+
+test('la relance après compaction refusée : la note d’arrêt part, seuls son dernier signal et sa date changent ; le tour réussi suivant la lève', { timeoutMs: 30000 }, async ($, on) => {
+  const { clock, w } = await worker($, on)
+  await say($, { set: [{ id: 't1', status: 'doing' }] })
+  await say($, { set: [{ id: 't1', status: 'done' }] })
+  const before = entryOf(w)
+  w.submit.drop = true
+  await endTurn($, 'fin')
+  await settle(clock, 2)
+  expect(compactions(w)).toBe(1)
+  // Le toast d'aujourd'hui, inchangé, et la note d'arrêt au relais.
+  expect(w.toasts).toContain(RESUME_TOAST)
+  const stopped = entryOf(w)
+  expect(stopped.last).toEqual({ kind: 'note', text: RESUME_STOP, at: stopped.at })
+  for (const key of new Set([...Object.keys(before), ...Object.keys(stopped)])) if (key !== 'last' && key !== 'at') expect([key, stopped[key]]).toEqual([key, before[key]])
+  // Le worker repart : la fin de son premier tour réussi remplace la note par « worker reparti ».
+  w.submit.drop = false
+  await clock.advance(1000)
+  await endTurn($, 'reprise')
+  await settle(clock, 2)
+  expect(entryOf(w).last).toMatchObject({ kind: 'note', text: 'worker reparti' })
+})
+
+test('la relance après compaction entrée : aucune note d’arrêt', { timeoutMs: 30000 }, async ($, on) => {
+  const { clock, w } = await worker($, on)
+  await say($, { set: [{ id: 't1', status: 'doing' }] })
+  await say($, { set: [{ id: 't1', status: 'done' }] })
+  await endTurn($, 'fin')
+  await settle(clock, 2)
+  expect(w.prompts.at(-1)).toMatch(/this discussion was compacted between two tickets/)
+  expect(entryOf(w)?.last?.text).not.toBe(RESUME_STOP)
+  expect(w.toasts).not.toContain(RESUME_TOAST)
+})
+
+/** Un worker du groupe A au-delà du seuil, dont la compaction et la liste des spécialistes sont pilotées par le test. */
+const pilotedWorker = async ($: any, on: any) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on)
+  on('session.usage', () => ({ value: { context: { tokens: 500_000, window: 1_000_000, percent: 50 } } }) as any)
+  const pilot = { agents: [] as unknown[], onCompact: async () => undefined as unknown, onList: async () => undefined as unknown }
+  on('agent.list', async () => {
+    await pilot.onList()
+    return { value: pilot.agents } as any
+  })
+  on('session.compact', async () => {
+    w.runs.push('compact')
+    await pilot.onCompact()
+    return { messages: [{ role: 'user', text: 'résumé', toolUses: [] }] }
+  })
+  await start($)
+  await $.tool.call({ tool: TOOL, delegate: 'run-w', group: 'A', main: '[abc123]' } as any)
+  return { clock, w, pilot }
+}
+
+test('la relance refusée pendant qu’un tour s’ouvre (relu dans la file juste avant l’écriture) : aucune note d’arrêt', { timeoutMs: 30000 }, async ($, on) => {
+  const { clock, w, pilot } = await pilotedWorker($, on)
+  await say($, { set: [{ id: 't1', status: 'doing' }] })
+  await say($, { set: [{ id: 't1', status: 'done' }] })
+  // Après la compaction, la première relecture du repos (spécialistes) voit un message de la personne ouvrir un tour.
+  let isArmed = false
+  pilot.onCompact = async () => {
+    isArmed = true
+  }
+  pilot.onList = async () => {
+    if (!isArmed) return
+    isArmed = false
+    await $.turn.start({ turnId: 'personne', text: 'reprends' } as any)
+  }
+  w.submit.drop = true
+  await endTurn($, 'fin')
+  await settle(clock, 2)
+  expect(compactions(w)).toBe(1)
+  expect(w.toasts).toContain(RESUME_TOAST)
+  expect(entryOf(w)?.last?.text).not.toBe(RESUME_STOP)
+})
+
+test('la relance refusée avec un spécialiste encore vivant (compaction abandonnée au bout de 10 minutes) : aucune note d’arrêt', { timeoutMs: 30000 }, async ($, on) => {
+  const { clock, w, pilot } = await pilotedWorker($, on)
+  pilot.agents = [{ agentId: 'a1', status: 'running' }]
+  await say($, { set: [{ id: 't1', status: 'doing' }] })
+  await say($, { set: [{ id: 't1', status: 'done' }] })
+  w.submit.drop = true
+  await endTurn($, 'longue')
+  for (let i = 0; i < 11; i++) await settle(clock, 61)
+  expect(compactions(w)).toBe(0)
+  expect(w.toasts).toContain(RESUME_TOAST)
+  expect(entryOf(w)?.last?.text).not.toBe(RESUME_STOP)
+})
+
+test('la relance reportée par un tour ouvert, puis refusée à la fin de ce tour : la note d’arrêt reste le dernier signal (la reprise de ce tour est passée avant)', { timeoutMs: 30000 }, async ($, on) => {
+  const { clock, w, pilot } = await pilotedWorker($, on)
+  await say($, { set: [{ id: 't1', status: 'doing' }] })
+  await say($, { set: [{ id: 't1', status: 'done' }] })
+  // Un message de la personne ouvre un tour pendant la compaction : la relance attend la fin de ce tour.
+  pilot.onCompact = async () => {
+    await $.turn.start({ turnId: 'personne', text: 'reprends' } as any)
+  }
+  w.submit.drop = true
+  await endTurn($, 'fin')
+  await settle(clock, 2)
+  expect(compactions(w)).toBe(1)
+  expect(w.toasts).not.toContain(RESUME_TOAST)
+  await $.turn.complete({ answer: 'Fait.', durationMs: 10, isAborted: false, turnId: 'personne', reason: 'answer' })
+  await settle(clock, 3)
+  expect(w.toasts).toContain(RESUME_TOAST)
+  expect(entryOf(w).last).toMatchObject({ kind: 'note', text: RESUME_STOP })
+})
+
+test('la relance refusée, puis un tour entier (commencé et fini) avant que la file relise le repos : aucune note d’arrêt', { timeoutMs: 30000 }, async ($, on) => {
+  const { clock, w, pilot } = await pilotedWorker($, on)
+  await say($, { set: [{ id: 't1', status: 'doing' }] })
+  await say($, { set: [{ id: 't1', status: 'done' }] })
+  // Pendant la relecture du repos (liste des spécialistes), un tour de la personne commence et finit : au repos de
+  // nouveau, le worker a pourtant travaillé depuis le refus.
+  let isArmed = false
+  pilot.onCompact = async () => {
+    isArmed = true
+  }
+  pilot.onList = async () => {
+    if (!isArmed) return
+    isArmed = false
+    await $.turn.start({ turnId: 'personne', text: 'reprends' } as any)
+    await $.turn.complete({ answer: 'Fait.', durationMs: 10, isAborted: false, turnId: 'personne', reason: 'answer' })
+  }
+  w.submit.drop = true
+  await endTurn($, 'fin')
+  await settle(clock, 3)
+  expect(compactions(w)).toBe(1)
+  expect(w.toasts).toContain(RESUME_TOAST)
+  expect(entryOf(w)?.last?.text).not.toBe(RESUME_STOP)
 })

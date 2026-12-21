@@ -194,7 +194,7 @@ test('le titulaire du siège lit la feuille de route : la vue montre le jalon, l
     expect(await ui.find({ type: 'Text', text: /tout refaire en Rust/ })).toBeUndefined()
     expect(await ui.find({ type: 'Svg' })).toBeUndefined()
     // Les quatre pages en rectangles à bordure arrondie, sans aucun dessin, au terminal comme sur l'ordinateur.
-    for (const [page, frames] of [['ideas', ['frame-roadmap', 'frame-idea-I1']], ['pending', ['frame-pendings']], ['pistes', []], ['settings', ['frame-place', 'frame-security']]] as const) {
+    for (const [page, frames] of [['ideas', ['frame-roadmap', 'frame-idea-I1']], ['pending', ['frame-pendings']], ['pistes', []], ['settings', ['frame-place', 'frame-security', 'frame-default-mode']]] as const) {
       await ui.press({ key: `coo-page-${page}` })
       for (const key of frames) expect((await ui.find({ key }))?.props.borderStyle, `${surface} ${key}`).toBe('round')
       expect(await ui.find({ type: 'Svg' }), `${surface} ${page}`).toBeUndefined()
@@ -342,7 +342,7 @@ test('une discussion qui ne tient pas le siège ne garde rien de la feuille de r
   const board = { v: 1, root: ROOT, name: 'proj', runs: [], activeId: null, deleted: [], coo: { by: 'session-B', at: NOW - 1_000, seenAt: NOW - 1_000 } }
   w.mem[`board:${ROOT}`] = board
   await start($)
-  expect(await openCoo($, clock)).toMatch(/held by another live discussion/)
+  expect(await openCoo($, clock)).toMatch(/held by another discussion/)
   await settle(clock, 6)
   expect(state(w)?.seen ?? {}).toEqual({})
 })

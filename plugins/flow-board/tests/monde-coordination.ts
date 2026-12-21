@@ -20,7 +20,7 @@ export const PANE = {
 
 export const isBoardFile = (path: string): boolean => path.includes('/flow-board/parcours/')
 /** Le fichier de coordination, quel que soit son nom (le nom de ce projet sur ce poste), hors copies mises de côté. */
-export const isCoordFile = (path: string): boolean => path.includes('/flow-board/coordination/') && path.endsWith('.json') && !path.includes('feuille-de-route') && !path.includes('.illisible-') && !path.includes('.nuit') && !path.includes('.numeros') && !path.includes('.cartes')
+export const isCoordFile = (path: string): boolean => path.includes('/flow-board/coordination/') && path.endsWith('.json') && !path.includes('feuille-de-route') && !path.includes('.illisible-') && !path.includes('.nuit') && !path.includes('.numeros') && !path.includes('.cartes') && !path.includes('.mode-par-defaut')
 export const isCoordKey = (key: string): boolean => key.startsWith('coo-coordination:') && !key.includes(':illisible:')
 
 /**
@@ -143,7 +143,7 @@ export const world = (on: any) => {
     const isProjectFile = Object.keys(files).some(k => !k.startsWith('/') && e.path.endsWith(`/${k}`))
     // Le dossier des boîtes de pistes existe dès qu'il porte un fichier.
     const isPistesDir =
-      (e.path.endsWith('/flow-board/pistes/boites') && Object.keys(files).some(k => k.startsWith(`${e.path}/`) || (!k.startsWith('/') && e.path.endsWith(`/${k.slice(0, k.lastIndexOf('/'))}`)))) ||
+      ((e.path.endsWith('/flow-board/pistes/boites') || e.path.endsWith('/flow-board/pistes-plugins/boites')) && Object.keys(files).some(k => k.startsWith(`${e.path}/`) || (!k.startsWith('/') && e.path.endsWith(`/${k.slice(0, k.lastIndexOf('/'))}`)))) ||
       (e.path.endsWith('/issues') && Object.keys(files).some(k => !k.startsWith('/') && k.includes('/') && e.path.endsWith(`/${k.slice(0, k.lastIndexOf('/'))}`)))
     return { value: isBoardFile(e.path) ? disk.board !== undefined : isCoordFile(e.path) ? coord.unread || coord.text !== undefined : e.path in files || e.path in asides || isProjectFile || isPistesDir } as any
   })
@@ -196,7 +196,8 @@ export const world = (on: any) => {
       const rel = Object.keys(files).filter(k => !k.startsWith('/') && k.includes('/') && e.path.endsWith(`/${k.slice(0, k.lastIndexOf('/'))}`))
       return { value: rel.map(k => ({ name: k.slice(k.lastIndexOf('/') + 1), kind: 'file', mtimeMs: 1 })) } as any
     }
-    if (!e.path.endsWith('/flow-board/pistes/boites')) return { value: [] } as any
+    // Les boîtes à part des pistes pour mathis-plugins se listent comme les boîtes de pistes.
+    if (!e.path.endsWith('/flow-board/pistes/boites') && !e.path.endsWith('/flow-board/pistes-plugins/boites')) return { value: [] } as any
     const dir = `${e.path}/`
     // Les boîtes écrites par le mod (chemin entier), et celles posées par un test par la fin de leur chemin.
     const names = [

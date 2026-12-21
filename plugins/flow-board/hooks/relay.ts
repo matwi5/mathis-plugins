@@ -458,8 +458,14 @@ export const workerStopText = (error: unknown, isResumed: boolean): string | nul
   return `worker arrêté : ${known === 'authentication_failed' ? '/login' : known}`
 }
 
-/** Les seuls textes d'arrêt qu'un manager reconnaît, un par erreur de la liste. */
-const WORKER_STOP_TEXTS: ReadonlySet<string> = new Set(WORKER_STOP_ERRORS.map(name => workerStopText(name, false) ?? ''))
+/**
+ * Le texte de l'arrêt d'un worker que le mod a compacté entre deux tickets (ou qui y a renoncé) et dont le message de
+ * relance n'est pas entré : il reste au repos sans erreur du moteur.
+ */
+export const WORKER_RESUME_STOP_TEXT = 'worker arrêté : relance après compaction non entrée'
+
+/** Les seuls textes d'arrêt qu'un manager reconnaît : un par erreur de la liste, et la relance après compaction non entrée. */
+const WORKER_STOP_TEXTS: ReadonlySet<string> = new Set([...WORKER_STOP_ERRORS.map(name => workerStopText(name, false) ?? ''), WORKER_RESUME_STOP_TEXT])
 
 /**
  * Le texte fixe de la note qui remplace la note d'arrêt d'un worker reparti (`resume` de `applyRelay`) : une note
@@ -469,7 +475,7 @@ export const WORKER_RESUMED_TEXT = 'worker reparti'
 
 /**
  * Le dernier signal relayé d'un worker dit son arrêt : une note dont le texte est exactement un texte d'arrêt de la
- * liste fermée (`workerStopText`), avec une date lisible ; sinon null (un autre genre, une autre note, une date ou un
+ * liste fermée (`workerStopText` d'une erreur de la liste, ou `WORKER_RESUME_STOP_TEXT`), avec une date lisible ; sinon null (un autre genre, une autre note, une date ou un
  * signal hors forme). Le texte rendu est donc toujours un des textes fixes du mod, jamais un texte relu tel quel.
  */
 export const workerStopOf = (last: unknown): { text: string; at: number } | null => {
@@ -984,8 +990,11 @@ export const applyRelay = (stored: unknown, runId: string, session: string, even
     // s'écrit, et aucun autre champ de l'entrée ne change que sa date (`at`). Pas d'entrée : la reprise n'en crée pas.
     // Une session finie (sa fin gardée) ne reprend pas : une reprise passée dans la file après sa fin ne la ferait plus
     // compter active pour toujours (`isStillActive`) ; relancée, elle a d'abord retiré sa fin (`revive`).
+    // La note d'une relance après compaction non entrée n'est posée que si aucun tour n'a commencé depuis le refus,
+    // relu juste après sa date : un tour commencé dans la même milliseconde est donc après elle, et la lève aussi.
     const stop = workerStopOf(was?.last)
-    if (!was || was.endedAt !== undefined || stop === null || !isTime(event.turnAt) || stop.at >= event.turnAt) return null
+    const isOlder = stop !== null && (stop.at < event.turnAt || (stop.text === WORKER_RESUME_STOP_TEXT && stop.at === event.turnAt))
+    if (!was || was.endedAt !== undefined || stop === null || !isTime(event.turnAt) || !isOlder) return null
     entry.last = { kind: 'note', text: WORKER_RESUMED_TEXT, at: now }
   } else if (event.kind === 'ref') {
     // Invariant validé par le porteur le 22/11/2026 : la référence d'un worker et son adresse ne sont écrites que par sa
@@ -1000,10 +1009,11 @@ export const applyRelay = (stored: unknown, runId: string, session: string, even
     if (!was || was.endedAt !== undefined || value === null || (kept?.value === value && (kept.address ?? null) === address)) return null
     entry.ref = { value, at: now, ...(address !== null ? { address } : {}) }
   } else if (event.kind === 'revive') {
-    // Une session arrêtée par une erreur, relancée sous le même id après sa fin, réaffiche sa note : sa fin gardée est
-    // retirée, rien d'autre ne change que sa date (`at`) ; sa note d'arrêt reste son dernier signal, et sa prochaine fin
-    // se pose de nouveau. Sans fin gardée, sans entrée, ou quand son dernier signal n'est pas une note d'arrêt (une
-    // session relancée pour une autre mission n'y rouvre pas une entrée close), rien.
+    // Une session arrêtée (une erreur, ou une relance après compaction non entrée), relancée sous le même id après sa
+    // fin, réaffiche sa note : sa fin gardée est retirée, rien d'autre ne change que sa date (`at`) ; sa note d'arrêt
+    // reste son dernier signal jusqu'à la fin de son premier tour réussi, et sa prochaine fin se pose de nouveau. Sans
+    // fin gardée, sans entrée, ou quand son dernier signal n'est pas une note d'arrêt (une session relancée pour une
+    // autre mission n'y rouvre pas une entrée close), rien.
     if (!was || was.endedAt === undefined || workerStopOf(was.last) === null) return null
     delete entry.endedAt
   } else if (event.kind === 'agent') {

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { branchesNextStep, exitCode, isDisposable, isQuotableDir, isRefLookalike, isSafeBranch, isShortId, nextStep, parseArgs, parseBranchArgs, parsePorcelain, removalChain, restWaitMs, staleSessionLock, stopWaitMs } from '../scripts/fermeture.mjs'
+import { branchesNextStep, exitCode, isDisposable, isQuotableDir, isRefLookalike, isSafeAccepted, isSafeBranch, isShortId, nextStep, parseArgs, parseBranchArgs, parsePorcelain, removalChain, restWaitMs, staleSessionLock, stopWaitMs } from '../scripts/fermeture.mjs'
 import { ch, CORPUS, LINE_BREAKERS, NON_TEXT } from './corpus.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/fermeture.mjs', import.meta.url))
@@ -157,6 +157,86 @@ test('un fichier inconnu (modifié, non suivi, ou ignoré hors de la liste jetab
     assert.match(out.stdout, /arbre : propre \(2 fichier\(s\) ignoré\(s\), tous de la liste jetable\)/)
     intact(s)
   }))
+
+/** Le .gitignore du dépôt ignore aussi `.venv/` : commité sur la branche du worker, puis fusionné dans `main`. */
+const ignoreVenv = s => {
+  writeFileSync(join(s.wt, '.gitignore'), '.claude/\nnode_modules/\n*.pyc\nsecret.env\n.venv/\n')
+  git(s.wt, 'commit', '-q', '-am', 'ignorer .venv')
+  git(s.repo, 'merge', '-q', '--ff-only', `worktree-${NAME}`)
+}
+
+test('un .venv ignoré par git, à la racine ou dans un sous-dossier, est de la liste jetable : SÛR', () =>
+  within(s => {
+    s.agents([idle(s)])
+    ignoreVenv(s)
+    mkdirSync(join(s.wt, '.venv', 'lib'), { recursive: true })
+    writeFileSync(join(s.wt, '.venv', 'lib', 'site.py'), '1\n')
+    writeFileSync(join(s.wt, '.venv', 'pyvenv.cfg'), 'home = x\n')
+    mkdirSync(join(s.wt, 'outil', '.venv', 'bin'), { recursive: true })
+    writeFileSync(join(s.wt, 'outil', '.venv', 'bin', 'python'), '#\n')
+    const out = run(s, '--session', 'abc12345')
+    assert.equal(head(out), 'SÛR', out.stdout)
+    assert.match(out.stdout, /arbre : propre \(3 fichier\(s\) ignoré\(s\), tous de la liste jetable\)/)
+    // Un fichier ignoré hors liste à côté arrête toujours.
+    writeFileSync(join(s.wt, 'secret.env'), 'X=1\n')
+    const env = run(s, '--session', 'abc12345')
+    assert.equal(env.status, 2)
+    assert.match(head(env), /^ARRÊT : des fichiers ignorés hors de la liste jetable : secret\.env$/)
+    intact(s)
+  }))
+
+test('un dépôt git imbriqué sous un dossier jetable (.venv, node_modules) n’est jamais jetable : ARRÊT, son commit gardé', () =>
+  within(s => {
+    s.agents([idle(s)])
+    ignoreVenv(s)
+    for (const dir of [join('.venv', 'src', 'lib'), join('node_modules', 'paquet')]) {
+      const nested = join(s.wt, dir)
+      mkdirSync(nested, { recursive: true })
+      git(nested, 'init', '-q', '-b', 'main')
+      git(nested, 'config', 'user.name', 'essai')
+      git(nested, 'config', 'user.email', 'essai@localhost')
+      git(nested, 'config', 'commit.gpgsign', 'false')
+      writeFileSync(join(nested, 'mod.py'), '1\n')
+      git(nested, 'add', 'mod.py')
+      git(nested, 'commit', '-q', '-m', 'jamais poussé')
+      const out = run(s, '--session', 'abc12345')
+      assert.equal(out.status, 2, out.stdout)
+      assert.equal(head(out), `ARRÊT : des fichiers ignorés hors de la liste jetable : ${dir}/`)
+      rmSync(nested, { recursive: true, force: true })
+    }
+    assert.equal(isDisposable('.venv/src/lib/'), false)
+    assert.equal(isDisposable('node_modules/paquet/', true), false)
+    intact(s)
+  }))
+
+test('un .venv que git n’ignore pas arrête toujours : ses fichiers sont non suivis', () =>
+  within(s => {
+    s.agents([idle(s)])
+    mkdirSync(join(s.wt, '.venv'), { recursive: true })
+    writeFileSync(join(s.wt, '.venv', 'pyvenv.cfg'), 'home = x\n')
+    const out = run(s, '--session', 'abc12345')
+    assert.equal(out.status, 2)
+    assert.match(head(out), /^ARRÊT : l'arbre du worktree porte des fichiers modifiés ou non suivis : \.venv\/pyvenv\.cfg/)
+    intact(s)
+  }))
+
+test('la liste jetable du script est celle du mod et du README : une recopie oubliée échoue', async () => {
+  const { DISPOSABLE_DIRS } = await import('../scripts/fermeture.mjs')
+  const mod = /const DISPOSABLE_DIRS = \[([^\]]*)\]/.exec(CLOSING)
+  assert.ok(mod, 'DISPOSABLE_DIRS du mod')
+  const modDirs = [...mod[1].matchAll(/'([^']+)'/g)].map(m => m[1]).filter(d => d !== '.claude-plugin/types')
+  assert.deepEqual(modDirs, DISPOSABLE_DIRS)
+  const text = /const DISPOSABLE =\s*'([^']*)'/.exec(CLOSING)
+  assert.ok(text, 'DISPOSABLE du mod')
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  const header = readFileSync(new URL('../scripts/fermeture.mjs', import.meta.url), 'utf8').split('\nimport ')[0]
+  for (const dir of DISPOSABLE_DIRS) {
+    assert.ok(text[1].includes(`${dir}/`), `DISPOSABLE nomme ${dir}/`)
+    assert.ok(readme.includes(`\`${dir}/\``), `le README nomme \`${dir}/\``)
+    assert.ok(header.includes(`${dir}/`), `l'en-tête du script nomme ${dir}/`)
+  }
+  assert.ok(DISPOSABLE_DIRS.includes('.venv'), '.venv est de la liste')
+})
 
 test('un instantané de revue dont l’arbre n’est dans aucun commit de la branche de travail : ARRÊT', () =>
   within(s => {
@@ -1029,7 +1109,7 @@ test('sans --session, une session dans le worktree n’est jamais prise pour le 
     intact(s)
   }))
 
-test('le worktree déjà retiré : la branche de l’app compte, et chaque branche connue qui existe doit être fusionnée', () =>
+test('le worktree déjà retiré : la branche de l’app compte, et chaque branche donnée par --branche qui existe doit être fusionnée', () =>
   within(s => {
     // Une branche de l'app, fusionnée, seule à exister : DÉJÀ RETIRÉ.
     git(s.repo, 'worktree', 'remove', s.wt)
@@ -1038,7 +1118,7 @@ test('le worktree déjà retiré : la branche de l’app compte, et chaque branc
     assert.equal(out.status, 0, out.stdout)
     assert.equal(head(out), 'DÉJÀ RETIRÉ')
     assert.match(out.stdout, new RegExp(`branche : claude/${NAME}-xyz`))
-    // Une autre branche connue qui existe, pas fusionnée : ARRÊT, même si une autre l'est.
+    // Une branche donnée par --branche qui existe, pas fusionnée : ARRÊT, même si une autre l'est.
     git(s.repo, 'branch', NAME, 'main')
     git(s.repo, 'checkout', '-q', NAME)
     writeFileSync(join(s.repo, 'e.txt'), 'e\n')
@@ -1050,6 +1130,511 @@ test('le worktree déjà retiré : la branche de l’app compte, et chaque branc
     assert.match(head(out), /^ARRÊT : 1 commit\(s\) de groupe-essai-a ne sont pas dans main/)
   }))
 
+
+/** Une branche `nom` partie de `main`, avec un commit à elle, jamais fusionné. */
+const unmergedBranch = (s, name) => {
+  git(s.repo, 'branch', name, 'main')
+  git(s.repo, 'checkout', '-q', name)
+  writeFileSync(join(s.repo, 'e.txt'), `${name}\n`)
+  git(s.repo, 'add', 'e.txt')
+  git(s.repo, 'commit', '-q', '-m', 'pas fusionné')
+  git(s.repo, 'checkout', '-q', 'main')
+}
+
+test('le worktree retiré : une vieille branche de l’app non fusionnée est gardée et nommée, quand une branche connue est fusionnée', () =>
+  within(s => {
+    git(s.repo, 'worktree', 'remove', s.wt)
+    unmergedBranch(s, `claude/${NAME}-vieille`)
+    let out = run(s)
+    assert.equal(out.status, 0, out.stdout)
+    assert.equal(head(out), 'DÉJÀ RETIRÉ')
+    assert.match(out.stdout, /fusion : worktree-groupe-essai-a est entièrement dans main \(vérifié\)/)
+    assert.ok(out.stdout.split('\n').includes(`branche gardée, non fusionnée : claude/${NAME}-vieille`), out.stdout)
+    assert.doesNotMatch(out.stdout, /branch -d|branch -D|update-ref -d/)
+    // Au constat du retrait : code 0, la ligne « en une fois » continue.
+    out = run(s, '--constat-retrait')
+    assert.equal(out.status, 0, out.stdout)
+    assert.equal(head(out), 'DÉJÀ RETIRÉ')
+    // La branche gardée existe toujours.
+    assert.equal(git(s.repo, 'rev-parse', '--verify', `refs/heads/claude/${NAME}-vieille`).length, 40)
+    // Une étiquette du même nom ne la cache pas : elle reste gardée et nommée.
+    git(s.repo, 'tag', `claude/${NAME}-vieille`, 'main')
+    out = run(s)
+    assert.equal(out.status, 0, out.stdout)
+    assert.ok(out.stdout.split('\n').includes(`branche gardée, non fusionnée : claude/${NAME}-vieille`), out.stdout)
+  }))
+
+test('le worktree retiré : une branche donnée par --branche non fusionnée arrête toujours, même si une branche de l’app est fusionnée', () =>
+  within(s => {
+    git(s.repo, 'worktree', 'remove', s.wt)
+    git(s.repo, 'branch', '-m', `worktree-${NAME}`, `claude/${NAME}-xyz`)
+    unmergedBranch(s, `worktree-${NAME}`)
+    const out = run(s)
+    assert.equal(out.status, 2, out.stdout)
+    assert.match(head(out), /^ARRÊT : 1 commit\(s\) de worktree-groupe-essai-a ne sont pas dans main \(git log .*\) : la fermeture ne fusionne jamais$/)
+  }))
+
+test('le worktree retiré : sans aucune branche connue fusionnée (une branche de l’app non fusionnée, seule), l’arrêt d’aujourd’hui pour elle', () =>
+  within(s => {
+    git(s.repo, 'worktree', 'remove', s.wt)
+    git(s.repo, 'branch', '-D', `worktree-${NAME}`)
+    unmergedBranch(s, `claude/${NAME}-vieille`)
+    const out = run(s)
+    assert.equal(out.status, 2, out.stdout)
+    assert.match(head(out), new RegExp(`^ARRÊT : 1 commit\\(s\\) de claude/${NAME}-vieille ne sont pas dans main`))
+    assert.equal(run(s, '--constat-retrait').status, 2)
+  }))
+
+test('le worktree retiré : aucune branche connue n’existe, l’arrêt d’aujourd’hui mot pour mot', () =>
+  within(s => {
+    git(s.repo, 'worktree', 'remove', s.wt)
+    git(s.repo, 'branch', '-D', `worktree-${NAME}`)
+    const out = run(s)
+    assert.equal(out.status, 2, out.stdout)
+    assert.equal(head(out), 'ARRÊT : aucune des branches connues n’existe dans ce dépôt, et le worktree est absent : rien ne prouve que son travail est fusionné')
+  }))
+
+test('le worktree retiré : une branche de l’app aussi donnée par --branche se juge comme une branche donnée', () =>
+  within(s => {
+    git(s.repo, 'worktree', 'remove', s.wt)
+    unmergedBranch(s, `claude/${NAME}-vieille`)
+    const out = spawnSync(process.execPath, [SCRIPT, '--worktree', NAME, '--branche', `worktree-${NAME}`, '--branche', `claude/${NAME}-vieille`], { cwd: s.repo, encoding: 'utf8', env: { ...process.env, FLOW_BOARD_CLAUDE: s.bin } })
+    assert.equal(out.status, 2, out.stdout)
+    assert.match(head(out), new RegExp(`^ARRÊT : 1 commit\\(s\\) de claude/${NAME}-vieille ne sont pas dans main`))
+  }))
+
+// ─── Un worktree à HEAD détachée dans le dossier attendu (l'archivage d'une session de l'app) ───
+
+/** Le worktree du worker passé à HEAD détachée sur son dernier commit, fusionné dans `main` ; rend le hash court. */
+const detach = s => {
+  git(s.wt, 'checkout', '-q', '--detach')
+  return git(s.wt, 'rev-parse', '--short', 'HEAD')
+}
+
+/** Le chemin d'un fichier d'état propre au worktree (rebase-merge, MERGE_HEAD…), lu par git dans le worktree. */
+const gitPath = (s, name) => git(s.wt, 'rev-parse', '--path-format=absolute', '--git-path', name)
+
+const OP_STOP = `ARRÊT : un rebase, un bisect, une fusion ou un cherry-pick est en cours dans le worktree ${NAME} : rien n'est retiré`
+const OUT_STOP = `ARRÊT : la HEAD détachée du worktree ${NAME} n'est pas dans la branche de travail : rien n'est retiré`
+
+test('HEAD détachée dans le dossier attendu, rien en cours, HEAD dans la branche de travail, arbre jetable : SÛR, puis le retrait par git et le constat (DÉJÀ RETIRÉ)', () =>
+  within(s => {
+    const short = detach(s)
+    // La session absente de claude agents (archivée dans l'app) : avant l'arrêt, SÛR.
+    let out = run(s)
+    assert.equal(out.status, 0, out.stdout)
+    assert.equal(head(out), 'SÛR')
+    assert.ok(out.stdout.split('\n').includes(`HEAD détachée : ${short}, dans main (vérifié)`), out.stdout)
+    assert.doesNotMatch(out.stdout, /branche : undefined/)
+    // Les commits du worker, à reconnaître par la discussion : ceux de la branche connue fusionnée.
+    assert.match(out.stdout, /commits de worktree-groupe-essai-a \(fusion sans commit de fusion[^\n]*\n {2}[0-9a-f]+ travail du groupe/)
+    // Après l'arrêt : la commande de retrait sans option, et la ligne « en une fois » qui enchaîne le constat.
+    out = run(s, '--apres-arret')
+    assert.equal(out.status, 0, out.stdout)
+    assert.equal(head(out), 'SÛR')
+    assert.ok(out.stdout.includes(`commande : git worktree remove '${s.wt}' (sans option ; HEAD détachée ${short}, aucune branche n'y est sortie)`), out.stdout)
+    const chain = chainOf(out)
+    assert.ok(chain.startsWith(`git worktree remove '${s.wt}' && node `), chain)
+    assert.match(chain, / --constat-retrait$/)
+    const ran = runChain(s, chain)
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+    assert.equal(head(ran), 'DÉJÀ RETIRÉ')
+    assert.equal(existsSync(s.wt), false)
+    assert.equal(git(s.repo, 'rev-parse', '--verify', `refs/heads/worktree-${NAME}`).length, 40)
+  }))
+
+test('HEAD détachée : la session encore listée dans le dossier attendu passe par le même chemin (SÛR et sa commande claude stop) ; dans un autre dossier, l’arrêt d’aujourd’hui', () =>
+  within(s => {
+    const short = detach(s)
+    s.agents([idle(s)])
+    let out = run(s, '--session', 'abc12345')
+    assert.equal(out.status, 0, out.stdout)
+    assert.equal(head(out), 'SÛR')
+    assert.ok(out.stdout.split('\n').includes(`HEAD détachée : ${short}, dans main (vérifié)`), out.stdout)
+    assert.match(out.stdout, /arrêt : claude stop 'abc12345'/)
+    // Un autre worktree, hors du dossier attendu, à HEAD détachée, où tourne la session : l'arrêt d'aujourd'hui.
+    const other = join(s.repo, '.claude', 'worktrees', 'autre')
+    git(s.repo, 'worktree', 'add', '-q', '--detach', other, 'main')
+    s.agents([{ ...idle(s), cwd: other }])
+    out = run(s, '--session', 'abc12345')
+    assert.equal(out.status, 2, out.stdout)
+    assert.match(head(out), /^ARRÊT : le worktree de la session porte une branche inattendue \("HEAD détachée"\)/)
+    intact(s)
+  }))
+
+test('HEAD détachée : un rebase, un bisect, une fusion, un cherry-pick ou un revert en cours : ARRÊT, le premier texte accepté, rien de retiré', () =>
+  within(s => {
+    // Un second commit du worker, fusionné, pour qu'un rebase et un bisect aient de quoi s'arrêter.
+    writeFileSync(join(s.wt, 'c.txt'), 'c\n')
+    git(s.wt, 'add', 'c.txt')
+    git(s.wt, 'commit', '-q', '-m', 'deuxième')
+    git(s.repo, 'merge', '-q', '--ff-only', `worktree-${NAME}`)
+    detach(s)
+    // Un rebase interactif arrêté sur un « edit » : la HEAD reste détachée, dans main.
+    execFileSync('git', ['rebase', '-q', '-i', 'HEAD~1'], { cwd: s.wt, env: { ...process.env, GIT_SEQUENCE_EDITOR: 'sed -i.bak s/^pick/edit/' }, stdio: 'ignore' })
+    for (const extra of [[], ['--apres-arret']]) {
+      const out = run(s, ...extra)
+      assert.equal(out.status, 2, out.stdout)
+      assert.equal(head(out), OP_STOP)
+    }
+    git(s.wt, 'rebase', '--abort')
+    detach(s)
+    // Un bisect en cours.
+    git(s.wt, 'bisect', 'start', 'HEAD', 'HEAD~2')
+    let out = run(s)
+    assert.equal(head(out), OP_STOP, out.stdout)
+    git(s.wt, 'bisect', 'reset')
+    detach(s)
+    // Une fusion sans commit, sur la HEAD détachée.
+    git(s.repo, 'branch', 'autre', 'main~1')
+    git(s.repo, 'checkout', '-q', 'autre')
+    writeFileSync(join(s.repo, 'f.txt'), 'f\n')
+    git(s.repo, 'add', 'f.txt')
+    git(s.repo, 'commit', '-q', '-m', 'autre')
+    git(s.repo, 'checkout', '-q', 'main')
+    git(s.wt, 'merge', '-q', '--no-commit', '--no-ff', 'autre')
+    out = run(s)
+    assert.equal(head(out), OP_STOP, out.stdout)
+    git(s.wt, 'merge', '--abort')
+    detach(s)
+    // Un cherry-pick, un revert, une suite de l'un d'eux : leurs fichiers d'état propres au worktree.
+    const sha = git(s.wt, 'rev-parse', 'HEAD')
+    for (const name of ['CHERRY_PICK_HEAD', 'REVERT_HEAD']) {
+      writeFileSync(gitPath(s, name), `${sha}\n`)
+      out = run(s)
+      assert.equal(head(out), OP_STOP, `${name} : ${out.stdout}`)
+      rmSync(gitPath(s, name))
+    }
+    mkdirSync(gitPath(s, 'sequencer'))
+    out = run(s)
+    assert.equal(head(out), OP_STOP, out.stdout)
+    rmSync(gitPath(s, 'sequencer'), { recursive: true })
+    assert.equal(head(run(s)), 'SÛR')
+    intact(s)
+  }))
+
+test('HEAD détachée hors de la branche de travail : ARRÊT, le second texte accepté', () =>
+  within(s => {
+    detach(s)
+    writeFileSync(join(s.wt, 'd.txt'), 'd\n')
+    git(s.wt, 'add', 'd.txt')
+    git(s.wt, 'commit', '-q', '-m', 'sur la HEAD détachée')
+    for (const extra of [[], ['--apres-arret']]) {
+      const out = run(s, ...extra)
+      assert.equal(out.status, 2, out.stdout)
+      assert.equal(head(out), OUT_STOP)
+    }
+    intact(s)
+  }))
+
+test('HEAD détachée : un commit que seul le journal de la HEAD porte (quitté, sur aucune branche) arrête : le retrait effacerait ce journal', () =>
+  within(s => {
+    detach(s)
+    writeFileSync(join(s.wt, 'd.txt'), 'd\n')
+    git(s.wt, 'add', 'd.txt')
+    git(s.wt, 'commit', '-q', '-m', 'quitté')
+    git(s.wt, 'checkout', '-q', '--detach', 'main')
+    let out = run(s)
+    assert.equal(out.status, 2, out.stdout)
+    assert.equal(head(out), `ARRÊT : le journal de la HEAD du worktree ${NAME} ou son ORIG_HEAD portent 1 commit(s) sur aucune branche (git -C '${s.wt}' rev-list --walk-reflogs HEAD, et git -C '${s.wt}' rev-parse ORIG_HEAD) : rien n'est retiré`)
+    // Une étiquette qui l'atteint le garde : le retrait ne le perd plus.
+    git(s.repo, 'tag', 'garde', git(s.wt, 'rev-parse', 'HEAD@{1}'))
+    out = run(s)
+    assert.equal(head(out), 'SÛR', out.stdout)
+    intact(s)
+  }))
+
+test('HEAD détachée : un commit --amend dans le worktree laisse l’ancien commit au seul journal : ARRÊT, voulu', () =>
+  within(s => {
+    detach(s)
+    writeFileSync(join(s.wt, 'd.txt'), 'd\n')
+    git(s.wt, 'add', 'd.txt')
+    git(s.wt, 'commit', '-q', '-m', 'premier jet')
+    git(s.wt, 'commit', '-q', '--amend', '-m', 'repris')
+    git(s.repo, 'merge', '-q', '--ff-only', git(s.wt, 'rev-parse', 'HEAD'))
+    const out = run(s)
+    assert.equal(out.status, 2, out.stdout)
+    assert.match(head(out), new RegExp(`^ARRÊT : le journal de la HEAD du worktree ${NAME} ou son ORIG_HEAD portent 1 commit\\(s\\) sur aucune branche`))
+    intact(s)
+  }))
+
+test('HEAD détachée : sans journal de la HEAD (core.logAllRefUpdates=false), un commit que seul l’ORIG_HEAD du worktree porte arrête', () =>
+  within(s => {
+    git(s.repo, 'config', 'core.logAllRefUpdates', 'false')
+    detach(s)
+    // Le journal de la HEAD du worktree, posé à sa création, retiré : git n'en écrit plus de neuf.
+    rmSync(git(s.wt, 'rev-parse', '--path-format=absolute', '--git-path', 'logs/HEAD'))
+    writeFileSync(join(s.wt, 'd.txt'), 'd\n')
+    git(s.wt, 'add', 'd.txt')
+    git(s.wt, 'commit', '-q', '-m', 'seul ORIG_HEAD le garde')
+    git(s.wt, 'reset', '-q', '--hard', 'main')
+    assert.equal(git(s.wt, 'rev-list', '--walk-reflogs', 'HEAD'), '', 'aucun journal de la HEAD')
+    const out = run(s)
+    assert.equal(out.status, 2, out.stdout)
+    assert.match(head(out), new RegExp(`^ARRÊT : le journal de la HEAD du worktree ${NAME} ou son ORIG_HEAD portent 1 commit\\(s\\) sur aucune branche`))
+    intact(s)
+  }))
+
+test('HEAD détachée : le journal se lit sans lancer de programme de la config du worktree, même avec des commits signés et log.showSignature', { skip: spawnSync('ssh-keygen', ['-?']).error !== undefined }, () =>
+  within(s => {
+    const key = join(s.root, 'cle')
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key])
+    const witness = join(s.root, 'temoin')
+    const prog = join(s.root, 'prog')
+    writeFileSync(prog, `#!/bin/sh\necho lance >> '${witness}'\nexec ssh-keygen "$@"\n`)
+    chmodSync(prog, 0o755)
+    writeFileSync(join(s.root, 'allowed'), `essai@localhost ${readFileSync(`${key}.pub`, 'utf8')}`)
+    git(s.repo, 'config', 'extensions.worktreeConfig', 'true')
+    for (const [k, v] of [['gpg.format', 'ssh'], ['user.signingkey', key], ['gpg.ssh.program', prog], ['gpg.ssh.allowedSignersFile', join(s.root, 'allowed')], ['log.showSignature', 'true']]) git(s.wt, 'config', '--worktree', k, v)
+    writeFileSync(join(s.wt, 'signe.txt'), 's\n')
+    git(s.wt, 'add', 'signe.txt')
+    git(s.wt, 'commit', '-q', '-S', '-m', 'signé')
+    git(s.repo, 'merge', '-q', '--ff-only', `worktree-${NAME}`)
+    detach(s)
+    rmSync(witness, { force: true })
+    const out = run(s)
+    assert.equal(head(out), 'SÛR', out.stdout)
+    assert.equal(existsSync(witness), false, 'aucun programme de la config du worktree lancé')
+  }))
+
+test('HEAD détachée : un autre bloc qui porte une branche connue arrête, la session listée dans le dossier attendu ou non, et la branche de travail donnée aussi', () =>
+  within(s => {
+    detach(s)
+    const other = join(s.repo, '.claude', 'worktrees', 'autre')
+    git(s.repo, 'worktree', 'add', '-q', other, `worktree-${NAME}`)
+    const stop = `ARRÊT : le worktree ${s.wt} existe sans l'une des branches connues (HEAD détachée, rebase ou bisect en cours ?)`
+    s.agents([idle(s)])
+    let out = run(s, '--session', 'abc12345')
+    assert.equal(head(out), stop, out.stdout)
+    s.agents([], [stopped(s)])
+    out = run(s, '--session', 'abc12345', '--apres-arret')
+    assert.equal(head(out), stop, out.stdout)
+    // La session listée dans l'autre worktree, qui porte la branche connue, pendant que le dossier attendu est détaché :
+    // ARRÊT avant l'arrêt aussi, jamais claude stop pour un SÛR que la vérification d'après l'arrêt démentirait.
+    s.agents([{ ...idle(s), cwd: other }])
+    out = run(s, '--session', 'abc12345')
+    assert.equal(head(out), stop, out.stdout)
+    assert.doesNotMatch(out.stdout, /claude stop/)
+    git(s.repo, 'worktree', 'remove', other)
+    // La branche de travail donnée par --branche : le dossier de la mission la porte, la session listée dans le dossier
+    // attendu ne fait pas juger ce dernier seul.
+    s.agents([idle(s)])
+    out = spawnSync(process.execPath, [SCRIPT, '--worktree', NAME, '--branche', 'main', '--session', 'abc12345'], { cwd: s.repo, encoding: 'utf8', env: { ...process.env, FLOW_BOARD_CLAUDE: s.bin } })
+    assert.equal(head(out), stop, out.stdout)
+    intact(s)
+  }))
+
+test('HEAD détachée : un fichier modifié, non suivi ou ignoré hors liste arrête comme aujourd’hui ; un instantané hors de la branche de travail et un verrou étranger aussi', () =>
+  within(s => {
+    detach(s)
+    writeFileSync(join(s.wt, 'brouillon.txt'), 'x\n')
+    let out = run(s)
+    assert.match(head(out), /^ARRÊT : l'arbre du worktree porte des fichiers modifiés ou non suivis : brouillon\.txt/)
+    rmSync(join(s.wt, 'brouillon.txt'))
+    writeFileSync(join(s.wt, 'secret.env'), 'X=1\n')
+    out = run(s)
+    assert.match(head(out), /^ARRÊT : des fichiers ignorés hors de la liste jetable : secret\.env/)
+    rmSync(join(s.wt, 'secret.env'))
+    // Un instantané de revue dont l'arbre n'est dans aucun commit de main.
+    writeFileSync(join(s.wt, 'c.txt'), 'figé\n')
+    git(s.wt, 'add', 'c.txt')
+    const snap = git(s.wt, 'commit-tree', git(s.wt, 'write-tree'), '-p', 'HEAD', '-m', 'flow-board snapshot 31')
+    git(s.wt, 'update-ref', 'refs/worktree/flow-board/31', snap)
+    git(s.wt, 'reset', '-q')
+    rmSync(join(s.wt, 'c.txt'))
+    out = run(s)
+    assert.match(head(out), /^ARRÊT : instantané\(s\) de revue dont l'arbre n'est dans aucun commit de main/)
+    git(s.wt, 'update-ref', '-d', 'refs/worktree/flow-board/31')
+    // Un verrou posé à la main : après l'arrêt, ARRÊT.
+    git(s.repo, 'worktree', 'lock', '--reason', 'posé à la main', s.wt)
+    out = run(s, '--apres-arret')
+    assert.match(head(out), /^ARRÊT : le worktree est verrouillé par autre chose/)
+    intact(s)
+  }))
+
+test('HEAD détachée : les branches du worktree absent pas en règle (aucune branche connue, ou une branche donnée non fusionnée) : ARRÊT, la raison de leur vérification', () =>
+  within(s => {
+    detach(s)
+    git(s.repo, 'branch', '-D', `worktree-${NAME}`)
+    let out = run(s)
+    assert.equal(out.status, 2, out.stdout)
+    assert.equal(head(out), 'ARRÊT : aucune des branches connues n’existe dans ce dépôt, et le worktree est absent : rien ne prouve que son travail est fusionné')
+    unmergedBranch(s, NAME)
+    out = run(s)
+    assert.equal(out.status, 2, out.stdout)
+    assert.match(head(out), /^ARRÊT : 1 commit\(s\) de groupe-essai-a ne sont pas dans main/)
+    assert.ok(existsSync(s.wt))
+  }))
+
+// ─── Les fichiers ignorés hors liste acceptés par leur nom (--accepte) ───
+
+test('--accepte : hors forme, en double, plus de vingt, ou avec --constat-retrait : ÉCHEC, rien n’est vérifié', () =>
+  within(s => {
+    const bad = [
+      ['--accepte', '../x'],
+      ['--accepte', '/etc/passwd'],
+      ['--accepte', 'dossier/'],
+      ['--accepte', 'a b'],
+      ['--accepte', "a'b"],
+      ['--accepte', 'é.env'],
+      ['--accepte', 'x'.repeat(201)],
+      ['--accepte', ''],
+      ['--accepte', 'a..b'],
+      ['--accepte', 'a//b'],
+      ['--accepte', '-x'],
+      ['--accepte', '--apres-arret'],
+      ['--accepte', '--constat-retrait'],
+      ['--accepte', '.env', '--accepte', '.env'],
+      Array.from({ length: 21 }, (_, i) => ['--accepte', `f${i}.env`]).flat(),
+      ['--accepte', '.env', '--constat-retrait'],
+    ]
+    for (const extra of bad) {
+      const out = run(s, ...extra)
+      assert.equal(out.status, 1, `${extra.slice(0, 4).join(' ')} : ${out.stdout}`)
+      assert.match(head(out), /^ÉCHEC : /)
+    }
+    assert.equal(run(s, ...Array.from({ length: 20 }, (_, i) => ['--accepte', `f${i}.env`]).flat()).status, 2)
+    assert.throws(() => parseArgs(['--worktree', 'x', '--accepte']), /--accepte attend une valeur/)
+    assert.deepEqual(parseArgs(['--worktree', 'x', '--accepte', 'sous/dossier/.env']).accepted, ['sous/dossier/.env'])
+    intact(s)
+  }))
+
+test('--accepte : seul l’ensemble exact des fichiers ignorés hors liste rend l’arbre retirable ; un de plus, un de moins ou un fichier non suivi arrête', () =>
+  within(s => {
+    s.agents([idle(s)])
+    writeFileSync(join(s.wt, 'secret.env'), 'X=1\n')
+    // Ensemble égal : SÛR, la ligne « arbre : » nomme le fichier accepté.
+    let out = run(s, '--session', 'abc12345', '--accepte', 'secret.env')
+    assert.equal(out.status, 0, out.stdout)
+    assert.equal(head(out), 'SÛR')
+    assert.ok(out.stdout.split('\n').includes('arbre : propre, sauf 1 fichier(s) ignoré(s) hors de la liste jetable acceptés par leur nom : secret.env'), out.stdout)
+    // Un de plus.
+    mkdirSync(join(s.wt, 'sous'))
+    writeFileSync(join(s.wt, 'sous', 'secret.env'), 'Y=1\n')
+    out = run(s, '--session', 'abc12345', '--accepte', 'secret.env')
+    assert.equal(out.status, 2, out.stdout)
+    assert.equal(head(out), 'ARRÊT : les fichiers ignorés hors de la liste jetable ne sont pas ceux acceptés : trouvés : secret.env, sous/secret.env ; acceptés : secret.env')
+    assert.equal(last(out), nextStep('ARRÊT', false))
+    // Un de moins : un fichier accepté qui n'est plus là.
+    out = run(s, '--session', 'abc12345', '--accepte', 'secret.env', '--accepte', 'sous/secret.env', '--accepte', 'parti.env')
+    assert.equal(head(out), 'ARRÊT : les fichiers ignorés hors de la liste jetable ne sont pas ceux acceptés : trouvés : secret.env, sous/secret.env ; acceptés : secret.env, sous/secret.env, parti.env')
+    // Un fichier non suivi à côté : l'arrêt d'aujourd'hui, avec ou sans l'option.
+    writeFileSync(join(s.wt, 'brouillon.txt'), 'x\n')
+    out = run(s, '--session', 'abc12345', '--accepte', 'secret.env', '--accepte', 'sous/secret.env')
+    assert.match(head(out), /^ARRÊT : l'arbre du worktree porte des fichiers modifiés ou non suivis : brouillon\.txt/)
+    intact(s)
+  }))
+
+test('sans --accepte, l’arrêt sur des fichiers ignorés hors liste fait poser une seule question qui les nomme ; au-delà de vingt, un nom hors forme ou un autre arrêt, la ligne d’aujourd’hui', () =>
+  within(s => {
+    s.agents([idle(s)])
+    writeFileSync(join(s.wt, 'secret.env'), 'X=1\n')
+    mkdirSync(join(s.wt, 'sous'))
+    writeFileSync(join(s.wt, 'sous', 'secret.env'), 'Y=1\n')
+    let out = run(s, '--session', 'abc12345')
+    assert.equal(out.status, 2, out.stdout)
+    assert.equal(head(out), 'ARRÊT : des fichiers ignorés hors de la liste jetable : secret.env, sous/secret.env')
+    const step = last(out)
+    assert.equal(step, nextStep('ARRÊT', false, 'absent', { accept: { worktree: NAME, files: ['secret.env', 'sous/secret.env'] } }))
+    assert.match(step, /^suite : ne ferme rien pour l’instant \(n’arrête aucune session, ne retire aucun worktree\) ; pose à la personne une seule question/)
+    assert.ok(step.includes(`du worktree ${NAME} : secret.env, sous/secret.env`), step)
+    assert.ok(step.includes('supprimés avec le worktree, sans retour'), step)
+    assert.ok(step.includes("--accepte 'secret.env' --accepte 'sous/secret.env'"), step)
+    assert.ok(step.includes('garde ces options à chaque relance de cette vérification (--apres-arret comprise), jamais dans la ligne « en une fois » ni dans son constat'), step)
+    assert.ok(step.includes('attends sa réponse : seulement sur son non, envoie "state": "stopped" avec la raison'), step)
+    assert.ok(step.includes('en mode auto, une question bloquante, posée en texte et déclarée à l’outil flow dans le même message, sous la forme que donne la consigne de fermeture de l’outil flow'), step)
+    assert.ok(step.includes('et la fermeture attend la réponse, jamais tranchée par ta recommandation'), step)
+    // L'ARRÊT qui pose la question n'imprime ni l'arrêt de la session, ni de commande de retrait.
+    assert.doesNotMatch(out.stdout, /claude stop|^commande : |^en une fois : /m)
+    // Après l'arrêt, sans --accepte : la même question, avant toute commande de retrait.
+    s.agents([], [stopped(s)])
+    out = run(s, '--session', 'abc12345', '--apres-arret')
+    assert.equal(head(out), 'ARRÊT : des fichiers ignorés hors de la liste jetable : secret.env, sous/secret.env', out.stdout)
+    assert.doesNotMatch(out.stdout, /claude stop|^commande : |^en une fois : /m)
+    assert.equal(last(out), step)
+    // La question ne se propose que si rien d'autre n'arrête ; sinon l'arrêt de l'arbre d'aujourd'hui, sans question : une
+    // session au travail, un verrou étranger.
+    s.agents([{ ...idle(s), status: 'busy', state: 'working' }])
+    out = run(s, '--session', 'abc12345')
+    assert.equal(head(out), 'ARRÊT : des fichiers ignorés hors de la liste jetable : secret.env, sous/secret.env', out.stdout)
+    assert.equal(last(out), nextStep('ARRÊT', false))
+    s.agents([], [stopped(s)])
+    git(s.repo, 'worktree', 'lock', '--reason', 'autre chose', s.wt)
+    out = run(s, '--session', 'abc12345', '--apres-arret')
+    assert.equal(head(out), 'ARRÊT : des fichiers ignorés hors de la liste jetable : secret.env, sous/secret.env', out.stdout)
+    assert.equal(last(out), nextStep('ARRÊT', true), out.stdout)
+    git(s.repo, 'worktree', 'unlock', s.wt)
+    s.agents([idle(s)])
+    // Le même verrou étranger avant l'arrêt : il n'arrête qu'après, mais la question ne se pose pas pour un accord vain.
+    git(s.repo, 'worktree', 'lock', '--reason', 'autre chose', s.wt)
+    out = run(s, '--session', 'abc12345')
+    assert.equal(head(out), 'ARRÊT : des fichiers ignorés hors de la liste jetable : secret.env, sous/secret.env', out.stdout)
+    assert.equal(last(out), nextStep('ARRÊT', false), out.stdout)
+    git(s.repo, 'worktree', 'unlock', s.wt)
+    // Un instantané de revue hors de la branche de travail : la ligne d'aujourd'hui, sans question.
+    writeFileSync(join(s.wt, 'c.txt'), 'figé\n')
+    git(s.wt, 'add', 'c.txt')
+    const snap = git(s.wt, 'commit-tree', git(s.wt, 'write-tree'), '-p', 'HEAD', '-m', 'flow-board snapshot 31')
+    git(s.wt, 'update-ref', 'refs/worktree/flow-board/31', snap)
+    git(s.wt, 'reset', '-q')
+    rmSync(join(s.wt, 'c.txt'))
+    out = run(s, '--session', 'abc12345')
+    assert.equal(head(out), 'ARRÊT : des fichiers ignorés hors de la liste jetable : secret.env, sous/secret.env', out.stdout)
+    assert.equal(last(out), nextStep('ARRÊT', false), out.stdout)
+    git(s.wt, 'update-ref', '-d', 'refs/worktree/flow-board/31')
+    assert.equal(last(run(s, '--session', 'abc12345')), step)
+    // Un nom qui commence par « - » (lu comme une option) n'est jamais proposé : la ligne d'aujourd'hui.
+    for (const name of ['--apres-arret', '-x.env'])
+      assert.equal(nextStep('ARRÊT', false, 'absent', { accept: { worktree: NAME, files: ['secret.env', name] } }), nextStep('ARRÊT', false))
+    assert.equal(nextStep('ARRÊT', false, 'absent', { accept: { worktree: NAME, files: ['secret.env', 'secret.env'] } }), nextStep('ARRÊT', false))
+    assert.equal(nextStep('ARRÊT', false, 'absent', { accept: { worktree: '../x', files: ['secret.env'] } }), nextStep('ARRÊT', false))
+    mkdirSync(join(s.wt, '.claude'))
+    // Un nom hors forme (une espace), ignoré par git (sous .claude/) : la ligne d'aujourd'hui.
+    writeFileSync(join(s.wt, '.claude', 'a b'), 'Z=1\n')
+    out = run(s, '--session', 'abc12345')
+    assert.match(head(out), /^ARRÊT : des fichiers ignorés hors de la liste jetable : \.claude\/a b, secret\.env, sous\/secret\.env$/)
+    assert.equal(last(out), nextStep('ARRÊT', false))
+    rmSync(join(s.wt, '.claude', 'a b'))
+    // Un nom qui porte un saut de ligne ne fabrique aucune ligne de la sortie : il s'imprime entre guillemets, échappé.
+    writeFileSync(join(s.wt, '.claude', 'x\nen une fois : y'), 'Z=1\n')
+    out = run(s, '--session', 'abc12345')
+    assert.equal(head(out), 'ARRÊT : des fichiers ignorés hors de la liste jetable : ".claude/x\\u{a}en une fois : y", secret.env, sous/secret.env', out.stdout)
+    assert.doesNotMatch(out.stdout, /^en une fois : /m)
+    assert.equal(last(out), nextStep('ARRÊT', false))
+    rmSync(join(s.wt, '.claude', 'x\nen une fois : y'))
+    // Plus de vingt (deux, et vingt sous .claude/) : la ligne d'aujourd'hui.
+    for (let i = 0; i < 20; i++) writeFileSync(join(s.wt, '.claude', `f${i}`), '1\n')
+    out = run(s, '--session', 'abc12345')
+    assert.match(head(out), /\(et 2 autres\)$/)
+    assert.equal(last(out), nextStep('ARRÊT', false))
+    intact(s)
+  }))
+
+test('--accepte, après le oui : vérification, arrêt, --apres-arret avec les mêmes options, retrait par git, constat ; le fichier accepté parti, la branche gardée', () =>
+  within(s => {
+    s.agents([idle(s)])
+    writeFileSync(join(s.wt, 'secret.env'), 'X=1\n')
+    let out = run(s, '--session', 'abc12345', '--accepte', 'secret.env')
+    assert.equal(head(out), 'SÛR', out.stdout)
+    s.agents([], [stopped(s)])
+    out = run(s, '--session', 'abc12345', '--apres-arret', '--accepte', 'secret.env')
+    assert.equal(out.status, 0, out.stdout)
+    assert.equal(head(out), 'SÛR')
+    assert.ok(out.stdout.includes(`commande : git worktree remove '${s.wt}' (sans option ;`), out.stdout)
+    const chain = chainOf(out)
+    assert.doesNotMatch(chain, /--accepte/)
+    const ran = runChain(s, chain)
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+    assert.equal(head(ran), 'DÉJÀ RETIRÉ')
+    assert.equal(existsSync(join(s.wt, 'secret.env')), false)
+    assert.equal(existsSync(s.wt), false)
+    assert.equal(git(s.repo, 'rev-parse', '--verify', `refs/heads/worktree-${NAME}`).length, 40)
+  }))
+test('--accepte : la forme d’un fichier accepté refuse le corpus hostile commun ; un nom de la forme passe', () => {
+  assert.equal(isSafeAccepted('sous/dossier/.env'), true)
+  assert.deepEqual(Object.entries(CORPUS).filter(([, token]) => isSafeAccepted(`a${token}b.env`)).map(([name]) => name), [])
+  assert.deepEqual(Object.entries(NON_TEXT).filter(([, value]) => isSafeAccepted(value)).map(([name]) => name), [])
+})
 test('la branche d’un envoi suivant n’est jamais prise pour celle-ci', () => {
   assert.deepEqual(parsePorcelain('worktree /d\nHEAD 1\nbranch refs/heads/main\n\nworktree /d/.claude/worktrees/x\nHEAD 2\nbranch refs/heads/claude/x-2-ab\nlocked raison\n'), [
     { path: '/d', branch: 'main', isDetached: false },

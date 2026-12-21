@@ -1,6 +1,6 @@
 # Git context for the project skills
 
-Shared by `commit`, `sync`, `push`, `pr` and `version`. The commands are plain git so they run the same under bash and PowerShell; run them one at a time rather than chaining with shell operators.
+Shared by `commit`, `sync`, `push`, `pr`, `version` and `new`. The commands are plain git so they run the same under bash and PowerShell; run them one at a time rather than chaining with shell operators.
 
 ## Gather the context
 
@@ -20,6 +20,10 @@ Shared by `commit`, `sync`, `push`, `pr` and `version`. The commands are plain g
 - Stage files by path. Never stage secrets: `.env*` (except `.env.example`), `*.pem`, `*.key`, `*.p12`, credentials or service-account JSON, `*.tfvars`. If one shows up as changed and is not git-ignored, point it out and suggest adding it to `.gitignore`.
 - On a conflict, stop and list the conflicted files with a short description of each side. Resolve only with the owner's go-ahead, then continue the operation (`git rebase --continue` or a merge commit).
 - A hook that fails (pre-commit, pre-push) reports a real problem: fix the cause. Never pass `--no-verify` (nor `-n` to `git commit`), whatever the state of the hook, even for a work-in-progress commit.
+
+## Line endings
+
+A repository without a `.gitattributes` leaves line endings to each machine's git configuration: on Windows, `core.autocrlf=true` prints "LF will be replaced by CRLF" at each commit. In an existing project without a `.gitattributes`, offer the owner this plugin's template, `templates/gitattributes` (the `templates/` folder next to the `reference/` folder of this file), written at the root as `.gitattributes` (LF everywhere, CRLF for Windows scripts, common images and PDF as binary), and write it only on their yes. Offer it once, when a git output shows that warning or the owner raises line endings, after the git operation, never holding it up; before offering, read the project's `DECISIONS.md` (when it has one) and do not offer if it records a refusal of this template. A refusal stands: note it in the project's `DECISIONS.md`, which says not to offer the template again. Never renormalize the files already committed (`git add --renormalize .`) without the owner's go-ahead: it changes the line endings git records for every file it touches. Never touch the machine's git configuration (`core.autocrlf`).
 
 ## Bringing in the remote
 

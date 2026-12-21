@@ -469,9 +469,10 @@ class StatusVocabularyTest(TicketRepo):
         self.assertEqual(values, list(check.STATUS_VOCABULARY))
 
     def test_la_procedure_dicte_l_envoi_que_rejoue_le_test_du_mod(self):
-        # L'envoi « en cours » de la procédure d'un worker est rejoué contre le modèle dans lots-sessions-liees.test.ts.
+        # L'envoi « en cours » de la procédure d'un worker est rejoué contre le modèle dans lots-sessions-liees.test.ts ;
+        # il est au point 2 de la section 2, dans son annexe.
         root = Path(__file__).resolve().parents[2] / "plugins/flow-board"
-        procedure = (root / "reference/procedure-groupe.md").read_text(encoding="utf-8")
+        procedure = (root / "reference/procedure-groupe-ticket.md").read_text(encoding="utf-8")
         replay = (root / "tests/lots-sessions-liees.test.ts").read_text(encoding="utf-8")
         sent = re.search(r"const PROCEDURE_SET = '([^']+)'", replay)
         self.assertIsNotNone(sent, "lots-sessions-liees.test.ts ne rejoue plus l'envoi de la procédure")

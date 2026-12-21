@@ -4,6 +4,16 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.4.0 — 2026-12-21
+
+### Ajouté
+- **Catalogue de `/setup:install`** : l'agent `agents:consultant` (avis en lecture seule, Fable 5.2).
+
+### Changé
+- La ligne d'état lit le jeton OAuth pour Fable, et le README le dit.
+
+---
+
 ## 0.3.0 — 2026-11-03
 
 ### Changé

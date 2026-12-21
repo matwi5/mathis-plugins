@@ -174,23 +174,36 @@ test('/to-tickets et le découpage d’une rétro relisent chaque critère d’u
   // Le découpage d'une rétro reçoit aussi la logique d'une règle et la fusion en question.
   expect(retro).toContain('a ticket that changes the common rules (config/rules), a reference file or a skill says « Logique : oui »')
   expect(retro).toContain('a choice of how a persisted field merges (several discussions or sessions write it) is a concurrency question for the user')
-  // Et, comme /to-tickets, l'advisor avant la validation et la vérification d'une API du moteur.
-  expect(retro).toContain('consult the advisor (advisor tool), not a reviewer subagent, before the button question')
+  // Et, comme /to-tickets, l'avis du consultant avant la validation et la vérification d'une API du moteur.
+  expect(retro).toContain("ask the consultant's opinion (the `agents:consultant` specialist")
+  expect(retro).toContain('not a code review, before the button question')
+  expect(retro).toContain('its description is « Consultant · découpage »')
   expect(retro).toContain('load the plugin-authoring skill and ask the explorer a question')
 })
 
 // À /to-tickets, l'étape explore avait été sautée (aucun code lu pour 8 tickets dont 5 sensibles), le
-// découpage validé sans advisor, un ticket de règles communes dit sans logique, et un choix de fusion
+// découpage validé sans relecture, un ticket de règles communes dit sans logique, et un choix de fusion
 // d'un champ persisté déclaré au lieu d'être posé.
-test('/to-tickets fait lire le code des tickets sensibles, consulter l’advisor avant la validation, dire la logique d’une règle et poser une fusion en question', async ($, on) => {
+test('/to-tickets fait lire le code des tickets sensibles, demander l’avis du consultant avant la validation, dire la logique d’une règle et poser une fusion en question', async ($, on) => {
   mock.clock(on, { now: 56_000_000 })
   mock.store(on)
   world(on)
   const text = (await $.skill.prompt({ skill: 'mattpocock-skills:to-tickets', text: 'x' })).text as string
   expect(text).toContain('read the code of each sensitive ticket (the functions it names, the paths that write, merge, erase its data or read it to make a decision) before writing it, even when the spec seems to say enough')
-  expect(text).toContain('consult the advisor (advisor tool), not a reviewer subagent, before the button question, or, when that validation is skipped, before declaring it skipped; without that tool, reread the breakdown yourself in this discussion')
+  expect(text).toContain("ask the consultant's opinion (the `agents:consultant` specialist, or, when that agent is missing, a general-purpose given the same instructions file and told to write nothing, model and effort passed at the call; rule « Demander l'avis du consultant », moment (a)), not a code review, before the button question, or, when that validation is skipped, before declaring it skipped: its instructions file, whose path goes in its prompt, names the question, the files to read whole and what the user already settled, never a summary of this discussion; its description is « Consultant · découpage »; if its launch fails twice, reread the breakdown yourself in this discussion and say so, word for word: « Consultant indisponible : relu par moi-même. »")
+  expect(text).not.toContain('without that tool')
   expect(text).toContain('a ticket that changes the common rules (config/rules), a reference file or a skill says « Logique : oui », even when it makes Claude run no command: these texts steer what Claude does')
   expect(text).toContain('a choice of how a persisted field merges (several discussions or sessions write it) is a concurrency question for the user, never a declared choice')
+})
+
+// L'étape « Rédiger la spec » recopiait la phrase de l'advisor à la main : elle rend celle de la constante partagée.
+test('/to-spec demande l’avis du consultant avant de montrer la spec, par la même phrase que le découpage', async ($, on) => {
+  mock.clock(on, { now: 56_000_000 })
+  mock.store(on)
+  world(on)
+  const text = (await $.skill.prompt({ skill: 'mattpocock-skills:to-spec', text: 'x' })).text as string
+  expect(text).toContain("ask the consultant's opinion (the `agents:consultant` specialist, or, when that agent is missing, a general-purpose given the same instructions file and told to write nothing, model and effort passed at the call; rule « Demander l'avis du consultant », moment (a)), not a code review, before showing or publishing it: its instructions file, whose path goes in its prompt, names the question, the files to read whole and what the user already settled, never a summary of this discussion; its description is « Consultant · spec »; if its launch fails twice, reread it yourself in this discussion and say so, word for word: « Consultant indisponible : relu par moi-même. »")
+  expect(text).not.toContain('consult the advisor')
 })
 
 // Une spec avait écrit « $.prompt.submit » pour lancer une commande, que les types donnaient à

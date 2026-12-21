@@ -327,9 +327,9 @@ test('sans git : les lots partent dans des workers ; raisons et autres lots affi
   await ui.press({ key: 'launch-parallel-linked-1' })
   const text = filled.at(-1)!
   expect(text).toMatch(/^Confie chacun de ces groupes à son worker, en parallèle, pour la mission « Boutique » : Groupe C \(Statut de commande\) : 1\) c1 — Statut de commande — effort calculé : medium ∥ Groupe E \(Enquêtes\) : 1\) e1 — Enquête transporteur — effort calculé : medium\./)
-  expect(text).toMatch(/Puis lance une session par groupe, avec un titre qui commence par « Boutique > Groupe <id> · »/)
-  expect(text).toMatch(/start_session une fois par groupe, avec initiation user_asked/)
-  expect(text).toMatch(/puis lance chaque session par le shell : claude --bg -n 'Boutique > Groupe <id> · <thème>' --effort <effort>/)
+  expect(text).toMatch(/Puis lance une session par groupe, avec un titre qui commence par « Boutique · Groupe <id> · »/)
+  for (const word of ['start_session', 'use_worktree', 'branch_name', "Dans l'app Desktop", 'Dans le CLI']) expect([word, text.includes(word)]).toEqual([word, false])
+  expect(text).toMatch(/puis lance chaque session par le shell : claude --bg -n 'Boutique · Groupe <id> · <thème>' --effort <effort>/)
   // Plusieurs groupes : l'effort calculé se lit groupe par groupe.
   expect(text).toContain('Effort de chaque session (<effort>) : l’effort calculé sur la ligne de son groupe ; high si un choix de conception reste à faire à son groupe.')
   expect(text).toContain("Dis-moi en une ligne, pour chaque groupe, l'effort pris et, s'il s'écarte du calcul, pourquoi.")
@@ -339,7 +339,7 @@ test('sans git : les lots partent dans des workers ; raisons et autres lots affi
   expect(text).toContain('Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable » le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »).')
   expect(text).not.toContain('(Recommandé)')
   expect(text).not.toContain('si son effort est xhigh')
-  expect(text).toMatch(/use_worktree false \(ce dossier n’a pas de git\)/)
+  expect(text).toContain('(sans -w : ce dossier n’a pas de git)')
   expect(text).toMatch(/, ce que font les autres sessions en même temps/)
   expect(text).toMatch(/suivre les sessions sans les attendre activement/)
   expect(await ui.find({ key: 'launch-group-C' })).toBeUndefined()
@@ -449,7 +449,7 @@ test('dans le CLI : la session lancée par claude --bg va au groupe que son titr
   const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
   await ui.press({ key: 'launch-linked-E' })
   // Dans un dépôt git, la session du CLI a son worktree (sa branche va au compte rendu : la procédure).
-  expect(filled.at(-1)).toContain(`claude --bg -n 'Boutique > Groupe <id> · <thème>' --effort <effort> -w 'groupe-boutique-<id>' (un worktree à elle) "<prompt>"`)
+  expect(filled.at(-1)).toContain(`claude --bg -n 'Boutique · Groupe <id> · <thème>' --effort <effort> -w 'groupe-boutique-<id>' (un worktree à elle) "<prompt>"`)
   expect(filled.at(-1)).toContain('que son dossier est un dépôt git')
   expect(await ui.find({ key: 'group-linked-cancel-E' })).toBeDefined()
   await ui.unmount()
@@ -479,8 +479,8 @@ test('le titre d’un worker commence par le titre de la mission, raccourci et s
   const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
   await ui.press({ key: 'launch-linked-E' })
   await ui.unmount()
-  expect(filled.at(-1)).toContain('avec un titre qui commence par « Tickets lots, espace privé… > Groupe <id> · »')
-  expect(filled.at(-1)).toContain("claude --bg -n 'Tickets lots, espace privé… > Groupe <id> · <thème>' --effort <effort> -w 'groupe-tickets-lots-espace-<id>'")
+  expect(filled.at(-1)).toContain('avec un titre qui commence par « Tickets lots, espace privé… · Groupe <id> · »')
+  expect(filled.at(-1)).toContain("claude --bg -n 'Tickets lots, espace privé… · Groupe <id> · <thème>' --effort <effort> -w 'groupe-tickets-lots-espace-<id>'")
   // Avec git, la procédure s'applique sans sa section « Sans git » (périmètres et points fixes : la procédure).
   expect(filled.at(-1)).toContain('que son dossier est un dépôt git')
   expect(filled.at(-1)).not.toMatch(/copie|section 9/)
@@ -496,18 +496,21 @@ test('la commande du CLI cite pour le shell le titre et le worktree, apostrophe 
   const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
   await ui.press({ key: 'launch-linked-E' })
   await ui.unmount()
-  expect(filled.at(-1)).toContain(`claude --bg -n 'L'\\''atelier > Groupe <id> · <thème>' --effort <effort> -w 'groupe-l-atelier-<id>' (un worktree à elle)`)
+  expect(filled.at(-1)).toContain(`claude --bg -n 'L'\\''atelier · Groupe <id> · <thème>' --effort <effort> -w 'groupe-l-atelier-<id>' (un worktree à elle)`)
   // Le thème que Claude met à la place de <thème> peut porter une apostrophe : la consigne dit comment l'écrire.
   expect(filled.at(-1)).toContain(`"<prompt>" (une apostrophe du titre s'écrit '\\'')`)
-  // Le texte pour l'app garde son branch_name tel quel.
-  expect(filled.at(-1)).toContain('branch_name "groupe-l-atelier-<id>"')
+  // Plus de texte pour l'app : le nom du worktree n'est que dans la commande.
+  expect(filled.at(-1)).not.toContain('branch_name')
 })
 
 test('un worker dans un worktree se déclare quand même : le titre vient du board du dépôt principal', async ($, on) => {
   mock.clock(on, { now: 75_000_000 })
   const { mem } = world(on, { repo: true })
-  // Sa racine est celle du worktree ; la mission vit dans le board du dépôt principal.
+  // Sa racine est celle du worktree ; la mission vit dans le board du dépôt principal, dans `$.store` : le fichier
+  // commun absent, absence que confirme la liste de son dossier (sans elle, ce fichier serait illisible).
   on('session.root', () => ({ value: 'C:/proj/.claude/worktrees/groupe-e' }))
+  memoryDisk(on)
+  on('fs.list', () => ({ value: [] }) as any)
   const main = { ...boardWith({ title: 'Boutique', ...VENTES }, 'session-B'), root: 'C:/proj' }
   mem['board:c:/proj'] = main
   const runId = activeRun(main)!.id
@@ -851,7 +854,7 @@ test('un groupe rendu sans revue : « Revue du groupe · worker » la demande à
   await ui.unmount()
   const text = filled.at(-1)!
   expect(text).toMatch(/^Fais faire la revue du groupe E \(Enquêtes\) de la mission « Boutique » par son worker/)
-  expect(text).toContain("« Boutique > Groupe E · » (« › » ou « ' » à la place de « > » pour une session lancée avant la 0.61.0) ou « Groupe E · »")
+  expect(text).toContain("« Boutique · Groupe E · » (ancien titre : « Boutique > Groupe E · », « › » ou « ' » pour « > ») ou « Groupe E · »")
   // La branche par défaut du distant n'est pas mesurée ici : la demande la nomme, sans commande (une
   // branche en forme entre dans « git merge --ff-only », valeurs-relues.test.ts).
   expect(text).toContain('1) remettre sa branche au niveau de la branche principale par une avance rapide, pour que les correctifs portent sur le code actuel ;')
@@ -957,7 +960,7 @@ test('la rétro d’une mission à workers : la mère fait la sienne, un spécia
   await ui.unmount()
   const text = filled.at(-1)!
   expect(text).toMatch(/^\/mattpocock-skills:retro Rétro globale de la mission « Boutique » : cette discussion \(la session mère\) et ses sessions filles/)
-  expect(text).toContain("« Boutique > » (« › » ou « ' » à la place de « > » pour une session lancée avant la 0.61.0) (ids relevés : local_E42)")
+  expect(text).toContain("« Boutique · » (ancien titre : « Boutique > », « › » ou « ' » pour « > ») (ids relevés : local_E42)")
   expect(text).toContain('lance un spécialiste par session fille, tous en parallèle et en lecture seule')
   expect(text).toContain('lit le transcript de sa session')
   // Une session fermée d'office n'est plus dans ListAgents ; son relais reste, au nom de son transcript.

@@ -81,14 +81,31 @@ const ticketsEffort = (tickets: readonly Ticket[], files: readonly string[] = []
  * logique (`isNoLogic`, l'option fusion, que l'appelant ne donne jamais à un groupe qui porte un ticket de jugement) ;
  * sinon l'effort calculé (`ticketsEffort` de ses tickets ouverts et des fichiers qu'il déclare) et ses raisons, suivi
  * de « , xhigh pendant un ticket de jugement » quand un ticket ouvert est « Jugement : oui » (`isJudgmentTicket`).
- * Des textes fixes seulement : aucun nom ni chemin de ticket n'y entre.
+ * Des textes fixes seulement : aucun nom ni chemin de ticket n'y entre. L'effort qu'elle dit est celui de
+ * `groupLaunchSetting`, que la fiche de lancement porte, et le modèle aussi, sauf sous « ↗ Fable » : elle nomme alors
+ * Fable, le modèle que le mod de la session lui donne, quand la fiche porte Opus, celui du lancement.
  */
 export const groupLaunchNote = (open: readonly Ticket[], files: readonly string[], imposed: ImposedEffort | undefined, isNoLogic: boolean): string => {
+  const x = groupLaunchSetting(open, files, imposed, isNoLogic)
+  // Les textes fixes de trois réglages (`groupLaunchSetting` : un test croise les deux sur la matrice des cas).
   if (imposed === 'fable') return ' — Fable 5.2 high, imposé'
-  if (imposed) return ` — effort : ${imposed}, imposé`
+  if (imposed) return ` — effort : ${x.effort}, imposé`
   if (isNoLogic) return ' — Sonnet high, sans logique'
+  return ` — effort calculé : ${x.effort}${x.reasons.length > 0 ? ` (${x.reasons.join(', ')})` : ''}${open.some(isJudgmentTicket) ? ', xhigh pendant un ticket de jugement' : ''}`
+}
+
+/**
+ * Le modèle et l'effort avec lesquels la session d'un groupe est lancée, par l'alias de `claude --bg --model` : ce
+ * que la fiche de lancement porte et ce que la ligne du groupe dit (`groupLaunchNote` en tire son texte). Sous
+ * « ↗ Fable », Opus high (le mod de la session la passe ensuite sur Fable) ; sous « ↗ xhigh », Opus xhigh ; un groupe
+ * sans logique (`isNoLogic`), Sonnet high ; sinon Opus, à l'effort calculé (`ticketsEffort`), avec ses raisons.
+ */
+export const groupLaunchSetting = (open: readonly Ticket[], files: readonly string[], imposed: ImposedEffort | undefined, isNoLogic: boolean): { model: 'opus' | 'sonnet'; effort: WorkerEffort | 'xhigh'; reasons: string[] } => {
+  if (imposed === 'fable') return { model: OPUS_CLI_ALIAS, effort: 'high', reasons: [] }
+  if (imposed) return { model: OPUS_CLI_ALIAS, effort: imposed, reasons: [] }
+  if (isNoLogic) return { model: SONNET_CLI_ALIAS, effort: 'high', reasons: [] }
   const x = ticketsEffort(open, files)
-  return ` — effort calculé : ${x.level}${x.reasons.length > 0 ? ` (${x.reasons.join(', ')})` : ''}${open.some(isJudgmentTicket) ? ', xhigh pendant un ticket de jugement' : ''}`
+  return { model: OPUS_CLI_ALIAS, effort: x.level, reasons: x.reasons }
 }
 
 /** Les phases où un manager fait le travail d'un worker de groupe, quand sa mission n'a pas de groupes. */
@@ -511,61 +528,64 @@ const QUOTA_NOTE = (quota: string): string =>
 export type ImposedEffort = 'xhigh' | 'fable'
 
 /**
- * Ce qu'ajoute un effort xhigh retenu : la session est autonome, et l'app la plafonne à l'effort
- * de cette discussion (start_session ne lui en donne jamais un plus haut, constaté en 0.53.0) ;
- * une fois la session lancée, rappeler que l'effort de cette discussion peut redescendre.
+ * Ce qui passe le modèle et l'effort d'un groupe à sa session : sa fiche de lancement, que le script de lancement
+ * lit ; à la main seulement dans la commande `claude --bg` directe, le repli de la demande quand le script ne sert pas.
  */
-export const XHIGH_LAUNCH = (many: boolean, current: string | undefined): string =>
+const BY_CARD = "que le script de lancement passe lui-même d'après la fiche du groupe (à écrire toi-même seulement dans une commande claude --bg directe)"
+
+/**
+ * Ce qu'ajoute un effort xhigh retenu : la session est autonome, et son effort est dans sa fiche de lancement, que
+ * le script passe à `claude --bg` ; rien à monter dans cette discussion (un worker de groupe ne passe plus par l'app,
+ * qui plafonnait la session à l'effort de la discussion).
+ */
+export const XHIGH_LAUNCH = (many: boolean): string =>
   `${many ? 'Une session lancée en xhigh' : 'Lancée en xhigh, la session'} est un worker autonome : son prompt le dit (point 3 ci-dessous). ` +
-  `Dans l'app Desktop, start_session ne donne jamais à une session un effort plus haut que celui de cette discussion${current ? ` (son effort relevé à l'écriture de cette demande : ${current} ; je l'ai peut-être monté depuis, avant Entrée)` : ''} : si le tien est sous xhigh, arrête-toi avant de lancer et demande-moi de passer cette discussion en xhigh, puis seulement lance ; claude --bg --effort xhigh, dans le CLI, n'a pas ce plafond. ` +
-  `Une fois ${many ? 'une session xhigh lancée' : 'la session lancée'}, rappelle-moi en une ligne que je peux redescendre l'effort de cette discussion : sinon tu ferais le reste de la mission en xhigh.`
+  `Son effort part au lancement : --effort xhigh dans claude --bg, ${BY_CARD} ; rien à monter ici.`
 
 /**
  * Ce qu'ajoute le chemin Fable retenu : la session est un worker Fable et un worker autonome ; elle part
  * sur Opus avec son brief Fable (son appel `delegate` porte `"model": "fable"`), et son mod envoie chaque
- * requête de son fil principal sur Fable 5.2 high. Le modèle Opus s'écrit au lancement (`OPUS_APP_ID`,
- * `OPUS_CLI_ALIAS`) : sans lui, la session héritait de Fable après un `/model fable`, et son repli « Fable
- * indisponible » (le modèle de la session, en xhigh) restait sur Fable. Aucun effort à monter dans cette
- * discussion : le mod impose l'effort par requête, et l'app ne plafonne pas ce qu'il impose.
+ * requête de son fil principal sur Fable 5.2 high. Le modèle Opus s'écrit au lancement (`OPUS_CLI_ALIAS`) :
+ * sans lui, la session héritait de Fable après un `/model fable`, et son repli « Fable
+ * indisponible » (le modèle de la session, en xhigh) restait sur Fable. Le modèle Opus est dans la fiche de
+ * lancement du groupe, que le script passe. Aucun effort à monter dans cette discussion : le mod impose l'effort
+ * par requête.
  */
 export const FABLE_LAUNCH = (many: boolean): string =>
-  `${many ? 'Une session lancée sur Fable' : 'Lancée sur Fable, la session'} est un worker Fable et un worker autonome : son brief Fable, effort high ; elle part sur Opus, model "${OPUS_APP_ID}" dans start_session, --model ${OPUS_CLI_ALIAS} dans claude --bg, quel que soit le modèle de cette discussion ou du poste (son mod la passe ensuite sur Fable 5.2 high) ; rien à monter ici.`
+  `${many ? 'Une session lancée sur Fable' : 'Lancée sur Fable, la session'} est un worker Fable et un worker autonome : son brief Fable, effort high ; elle part sur Opus, --model ${OPUS_CLI_ALIAS} dans claude --bg, ${BY_CARD}, quel que soit le modèle de cette discussion ou du poste (son mod la passe ensuite sur Fable 5.2 high) ; rien à monter ici.`
 
 
 /**
- * Le modèle Sonnet d'un worker de groupe sans logique (option fusion), écrit une seule fois : l'id que prend
- * `model` de `start_session` dans l'app (un modèle de la même famille ou moins cher que celui de la
- * discussion ; un plus cher est ignoré) et l'alias de `--model` de `claude --bg`. À revoir à la sortie d'un
- * nouveau Sonnet : l'alias suit seul le dernier Sonnet, l'id non.
+ * Le modèle Sonnet d'un worker de groupe sans logique (option fusion), écrit une seule fois : l'alias de `--model`
+ * de `claude --bg`, que porte la fiche de lancement du groupe. L'alias suit seul le dernier Sonnet.
  */
-export const SONNET_APP_ID = 'claude-sonnet-5-5'
 export const SONNET_CLI_ALIAS = 'sonnet'
 
 /**
- * Le modèle Opus d'un worker de groupe qui ne part ni sur Sonnet ni sur Fable, écrit une seule fois, à côté de
- * Sonnet : l'id que prend `model` de `start_session` dans l'app et l'alias de `--model` de `claude --bg`. Écrit au
- * lancement, il fait partir le groupe sur Opus même quand Fable est devenu le modèle de la discussion ou le défaut
- * du poste (un `/model fable` tapé au cadrage). À revoir à la sortie d'un nouvel Opus : l'alias suit seul le dernier
- * Opus, l'id non.
+ * Le modèle Opus d'un worker, écrit une seule fois : l'alias de `--model` de `claude --bg`, que porte la fiche de
+ * lancement d'un groupe qui ne part pas sur Sonnet, et l'id que prend `model` de `start_session` dans l'app, pour
+ * les workers qui gardent cette voie (le diagnostic d'un bug, les améliorations d'une rétro). Écrit au lancement, il
+ * fait partir la session sur Opus même quand Fable est devenu le modèle de la discussion ou le défaut du poste (un
+ * `/model fable` tapé au cadrage). À revoir à la sortie d'un nouvel Opus : l'alias suit seul le dernier Opus, l'id non.
  */
 export const OPUS_APP_ID = 'claude-opus-5-5'
 export const OPUS_CLI_ALIAS = 'opus'
 
 /**
- * Comment lancer un groupe sans logique : Sonnet en high, dans l'app comme dans le CLI ; les autres groupes
+ * Comment lancer un groupe sans logique : Sonnet en high, par sa fiche de lancement ; les autres groupes
  * partent sur Opus (`OPUS_LAUNCH_FR`), comme un groupe qui porte un ticket de jugement. Dit seulement quand la
  * demande en porte un, et jamais sous un effort imposé.
  */
 export const SONNET_LAUNCH_FR =
-  `Un groupe annoncé « Sonnet high » part sur Sonnet : model "${SONNET_APP_ID}" et effort "high" dans start_session, --model ${SONNET_CLI_ALIAS} --effort high dans claude --bg ; les autres groupes partent sur Opus (un groupe qui porte un ticket de jugement ne va jamais à Sonnet). `
+  `Un groupe annoncé « Sonnet high » part sur Sonnet : --model ${SONNET_CLI_ALIAS} --effort high dans claude --bg, ${BY_CARD} ; les autres groupes partent sur Opus (un groupe qui porte un ticket de jugement ne va jamais à Sonnet). `
 
 /**
  * Comment lancer un groupe Opus : tout groupe qui n'est ni annoncé « Sonnet high » ni lancé par « ↗ Fable », en
- * mode auto comme hors auto, effort imposé (« ↗ xhigh ») compris, reçoit le modèle Opus, dans l'app comme dans le
- * CLI. Dit quand la demande porte un tel groupe ; jamais pour un worker Fable, dont `FABLE_LAUNCH` dit lui-même le modèle Opus.
+ * mode auto comme hors auto, effort imposé (« ↗ xhigh ») compris, reçoit le modèle Opus, par sa fiche de
+ * lancement. Dit quand la demande porte un tel groupe ; jamais pour un worker Fable, dont `FABLE_LAUNCH` dit lui-même le modèle Opus.
  */
 export const OPUS_LAUNCH_FR =
-  `Un groupe dont la ligne ne nomme pas un autre modèle part sur Opus, quel que soit le modèle de cette discussion ou du poste : model "${OPUS_APP_ID}" dans start_session, --model ${OPUS_CLI_ALIAS} dans claude --bg. `
+  `Un groupe dont la ligne ne nomme pas un autre modèle part sur Opus, quel que soit le modèle de cette discussion ou du poste : --model ${OPUS_CLI_ALIAS} dans claude --bg, ${BY_CARD}. `
 
 /**
  * Ce que dit la consigne d'effort, hors effort imposé : l'effort se lit sur la ligne du groupe
@@ -588,11 +608,11 @@ const CALCULATED_EFFORT = (many: boolean, effortFile: string): string =>
  * le suggère que pour relancer un ticket qui bute (section 11, « Ticket qui bute »). Imposé par un bouton (« ↗ xhigh », « ↗ Fable »), sans question. `quota` (`quotaText`, les fenêtres du
  * compte, pas la part de Fable) : cité avant un lancement en xhigh imposé ; null, rien n'en est dit.
  */
-export const GROUP_EFFORT = (many: boolean, imposed: ImposedEffort | undefined, current: string | undefined, effortFile: string, quota: string | null = null): string =>
+export const GROUP_EFFORT = (many: boolean, imposed: ImposedEffort | undefined, effortFile: string, quota: string | null = null): string =>
   imposed === 'fable'
     ? `Effort de ${many ? 'chaque session (<effort>)' : 'la session (<effort>)'} : high, pour le worker Fable (Fable 5.2 high, choisi par moi au tableau de bord ; ne me pose aucune question sur l'effort). ${FABLE_LAUNCH(many)}`
     : imposed
-      ? `Effort de ${many ? 'chaque session (<effort>)' : 'la session (<effort>)'} : ${imposed}, choisi par moi au tableau de bord ; ne me pose aucune question sur l'effort${quota ? ` ; en lançant, cite-moi en une ligne, sans attendre de réponse, ${QUOTA_NOTE(quota)}` : ''}. ${XHIGH_LAUNCH(many, current)}`
+      ? `Effort de ${many ? 'chaque session (<effort>)' : 'la session (<effort>)'} : ${imposed}, choisi par moi au tableau de bord ; ne me pose aucune question sur l'effort${quota ? ` ; en lançant, cite-moi en une ligne, sans attendre de réponse, ${QUOTA_NOTE(quota)}` : ''}. ${XHIGH_LAUNCH(many)}`
       : CALCULATED_EFFORT(many, effortFile) + 'Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable » le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »). '
 
 /**

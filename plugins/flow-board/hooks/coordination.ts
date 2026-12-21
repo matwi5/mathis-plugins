@@ -32,16 +32,25 @@ export const WAKE_TEXT = 'Le COO a mis ta mission à jour : relis le tableau de 
 export const DAY_WAKE_TEXT = 'Un groupe que ta mission attendait est terminé : relis le tableau de bord. Si ta mission est en auto, il envoie la suite de lui-même : ne lance rien toi-même.'
 
 /**
+ * Le texte du second réveil de jour : envoyé quand ce qui retenait une mission en auto dans une autre mission est
+ * levé sans que l'unité attendue soit finie (envoi annulé, tickets faits avant la fermeture du worker, groupe retiré
+ * du plan), ou par le COO quand une de ses écritures lève la dernière retenue d'une mission close ou archivée. Fixe,
+ * sans aucune valeur venue d'ailleurs ; différent du
+ * « terminé », comme l'a choisi le porteur.
+ */
+export const DAY_LIFT_TEXT = 'Ce qui retenait ta mission est levé : relis le tableau de bord'
+
+/**
  * La cible d'un réveil que Claude envoie lui-même par SendMessage (`wakeManager`, `wakeWaitingRun` de
  * `register.tsx`) : la ligne de ListAgents qui porte la référence relue (`ref`, repassée ici par `refOf` : hors
  * forme, elle compte comme absente), sous son « <nom> [ref] » tel que la liste l'affiche, puis, si aucune ligne
  * ne la porte (la discussion a redémarré sous une autre, que le mod ne peut pas savoir), la session au titre
- * neutralisé de la mission, jamais une dont le titre continue par « > » ; sans référence, ce titre seul. Le
+ * neutralisé de la mission, jamais une dont le titre continue par « · » ou « > » ; sans référence, ce titre seul. Le
  * dernier repli (aucune session ni par l'une ni par l'autre, ou l'envoi refusé) est celui de l'appelant.
  */
 export const wakeTarget = (to: { ref: string | null; title: string }): string => {
   const ref = refOf(to.ref)
-  const byTitle = `the session of ListAgents titled « ${neutralInPrompt(clip(to.title, 80))} » (never a session whose title starts with it followed by « > »)`
+  const byTitle = `the session of ListAgents titled « ${neutralInPrompt(clip(to.title, 80))} » (never a session whose title starts with it followed by « · » or « > »)`
   return ref !== null ? `the row of ListAgents whose [ref] is ${ref}, as that row's "<name> [ref]" exactly as listed; if no row of ListAgents carries that [ref] (its discussion restarted under another), to ${byTitle}` : byTitle
 }
 

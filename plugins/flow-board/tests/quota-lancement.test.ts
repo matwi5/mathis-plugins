@@ -151,8 +151,8 @@ test('la demande de lancement ne cite le quota que sous un xhigh imposé, sans q
 
 test('GROUP_EFFORT sans quota garde son texte d’avant', () => {
   for (const imposed of [undefined, 'xhigh', 'fable'] as const) {
-    expect(GROUP_EFFORT(false, imposed, 'high', 'P', null)).toBe(GROUP_EFFORT(false, imposed, 'high', 'P'))
-    expect(GROUP_EFFORT(false, imposed, 'high', 'P')).not.toContain('quota')
+    expect(GROUP_EFFORT(false, imposed, 'P', null)).toBe(GROUP_EFFORT(false, imposed, 'P'))
+    expect(GROUP_EFFORT(false, imposed, 'P')).not.toContain('quota')
   }
 })
 

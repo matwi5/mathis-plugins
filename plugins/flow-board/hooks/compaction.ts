@@ -114,7 +114,7 @@ export const compactionInstructions = (role: CompactionRole): string => {
       `- a reviewer report received or awaited before the compaction is reread with node <flow-board folder>/scripts/rapports-specialistes.mjs <transcript> --prefixe "<reviewer name>" (the flow-board folder: the parent of the folder of reference/procedure-groupe.md; the transcript: ${TRANSCRIPT_HINT}), and with the same command on the origin file when the transcript starts with a compaction (${ORIGIN_FILE_RULE}), never by searching the transcript by hand; without a sure name (a bug pass, which /code-review names itself), the same command without --prefixe lists them all;`,
       '- after the compaction, reload with ToolSearch, in one call (select:<names>), the deferred tools the session was using before calling any of them (SendMessage, TaskCreate, TaskUpdate, Monitor): their schemas do not survive it;',
       role.main ? `- the manager to report to: ${role.main};` : '- the reference of the manager to report to, as the brief gives it;',
-      '- the paths of the brief, of DECISIONS.md and of the procedure of a worker: its core, reference/procedure-groupe.md of flow-board, to reread after the compaction, and, once the last ticket is committed, reference/procedure-groupe-fin.md (group review, security review, report).',
+      '- the paths of the brief, of DECISIONS.md and of the procedure of a worker: its resume memo, reference/procedure-groupe-reprise.md of flow-board, to reread after the compaction, and, once the last ticket is committed, reference/procedure-groupe-fin.md (group review, security review, report).',
     ].join('\n')
   }
   const lines = [

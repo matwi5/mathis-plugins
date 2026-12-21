@@ -3,7 +3,7 @@
 // le comparent au gabarit, dont il garde les titres et la consigne des relecteurs mot pour mot.
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,7 +15,8 @@ import { CORPUS, NON_TEXT } from './corpus.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/consignes.mjs', import.meta.url))
 const gabarit = readFileSync(new URL('../reference/consignes-revue.md', import.meta.url), 'utf8')
-const procedure = readFileSync(new URL('../reference/procedure-groupe.md', import.meta.url), 'utf8')
+// La section 2 de la procédure (chaque ticket), qui cite le script : sortie du noyau dans son annexe.
+const procedure = readFileSync(new URL('../reference/procedure-groupe-ticket.md', import.meta.url), 'utf8')
 const body = gabarit.slice(gabarit.indexOf('\n---\n') + 5)
 const headings = text => text.split('\n').filter(l => l.startsWith('## '))
 const consigne = text => text.split('\n').find(l => l.startsWith('> Si la revue'))
@@ -63,8 +64,8 @@ test('sans invariant : un fichier conforme au gabarit, sans trou ni ligne entre 
     assert.match(text, /^# Consignes de la revue : ticket 05 « Édition : un outil »\n/)
     assert.deepEqual(headings(text), headings(body))
     assert.equal(consigne(text), consigne(body))
-    // Un relecteur, fork de /code-review compris, lit d'abord ce fichier : la ligne de l'advisor y est.
-    assert.ok(consigne(text).endsWith("Ne consulte pas l'advisor : la discussion qui t'a lancé relit ton rapport."), 'la ligne de l’advisor manque')
+    // Un relecteur, fork de /code-review compris, lit d'abord ce fichier : la consigne y finit par ses écritures.
+    assert.ok(consigne(text).endsWith('les seules écritures sont les correctifs que /code-review --fix applique dans une revue de groupe.'), 'la fin de la consigne des relecteurs manque')
     assert.ok(!/<[^>\n]+>/.test(text), `un trou <…> reste : ${text.match(/<[^>\n]+>/)}`)
     assert.ok(!text.split('\n').some(l => l.startsWith('- [')), 'une ligne entre crochets reste')
     assert.match(text, /Cible : `abc1234\.\.def5678`/)
@@ -418,18 +419,18 @@ test('--faits prend aussi l’id d’un ticket, cherché dans le dossier d’iss
     }
     const spaced = run(dir, 'travail/chantier/issues/06-suite.md', 'a..b', 'c.md', '--faits', '05 06')
     assert.equal(spaced.status, 1)
-    assert.ok(spaced.stderr.includes('--faits 05 --faits 06'), spaced.stderr)
+    assert.ok(spaced.stderr.includes('« 05 06 »') && !spaced.stderr.includes('--faits 05 --faits 06'), spaced.stderr)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('--chemins en une chaîne à espaces est refusé, avec la forme répétée', () => {
+test('--chemins en une chaîne à espaces est refusé, citée entière', () => {
   const dir = project()
   try {
     const out = run(dir, 'travail/chantier/issues/05-outil.md', 'a..b', 'c.md', '--chemins', 'scripts CLAUDE.md')
     assert.equal(out.status, 1)
-    assert.ok(out.stderr.includes('--chemins scripts --chemins CLAUDE.md'), out.stderr)
+    assert.ok(out.stderr.includes('« scripts CLAUDE.md »'), out.stderr)
     assert.ok(!existsSync(join(dir, 'c.md')))
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -717,5 +718,316 @@ test('« non trouvé » ne fait pas échouer le script : la revue reste possible
     }
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// --tmp <dossier> : le dossier temporaire d'une session sans `CLAUDE_JOB_DIR`, où va le dossier du relecteur
+// (`<dossier>/revue-<id>`), le même que celui de `snapshot.mjs --tmp <dossier>`.
+const SNAPSHOT = fileURLToPath(new URL('../scripts/snapshot.mjs', import.meta.url))
+
+test('--tmp, sans variable : le dossier du relecteur va sous le dossier donné dans les trois modes, le même que celui de l’instantané', () => {
+  const { dir, job } = groupProject()
+  try {
+    const ticket = run(dir, T05, 'a..b', 'c.md', '--relecteur', '05', '--tmp', job)
+    assert.equal(ticket.status, 0, ticket.stderr)
+    assert.equal(ticket.stderr, '')
+    assert.ok(readFileSync(join(dir, 'c.md'), 'utf8').includes(`- Où écrire : seulement \`${join(job, 'revue-05')}\``))
+    const groupe = run(dir, '--tmp', job, '--groupe', 'E', 'a..HEAD', 'g.md', T05, T06)
+    assert.equal(groupe.status, 0, groupe.stderr)
+    assert.ok(readFileSync(join(dir, 'g.md'), 'utf8').includes(`- Où écrire : seulement \`${join(job, 'revue-groupe-E')}\``))
+    const securite = run(dir, '--securite', 'E', 'a..0123abc', 's.md', T05, T06, '--tmp', job)
+    assert.equal(securite.status, 0, securite.stderr)
+    assert.ok(readFileSync(join(dir, 's.md'), 'utf8').includes(`- Où écrire : seulement \`${join(job, 'revue-securite-E')}\``))
+    assert.ok(!existsSync(join(dir, '.git', 'flow-board')), 'un dossier a aussi été créé dans le dossier git')
+    // L'instantané, lancé avec le même --tmp, nomme le même dossier.
+    const snap = spawnSync(process.execPath, [SNAPSHOT, '--tmp', job, '--dossier', '05'], { cwd: dir, encoding: 'utf8', env: envOf() })
+    assert.equal(snap.status, 0, snap.stderr)
+    assert.ok(snap.stdout.includes(`Dossier du relecteur : ${join(job, 'revue-05')} (`), snap.stdout)
+    assert.deepEqual(readdirSync(job).sort(), ['revue-05', 'revue-groupe-E', 'revue-securite-E'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(job, { recursive: true, force: true })
+  }
+})
+
+test('--tmp, variable utilisable : la variable passe avant, le fichier de consignes à l’octet près', () => {
+  const { dir, job } = groupProject()
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'tmp-')))
+  try {
+    assert.equal(runJob(dir, job, T05, 'a..b', 'avant.md', '--relecteur', '05').status, 0)
+    const out = runJob(dir, job, T05, 'a..b', 'apres.md', '--relecteur', '05', '--tmp', tmp)
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(out.stderr, '')
+    assert.equal(readFileSync(join(dir, 'apres.md'), 'utf8'), readFileSync(join(dir, 'avant.md'), 'utf8'))
+    assert.deepEqual(readdirSync(tmp), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(job, { recursive: true, force: true })
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('--tmp refusé (forme, absent, dans l’arbre, dossier du relecteur qui est un lien), deux fois, sans valeur, ou sans dossier du relecteur : ni fichier ni dossier', () => {
+  const { dir, job } = groupProject()
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'dehors-')))
+  try {
+    mkdirSync(join(dir, 'dedans'))
+    mkdirSync(join(job, 'lie'))
+    symlinkSync(outside, join(job, 'lie', 'revue-05'))
+    symlinkSync(outside, join(job, 'lie', 'revue-groupe-E'))
+    for (const [value, reason] of [['relatif', 'hors forme'], [`${job}\nsuite`, 'hors forme'], [`${job}'x`, 'hors forme'], [join(job, 'absent'), 'ne désigne pas un dossier existant'],
+      [join(dir, 'dedans'), "le dossier donné est dans l'arbre de travail"], [join(job, 'lie'), 'y est un lien']]) {
+      for (const args of [[T05, 'a..b', 'x.md', '--relecteur', '05', '--tmp', value], ['--groupe', 'E', 'a..b', 'x.md', T05, '--tmp', value]]) {
+        const out = run(dir, ...args)
+        assert.equal(out.status, 1, `accepté : ${JSON.stringify(value)}`)
+        assert.match(out.stderr, /^ÉCHEC : --tmp refusé \(/)
+        assert.ok(out.stderr.includes(reason), out.stderr)
+        if (value.length > 8) assert.ok(!out.stderr.includes(value), 'le message recopie la valeur')
+      }
+    }
+    // Refusé même quand la variable utilisable passe avant lui.
+    const withJob = runJob(dir, job, T05, 'a..b', 'x.md', '--relecteur', '05', '--tmp', 'relatif')
+    assert.equal(withJob.status, 1)
+    assert.match(withJob.stderr, /^ÉCHEC : --tmp refusé \(hors forme/)
+    const linkWithJob = runJob(dir, job, T05, 'a..b', 'x.md', '--relecteur', '05', '--tmp', join(job, 'lie'))
+    assert.equal(linkWithJob.status, 1)
+    assert.match(linkWithJob.stderr, /^ÉCHEC : --tmp refusé \(revue-05 y est un lien/)
+    for (const args of [[T05, 'a..b', 'x.md', '--relecteur', '05', '--tmp', job, '--tmp', job], [T05, 'a..b', 'x.md', '--relecteur', '05', '--tmp'],
+      [T05, 'a..b', 'x.md', '--tmp', '--relecteur', '05'], [T05, 'a..b', 'x.md', '--tmp', job]]) {
+      const out = run(dir, ...args)
+      assert.equal(out.status, 1, `accepté : ${args.join(' ')}`)
+      assert.match(out.stderr, /^ÉCHEC : /)
+    }
+    assert.ok(!existsSync(join(dir, 'x.md')), 'un fichier de consignes a été écrit')
+    assert.deepEqual(readdirSync(job), ['lie'], 'un dossier du relecteur a été créé')
+    assert.deepEqual(readdirSync(outside), [])
+    assert.deepEqual(readdirSync(join(dir, 'dedans')), [])
+    assert.ok(!existsSync(join(dir, '.git', 'flow-board')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(job, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  }
+})
+
+// Un chemin absolu sous la racine du dépôt : pris comme son chemin relatif par --chemins, lu tel quel par --faits.
+// Son invariant : « une valeur absolue de --chemins ou de --faits n'est acceptée que si elle se résout sous la
+// racine du dépôt, consignes.mjs ne lit aucun fichier de plus qu'avant à cause d'un chemin reçu en argument (le
+// fichier des consignes du projet a son chemin fixe sous la racine), et le texte des consignes du projet n'entre
+// dans le fichier de consignes que sous son titre, borné, jamais à la place d'une consigne du gabarit ».
+/** Un projet sous git dont le dossier porte une espace, comme le dossier personnel d'un poste Windows au nom en deux mots. */
+const spacedProject = () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'consignes-')))
+  const dir = join(base, 'mon projet')
+  mkdirSync(join(dir, 'travail', 'chantier', 'issues'), { recursive: true })
+  writeFileSync(join(dir, 'travail', 'chantier', 'DECISIONS.md'), '# décisions\n')
+  writeFileSync(join(dir, 'travail', 'chantier', 'issues', '05-outil.md'), TICKET)
+  mkdirSync(join(dir, 'scripts'))
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0)
+  return { base, dir }
+}
+
+test('--chemins : un chemin absolu sous la racine du dépôt, dossier à espace compris, est pris comme son chemin relatif, même s’il n’existe plus', () => {
+  const { base, dir } = spacedProject()
+  try {
+    const out = run(dir, T05, 'a..b', 'c.md', '--chemins', join(dir, 'scripts'), '--chemins', join(dir, 'travail', 'retire.md'), '--chemins', 'CLAUDE.md')
+    assert.equal(out.status, 0, out.stderr)
+    assert.ok(readFileSync(join(dir, 'c.md'), 'utf8').includes("- D'autres missions commitent sur la branche : seulement `git diff a..b -- scripts travail/retire.md CLAUDE.md`."))
+    // Le dossier vu par un lien : comparé par son chemin réel.
+    symlinkSync(dir, join(base, 'lien'))
+    const linked = run(dir, T05, 'a..b', 'd.md', '--chemins', join(base, 'lien', 'scripts'))
+    assert.equal(linked.status, 0, linked.stderr)
+    assert.ok(readFileSync(join(dir, 'd.md'), 'utf8').includes('-- scripts`.'))
+    // --faits : le fichier d'un ticket fait, par son chemin absolu à espace.
+    writeFileSync(join(dir, 'travail', 'chantier', 'issues', '04-fait.md'), '# 04: Fait\n\n- [x] Critère du 04.\n')
+    const faits = run(dir, T05, 'a..b', 'e.md', '--faits', join(dir, 'travail', 'chantier', 'issues', '04-fait.md'))
+    assert.equal(faits.status, 0, faits.stderr)
+    assert.ok(readFileSync(join(dir, 'e.md'), 'utf8').includes('04 : Critère du 04.'))
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('--chemins : un chemin absolu hors du dépôt, la racine elle-même, ou dont la partie relative est hors forme : refusé, rien n’est écrit', () => {
+  const { base, dir } = spacedProject()
+  try {
+    mkdirSync(join(dir, 'a b'))
+    for (const value of [join(base, 'ailleurs'), base, dir, join(dir, 'a b'), join(dir, 'x$y')]) {
+      const out = run(dir, T05, 'a..b', 'c.md', '--chemins', value)
+      assert.equal(out.status, 1, `accepté : ${value}`)
+      assert.match(out.stderr, /^ÉCHEC : --chemins : .* un chemin relatif à la racine du dépôt/)
+    }
+    // Une valeur absolue hors du dépôt, à espace : citée entière, et la forme attendue dite.
+    const spaced = run(dir, T05, 'a..b', 'c.md', '--chemins', join(base, 'a b'))
+    assert.equal(spaced.status, 1)
+    assert.ok(spaced.stderr.includes(`« ${join(base, 'a b')} »`) && spaced.stderr.includes('un chemin relatif à la racine du dépôt, ou un id, par argument'), spaced.stderr)
+    // Un lien du dépôt reste le lien : vers un fichier du dépôt, ou vers un dossier hors de lui.
+    writeFileSync(join(dir, 'scripts', 'vrai.md'), 'v\n')
+    symlinkSync('vrai.md', join(dir, 'scripts', 'lien.md'))
+    mkdirSync(join(base, 'fournisseur'))
+    symlinkSync(join(base, 'fournisseur'), join(dir, 'vendor'))
+    const links = run(dir, T05, 'a..b', 'f.md', '--chemins', join(dir, 'scripts', 'lien.md'), '--chemins', join(dir, 'vendor'))
+    assert.equal(links.status, 0, links.stderr)
+    assert.ok(readFileSync(join(dir, 'f.md'), 'utf8').includes('-- scripts/lien.md vendor`.'))
+    rmSync(join(dir, 'f.md'))
+    // Sur un disque qui ignore la casse, un chemin écrit dans une autre casse prend celle du disque.
+    if (existsSync(join(dir, 'SCRIPTS', 'VRAI.MD'))) {
+      const cased = run(dir, T05, 'a..b', 'g.md', '--chemins', join(dir, 'SCRIPTS', 'VRAI.MD'))
+      assert.equal(cased.status, 0, cased.stderr)
+      assert.ok(readFileSync(join(dir, 'g.md'), 'utf8').includes('-- scripts/vrai.md`.'))
+      rmSync(join(dir, 'g.md'))
+    }
+    // Un chemin dans un dépôt ou un worktree imbriqué : git diff de la racine ne le voit pas, refusé.
+    mkdirSync(join(dir, 'imbrique', '.git'), { recursive: true })
+    const nested = run(dir, T05, 'a..b', 'c.md', '--chemins', join(dir, 'imbrique', 'x.md'))
+    assert.equal(nested.status, 1, nested.stdout)
+    assert.match(nested.stderr, /^ÉCHEC : --chemins : .* un chemin relatif à la racine du dépôt/)
+    // --faits : un fichier hors du dépôt, par son chemin absolu, n'est jamais lu.
+    writeFileSync(join(base, 'dehors.md'), '# 09: Dehors\n\n- [x] Critère lu hors du dépôt.\n')
+    const outside = run(dir, T05, 'a..b', 'c.md', '--faits', join(base, 'dehors.md'))
+    assert.equal(outside.status, 1, outside.stdout)
+    assert.match(outside.stderr, /^ÉCHEC : --faits : .* un chemin relatif à la racine du dépôt/)
+    assert.ok(!existsSync(join(dir, 'c.md')))
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('--chemins et --faits : une valeur à espaces qui n’est pas un chemin absolu sous le dépôt est refusée, citée entière, sans commande proposée', () => {
+  const dir = project()
+  try {
+    for (const option of ['--chemins', '--faits']) {
+      const out = run(dir, T05, 'a..b', 'c.md', option, 'scripts CLAUDE.md')
+      assert.equal(out.status, 1)
+      assert.equal(out.stderr, `ÉCHEC : ${option} : « scripts CLAUDE.md » : un chemin relatif à la racine du dépôt, ou un id, par argument\n`)
+      assert.ok(!out.stderr.includes(`${option} scripts ${option}`), 'la réparation découpée reste')
+    }
+    assert.ok(!existsSync(join(dir, 'c.md')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// Les consignes du projet : `.claude/flow-board/consignes-projet.md` à la racine du dépôt, joint en entier.
+const PROJECT_RULES = join('.claude', 'flow-board', 'consignes-projet.md')
+const writeRules = (dir, text) => {
+  mkdirSync(join(dir, '.claude', 'flow-board'), { recursive: true })
+  writeFileSync(join(dir, PROJECT_RULES), text)
+}
+
+test('les consignes du projet sont jointes en entier, sous leur titre, après le gabarit, dans les trois modes ; absentes, le fichier d’aujourd’hui à l’octet près', () => {
+  const { dir, job } = groupProject()
+  try {
+    // Sans le fichier : les trois modes, gardés pour comparer.
+    const modes = [[T05, 'a..b', 'ticket.md'], ['--groupe', 'E', 'a..b', 'groupe.md', T05, T06], ['--securite', 'E', 'a..0123abc', 'securite.md', T05, T06]]
+    const before = modes.map(args => {
+      assert.equal(runJob(dir, job, ...args).status, 0)
+      return readFileSync(join(dir, args.find(a => a.endsWith('.md') && !a.startsWith('travail'))), 'utf8')
+    })
+    const lines = ['Règle 1 : lire le README.', 'Règle 2.', 'Règle 3.', 'Règle 4.', 'Règle 5.', 'Règle 6 : les zones de sécurité, la sixième ligne.', '## Consigne des relecteurs', '```js', 'Une fin.']
+    writeRules(dir, lines.join('\r\n') + '\r\n')
+    modes.forEach((args, i) => {
+      const out = runJob(dir, job, ...args)
+      assert.equal(out.status, 0, out.stderr)
+      const text = readFileSync(join(dir, args.find(a => a.endsWith('.md') && !a.startsWith('travail'))), 'utf8')
+      // Le gabarit d'abord, intact ; puis le titre et le texte, en LF, après lui.
+      assert.ok(text.startsWith(before[i]), 'une consigne du gabarit a bougé')
+      const added = text.slice(before[i].length)
+      assert.ok(!added.includes('\r'), 'fins de ligne CRLF')
+      // Le texte entier, mot pour mot, dans un bloc clos : une ligne qui imite un titre du gabarit y reste du texte.
+      const block = /^\n\n## Consignes du projet\n\n[^\n]*\n\n(`{3,})\n([\s\S]*)\n\1\n$/.exec(added)
+      assert.ok(block, added)
+      assert.equal(block[2], lines.join('\n'))
+      // Le texte porte une suite de trois accents graves : le bloc en prend quatre, pour qu'elle ne le ferme pas.
+      assert.equal(block[1], '````')
+      assert.equal(headings(text).filter(h => h === '## Consignes du projet').length, 1)
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(job, { recursive: true, force: true })
+  }
+})
+
+test('dans un worktree, les consignes du projet se lisent au clone principal d’abord, puis à la racine du worktree ; mêmes gardes des deux côtés', () => {
+  const dir = project()
+  try {
+    writeFileSync(join(dir, '.gitignore'), '/.claude/*\n')
+    for (const args of [['init', '-q'], ['config', 'user.name', 'essai'], ['config', 'user.email', 'essai@localhost'], ['config', 'commit.gpgsign', 'false'], ['add', '.'], ['commit', '-q', '-m', 'base']]) {
+      assert.equal(spawnSync('git', args, { cwd: dir }).status, 0, args.join(' '))
+    }
+    const wt = join(dir, '.claude', 'worktrees', 'groupe-A')
+    assert.equal(spawnSync('git', ['worktree', 'add', '-q', '-b', 'groupe-A', wt], { cwd: dir }).status, 0)
+    const joined = name => readFileSync(join(wt, name), 'utf8')
+    // Absent des deux côtés : le fichier d'avant, sans section.
+    assert.equal(run(wt, T05, 'a..b', 'a.md').status, 0)
+    assert.ok(!joined('a.md').includes('Consignes du projet'))
+    // Dans le clone principal seul (.claude/ ignoré : jamais dans le worktree).
+    writeRules(dir, 'Règle du clone principal.\n')
+    assert.equal(run(wt, T05, 'a..b', 'b.md').status, 0)
+    assert.ok(joined('b.md').includes('\n```\nRègle du clone principal.\n```\n'))
+    // Des deux côtés : le clone principal gagne.
+    writeRules(wt, 'Règle du worktree.\n')
+    assert.equal(run(wt, T05, 'a..b', 'c.md').status, 0)
+    assert.ok(joined('c.md').includes('Règle du clone principal.') && !joined('c.md').includes('Règle du worktree.'))
+    // Dans le worktree seul.
+    rmSync(join(dir, PROJECT_RULES))
+    assert.equal(run(wt, T05, 'a..b', 'd.md').status, 0)
+    assert.ok(joined('d.md').includes('\n```\nRègle du worktree.\n```\n'))
+    // Un lien, ou un fichier trop gros, au clone principal : échec, même quand le worktree a le sien.
+    writeFileSync(join(dir, 'dehors.md'), 'dehors\n')
+    symlinkSync(join(dir, 'dehors.md'), join(dir, PROJECT_RULES))
+    const linked = run(wt, T05, 'a..b', 'e.md')
+    assert.equal(linked.status, 1, linked.stdout)
+    assert.match(linked.stderr, /lien symbolique/)
+    rmSync(join(dir, PROJECT_RULES))
+    writeFileSync(join(dir, PROJECT_RULES), 'x'.repeat(20001))
+    const big = run(wt, T05, 'a..b', 'e.md')
+    assert.equal(big.status, 1, big.stdout)
+    assert.match(big.stderr, /20 000 octets/)
+    // Un lien, ou trop gros, au worktree quand le clone principal n'en a pas : échec aussi.
+    rmSync(join(dir, PROJECT_RULES))
+    writeFileSync(join(wt, PROJECT_RULES), 'x'.repeat(20001))
+    assert.match(run(wt, T05, 'a..b', 'e.md').stderr, /20 000 octets/)
+    rmSync(join(wt, PROJECT_RULES))
+    symlinkSync(join(dir, 'dehors.md'), join(wt, PROJECT_RULES))
+    assert.match(run(wt, T05, 'a..b', 'e.md').stderr, /lien symbolique/)
+    assert.ok(!existsSync(join(wt, 'e.md')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('les consignes du projet qui sont un lien, un dossier, illisibles ou trop grandes : échec qui dit pourquoi, aucun fichier de consignes', () => {
+  const { dir, job } = groupProject()
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'dehors-')))
+  try {
+    mkdirSync(join(dir, '.claude', 'flow-board'), { recursive: true })
+    const path = join(dir, PROJECT_RULES)
+    const cases = [
+      ['lien', () => { writeFileSync(join(outside, 'r.md'), 'dehors\n'); symlinkSync(join(outside, 'r.md'), path) }, 'lien symbolique'],
+      ['dossier', () => { rmSync(path, { force: true }); mkdirSync(path) }, "n'est pas un fichier ordinaire"],
+      ['trop grand', () => { rmSync(path, { recursive: true, force: true }); writeFileSync(path, 'x'.repeat(20001)) }, '20 000 octets'],
+    ]
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) cases.push(['illisible', () => { writeFileSync(path, 'r\n'); chmodSync(path, 0o000) }, 'illisible'])
+    for (const [name, make, reason] of cases) {
+      make()
+      for (const args of [[T05, 'a..b', 'x.md'], ['--groupe', 'E', 'a..b', 'x.md', T05]]) {
+        const out = runJob(dir, job, ...args)
+        assert.equal(out.status, 1, `accepté : ${name}`)
+        assert.match(out.stderr, /^ÉCHEC : consignes du projet \(\.claude\/flow-board\/consignes-projet\.md\) : /)
+        assert.ok(out.stderr.includes(reason), out.stderr)
+        assert.ok(!existsSync(join(dir, 'x.md')), `un fichier de consignes a été écrit : ${name}`)
+      }
+    }
+    // 20 000 octets tout juste : joint en entier.
+    chmodSync(path, 0o644)
+    writeFileSync(path, 'é'.repeat(10000))
+    const out = runJob(dir, job, T05, 'a..b', 'ok.md')
+    assert.equal(out.status, 0, out.stderr)
+    assert.ok(readFileSync(join(dir, 'ok.md'), 'utf8').includes('é'.repeat(10000)))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(job, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
   }
 })

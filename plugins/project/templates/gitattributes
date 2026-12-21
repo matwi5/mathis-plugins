@@ -1,0 +1,12 @@
+# Fins de ligne du dépôt, les mêmes sur tous les postes : LF partout, CRLF pour les scripts de Windows, images et PDF en binaire.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary

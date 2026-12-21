@@ -3,6 +3,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { archiveAwaiting, archiveMarkOf, archiveRun, closeDelivered, emptyBoard, mergeBoards, newRun, paneArchiveMark, resumeRun, unarchiveRun } from '../hooks/model.ts'
+import { discussionsToClose } from '../hooks/discussions.ts'
 import type { Board, Run } from '../types'
 import { PANE, PLUGIN, TOOL, openCoo, settle, start, stored, world, writeBoard } from './monde-coordination.ts'
 
@@ -115,14 +116,26 @@ test('relue du fichier, une marque d’une autre valeur, d’un autre type, d’
   expect(archiveMarkOf(archived({ by: 'clic', at: Number.NaN }, Number.NaN))).toBeUndefined()
 })
 
+// Des ids de discussion en forme : des UUID de transcript, et un id `local_…` de l'app.
+const UUID_A = '0a1b2c3d-0000-4000-8000-00000000000a'
+const UUID_B = '0a1b2c3d-0000-4000-8000-00000000000b'
+const UUID_C = '0a1b2c3d-0000-4000-8000-00000000000c'
+const APP_ID = 'local_3f2a9c'
+
 test('« ▣ Archiver » : clic ailleurs ; rien dans la discussion où la mission est née ou qui la tient, ni sur un id illisible', () => {
-  const m = closed('M', { bornIn: 'session-A' })
-  expect(paneArchiveMark(boardOf([m], 'session-B'), m)).toBe('clic')
-  expect(paneArchiveMark(boardOf([m], 'session-A'), m)).toBeUndefined()
-  const owned = closed('N', { bornIn: 'session-C', owner: 'session-A' })
-  expect(paneArchiveMark(boardOf([owned], 'session-A'), owned)).toBeUndefined()
-  expect(paneArchiveMark(boardOf([owned], 'session-B'), owned)).toBe('clic')
-  for (const bad of ['', undefined, 42]) expect(paneArchiveMark({ ...boardOf([m]), session: bad } as unknown as Board, m)).toBeUndefined()
+  const m = closed('M', { bornIn: UUID_A })
+  expect(paneArchiveMark(boardOf([m], UUID_B), m)).toBe('clic')
+  expect(paneArchiveMark(boardOf([m], UUID_A), m)).toBeUndefined()
+  const owned = closed('N', { bornIn: UUID_C, owner: UUID_A })
+  expect(paneArchiveMark(boardOf([owned], UUID_A), owned)).toBeUndefined()
+  expect(paneArchiveMark(boardOf([owned], UUID_B), owned)).toBe('clic')
+  // Un id `local_…` de l'app : marque ailleurs, rien dans la discussion où la mission est née.
+  expect(paneArchiveMark(boardOf([m], APP_ID), m)).toBe('clic')
+  const bornInApp = closed('O', { bornIn: APP_ID })
+  expect(paneArchiveMark(boardOf([bornInApp], APP_ID), bornInApp)).toBeUndefined()
+  // Un id qui n'a pas la forme d'un id de session ne marque rien : l'id de repli tiré au hasard quand le moteur n'en
+  // donne pas (`local-` et un tiret), un nom quelconque, un UUID tronqué, un id `local_` suivi d'un signe hors forme.
+  for (const bad of ['', undefined, 42, 'local-k3j9x2qa', 'session-B', UUID_B.slice(0, -1), 'local_ab/cd']) expect(paneArchiveMark({ ...boardOf([m]), session: bad } as unknown as Board, m)).toBeUndefined()
 })
 
 test('archiveAwaiting passe le chemin de son appelant ; sans lui, aucune marque', () => {
@@ -138,8 +151,10 @@ test('archiveAwaiting passe le chemin de son appelant ; sans lui, aucune marque'
 test('monde · « ▣ Archiver » d’une mission née ailleurs pose « clic » ; celle née ici, rien ; le journal garde sa ligne', { timeoutMs: 20000 }, async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)
-  const elsewhere = closed('Née ailleurs', { bornIn: 'session-B' })
-  const here = closed('Née ici', { bornIn: 'session-A' })
+  // Cette discussion a un id en forme (un UUID de transcript) : le clic ailleurs se marque.
+  w.ids.now = UUID_A
+  const elsewhere = closed('Née ailleurs', { bornIn: UUID_B })
+  const here = closed('Née ici', { bornIn: UUID_A })
   writeBoard(w, b => ({ ...b, runs: [elsewhere, here] }))
   await start($)
   await settle(clock, 6)
@@ -159,10 +174,33 @@ test('monde · « ▣ Archiver » d’une mission née ailleurs pose « clic » 
   expect(a.log[0]!.text).toBe('Mission archivée')
 })
 
+test('monde · « ▣ Archiver » depuis une discussion dont l’id n’a pas la forme d’un id de session : archivage sans marque, aucune discussion à fermer', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on)
+  // L'id par défaut du faux moteur (`session-A`) n'a pas la forme d'un id de session, comme l'id de repli du mod.
+  const m = closed('Née ailleurs', { bornIn: UUID_B })
+  writeBoard(w, b => ({ ...b, runs: [m] }))
+  await start($)
+  await settle(clock, 6)
+  const view = await $.ui.mount(pane('a'))
+  await view.press({ key: 'tab-history' })
+  await view.press({ key: `archive-${m.id}` })
+  await view.unmount()
+  await settle(clock, 6)
+  const runs = stored(w).runs
+  const after = runs.find(r => r.id === m.id)!
+  expect(after.archivedAt).toBeDefined()
+  expect(after.archivedBy).toBeUndefined()
+  expect(archiveMarkOf(after)).toBeUndefined()
+  expect(discussionsToClose(runs, [], UUID_C)).toEqual([])
+})
+
 /** « ▣ Archiver » cliqué dans la discussion A sur une mission reprise dans B entre l'affichage et le clic. */
 const resumedElsewhere = async ($: any, on: any, born: (w: ReturnType<typeof world>) => string) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)
+  // Cette discussion a un id en forme : sans la reprise ailleurs, le clic poserait « clic ».
+  w.ids.now = UUID_A
   const m = closed('Reprise ailleurs', { bornIn: born(w) })
   writeBoard(w, b => ({ ...b, runs: [m] }))
   await start($)
@@ -180,7 +218,7 @@ const resumedElsewhere = async ($: any, on: any, born: (w: ReturnType<typeof wor
 }
 
 test('monde · « ▣ Archiver » sur une mission née ailleurs, reprise ailleurs depuis l’affichage : rien n’est archivé ni marqué', { timeoutMs: 20000 }, async ($, on) => {
-  await resumedElsewhere($, on, () => 'session-B')
+  await resumedElsewhere($, on, () => UUID_B)
 })
 
 test('monde · « ▣ Archiver » sur une mission née ici, reprise ailleurs depuis l’affichage : rien n’est archivé non plus', { timeoutMs: 20000 }, async ($, on) => {
@@ -191,8 +229,10 @@ test('monde · « ▣ Archiver » sur une mission née ici, reprise ailleurs dep
 test('monde · « ▣ Archiver » quand le fichier des missions ne se relit pas : archivage sans marque ; une reprise ailleurs que la copie d’ici ignorait l’emporte à la fusion', { timeoutMs: 20000 }, async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)
-  const m = closed('Reprise ailleurs', { bornIn: 'session-B' })
-  const n = closed('Close ailleurs', { bornIn: 'session-B' })
+  // Cette discussion a un id en forme : le fichier relu, le clic sur N poserait « clic ».
+  w.ids.now = UUID_A
+  const m = closed('Reprise ailleurs', { bornIn: UUID_B })
+  const n = closed('Close ailleurs', { bornIn: UUID_B })
   writeBoard(w, b => ({ ...b, runs: [m, n] }))
   await start($)
   await settle(clock, 6)

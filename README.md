@@ -20,7 +20,7 @@ Les mods (panneaux et bandeaux) demandent Claude Code 2.1.286 ou plus récent, 2
 | Plugin | Rôle | Entrées | Version |
 |---|---|---|---|
 | [`setup`](plugins/setup/README.md) | Installateur : choix, dépendances, prérequis, réglages, règles | `/setup:install` | 0.2.0 |
-| [`agents`](plugins/agents/README.md) | Spécialistes routés par coût : cartographie, recherche documentaire | `agents:explorer`, `agents:researcher` | 1.0.1 |
+| [`agents`](plugins/agents/README.md) | Spécialistes routés par coût : cartographie, recherche documentaire, avis en lecture seule | `agents:explorer`, `agents:researcher`, `agents:consultant` | 1.0.1 |
 | [`project`](plugins/project/README.md) | Convention de projet et commandes git que seul l'utilisateur lance | `/project:new`, `audit`, `commit`, `sync`, `push`, `pr`, `version` | 1.2.10 |
 | [`mattpocock-skills`](plugins/mattpocock-skills/README.md) | Copie figée des skills de Matt Pocock (MIT) : grilling, spec, tickets, TDD, revue | `/mattpocock-skills:*` | 1.3.1 |
 | [`flow-board`](plugins/flow-board/README.md) | Tableau de bord des missions mattpocock-skills : phases, tickets, revues, et onglet Agents (manager, workers, spécialistes en frise) | `/flow`, skill `compte-rendu` | 0.58.0 |
@@ -39,6 +39,7 @@ Chaque tâche déléguée part au modèle le moins cher qui la fait bien. Les mo
 |---|---|---|---|
 | `agents:explorer` | Cartographier le code, en lecture seule ; plusieurs en parallèle, un par domaine | Haiku | high |
 | `agents:researcher` | Chercher la documentation et répondre avec les sources | Sonnet | high |
+| `agents:consultant` | Rendre un avis en lecture seule avant qu'une discussion s'engage (texte soumis à l'accord, replan, décision prise seul) | Fable 5.2 | medium |
 | `general-purpose` | Une implémentation délimitée | Opus, passé à l'appel | medium ; high pour un bug difficile ou des tests qui échouent |
 | Revues de code et de sécurité | Dans un spécialiste dédié, petits diffs compris : modèle, effort, fichier de consignes et cible dans la section « Revues dans un spécialiste Opus, effort selon l'enjeu » de [`config/rules/agents.md`](config/rules/agents.md) et son détail, [`config/reference/revues.md`](config/reference/revues.md) | selon la règle | selon la règle |
 

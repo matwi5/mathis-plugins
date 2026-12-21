@@ -12,7 +12,7 @@ import type { AgentLane, AgentMark, AgentsWindow, RegistryAgent, SegmentKind, To
 
 /**
  * Les sortes de segments qui travaillent : réfléchir, rédiger, lancer un outil, attendre un
- * spécialiste ou une tâche de fond, consulter l'advisor. Elles seules empêchent une pause de se
+ * spécialiste ou une tâche de fond, attendre la réponse de l'advisor. Elles seules empêchent une pause de se
  * compresser ; attendre la réponse de la personne n'en est pas.
  */
 export const WORKING_KINDS: ReadonlySet<SegmentKind> = new Set<SegmentKind>(['think', 'write', 'tool', 'waitAgent', 'waitBg', 'waitAdvisor'])

@@ -4,6 +4,17 @@ Les versions suivent celles de l'amont ([mattpocock/skills](https://github.com/m
 
 ---
 
+## 1.3.1-mathis.16 — 2026-12-21
+
+### Ajouté
+- **`grilling`** : le rapport d'un sous-agent est noté sans redonner le tour de questions, et chaque question demande sa propre réponse.
+- **Rétro du mainteneur** : les pistes pour mathis-plugins se classent à part.
+
+### Corrigé
+- Les règles des tickets restent ensemble, et l'appel de dépôt de la rétro se rejoue ; constats de revue sur les textes des skills.
+
+---
+
 ## 1.3.1-mathis.15 — 2026-12-12
 
 ### Ajouté

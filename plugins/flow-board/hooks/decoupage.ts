@@ -7,14 +7,15 @@
 // relectures (`securityMethod`, `readingMethod`) changent, posés une fois par `setMethodPaths`.
 
 import type { FlowItem, FlowPhase, Relay, Run, SyncState, TicketGroup } from '../types'
-import { AUTONOMY_EXCEPT_EN, CODE_SKILLS, GROUP_REVIEW_SECURITY_LINE, INSTRUCTIONS_IN_PROMPT, LOT_ADVICE_RULE, LOT_EXCEPTIONS, LOT_SECTIONS, LOT_STEP_HINTS, NO_ADVISOR_LINE, NO_GIT_COPIES, NO_GIT_GROUP_FIXED_POINT, NO_GIT_LOT_FIXED_POINT, NO_GIT_TICKET_FIXED_POINT, NO_LOGIC_GROUP, REVIEWER_BRIEF, REVIEWER_NAMES, SECURITY_AREAS, SECURITY_CRITERIA, SECURITY_FIXES_PASS, SECURITY_OFF_BUGS_PASS, SENSITIVE_AREAS, SENSITIVE_NO_FIX, SKILLS, TICKET_FIXED_POINT, TRUST_COMMAND, EXPLORER_PITFALL, WRITER_CALLERS, hintOf, reviewInstructions, securityFixesPass, skillsWith } from './catalog.ts'
+import { AUTONOMY_EXCEPT_EN, CODE_SKILLS, GROUP_REVIEW_SECURITY_LINE, INSTRUCTIONS_IN_PROMPT, LOT_ADVICE_RULE, LOT_EXCEPTIONS, LOT_SECTIONS, LOT_STEP_HINTS, NO_GIT_COPIES, NO_GIT_GROUP_FIXED_POINT, NO_GIT_LOT_FIXED_POINT, NO_GIT_TICKET_FIXED_POINT, NO_LOGIC_GROUP, REVIEWER_BRIEF, REVIEWER_NAMES, SECURITY_AREAS, SECURITY_CRITERIA, SECURITY_FIXES_PASS, SECURITY_OFF_BUGS_PASS, SENSITIVE_AREAS, SENSITIVE_NO_FIX, SKILLS, TICKET_FIXED_POINT, TRUST_COMMAND, EXPLORER_PITFALL, WRITER_CALLERS, hintOf, reviewInstructions, securityFixesPass, skillsWith } from './catalog.ts'
 import { type GroupView, type InFlightElsewhere, commandText, isAutoOn, isBugPass, reportFactsBlock, syncAdvice } from './model.ts'
 import { holdsItemsSession } from './link.ts'
 import { type Effects, clip, currentPhase, isBeforeImplPhase, isJudgmentTicket, normRoot, shownGroupId } from './basics.ts'
 import type { SyncAdvice } from './model.ts'
-import { isGroupId, linkedPrefix, neutralInPrompt, neutralLine, shellQuote } from './closing.ts'
+import { isGroupId, legacyHead, linkedPrefix, neutralInPrompt, neutralLine, prefixWithoutSeparator, shellQuote, sisterRule, titleHead } from './closing.ts'
 import { type SecurityReview } from './security-setting.ts'
 import { OPUS_APP_ID, OPUS_CLI_ALIAS } from './effort.ts'
+import type { LaunchSetting } from './fiche-lancement.ts'
 import { AFTER_MERGE_FR, autoNote } from './auto-consignes.ts'
 import type { AutonomyCases } from './autonomy-setting.ts'
 
@@ -101,7 +102,7 @@ export const SENSITIVE_AREAS_FR = "confidentialité, suppression de données, ch
 const REVIEW_RULE_FR = 'règle des revues, config/rules/agents.md et son détail config/reference/revues.md, une fois installés'
 
 /** Un relecteur lancé par l'outil Agent reçoit le chemin de son fichier de consignes dans son prompt. */
-export const INSTRUCTIONS_IN_PROMPT_FR = `ses consignes dans un fichier dont le chemin va dans son prompt (${REVIEW_RULE_FR}), et dans son prompt la ligne « ${NO_ADVISOR_LINE} »`
+export const INSTRUCTIONS_IN_PROMPT_FR = `ses consignes dans un fichier dont le chemin va dans son prompt (${REVIEW_RULE_FR})`
 
 /**
  * La revue de sécurité d'un groupe dans son worker : un spécialiste relecteur au périmètre
@@ -663,6 +664,26 @@ export const SHORT_LAUNCH_FALLBACK =
 export const SHORT_LAUNCH_FOLLOW = 'Ici, le suivi, le retour, la vérification, la fusion et la fermeture : ceux de cette même demande entière, plus haut.'
 
 /**
+ * La voie du worker d'un groupe, qui ne passe jamais par l'app : le script de lancement, à son chemin posé et gardé
+ * (`script`), ou sans lui (`null`) la commande `claude --bg` directe, avec ce qui fait que le script ne sert pas
+ * (`cause` : son chemin ou celui d'un brief hors forme, `unsafe` ; un brief ou sa fiche pas écrit, `no-brief`), que
+ * `launchHow` dit par une phrase à lui : aucun texte libre n'entre par là dans la demande.
+ */
+export type GroupWay = { readonly script: string } | { readonly script: null; readonly cause: 'unsafe' | 'no-brief' }
+
+/** Pourquoi le script de lancement ne sert pas : son chemin, ou celui d'un brief, ne s'écrit pas tel quel dans une commande. */
+export const SCRIPT_UNSAFE_WHY =
+  "Le script de lancement de flow-board ne sert pas ici : son chemin ou celui d'un brief ne s'écrit pas sans guillemets (une espace ou un signe hors forme dans un dossier du poste), et flow-board n'approuve alors aucune commande : dis-le-moi en une ligne en lançant."
+
+/** Ce que le tableau de bord dit quand la demande de lancement d'un groupe prend `claude --bg` directement, pour un chemin hors forme. */
+export const DIRECT_LAUNCH_TOAST =
+  '◆ Lancement par claude --bg, sans le script de lancement : son chemin ou celui d’un brief ne s’écrit pas sans guillemets (une espace dans un dossier du poste) ; flow-board n’approuvera pas la commande.'
+
+/** Pourquoi le script de lancement ne sert pas : un brief ou sa fiche ne s'est pas écrit. */
+export const SCRIPT_NO_BRIEF_WHY =
+  "Le script de lancement de flow-board ne sert pas ici : il lui faut le brief et la fiche que flow-board écrit, et l'un d'eux ne s'est pas écrit (la raison est plus bas)."
+
+/**
  * Comment lancer un worker, dans l'app Desktop comme dans le CLI. Claude choisit selon ses
  * outils, pas selon la surface : une session du CLI ouverte dans VS Code n'a pas `start_session`
  * non plus. La fille finit par un SendMessage, qui réveille le manager même
@@ -675,9 +696,12 @@ export const SHORT_LAUNCH_FOLLOW = 'Ici, le suivi, le retour, la vérification, 
  * groupes, dont la demande dit le modèle à part). Le titre et le worktree de la commande du CLI sont cités
  * pour le shell ; le `branch_name` de l'app est un texte, pas une commande. `ref` : la référence « [ref] » de cette
  * discussion que ce processus a écrite à côté du relais (`refOf` l'a bornée) ; la demande la donne au lieu de faire
- * rappeler ListAgents. Sans elle, le texte d'avant, à l'octet près.
+ * rappeler ListAgents. Sans elle, le texte d'avant, à l'octet près. `way` : la voie du worker d'un groupe
+ * (`GroupWay`), qui ne passe jamais par l'app : la commande du script de lancement quand les briefs sont écrits
+ * (`brief`) et que le script sert, sinon la commande `claude --bg` directe, avec la raison ; sans `way` (un bug,
+ * les améliorations d'une rétro), les deux voies d'avant, à l'octet près.
  */
-export const launchHow = (o: { many: boolean; isRepo: boolean; ownFolder: boolean; title: string; worktree: string; effort?: string; isOpus?: boolean; trustInProcedure?: boolean; brief?: boolean; ref?: string | null }): string => {
+export const launchHow = (o: { many: boolean; isRepo: boolean; ownFolder: boolean; title: string; oldHead?: string; worktree: string; effort?: string; isOpus?: boolean; trustInProcedure?: boolean; brief?: boolean; ref?: string | null; way?: GroupWay }): string => {
   const each = o.many ? 'chaque session' : 'la session'
   const desktopEffort = `${o.isOpus ? `, model "${OPUS_APP_ID}"` : ''}${o.effort ? ', effort "<effort>"' : ''}`
   const cliEffort = `${o.isOpus ? ` --model ${OPUS_CLI_ALIAS}` : ''}${o.effort ? ' --effort <effort>' : ''}`
@@ -697,9 +721,66 @@ export const launchHow = (o: { many: boolean; isRepo: boolean; ownFolder: boolea
     : `Dans le CLI (pas de start_session) : appelle d'abord ListAgents pour lire le nom de cette discussion et sa référence entre crochets (« This session is <nom> [<ref>] »), `
   const permission = `ajoute --permission-mode au mode de cette discussion si tu le connais : sinon, ses messages attendraient mon accord. `
   const trust = `claude --bg affiche « backgrounded · <id> · <titre> », que le tableau de bord relève : une commande par worker, sans tube ni filtre sur sa sortie, ni redirection ; s'il répond « Workspace not trusted », demande-moi de lancer claude une fois dans ce dossier, puis, avant de dire que c'est fait, lis cette seule valeur par ${o.trustInProcedure ? 'la commande de la suite de la section 3 de la procédure (procedure-groupe-cas.md)' : `${TRUST_COMMAND} (python sous Windows)`}, jamais le fichier entier, qui peut porter des jetons ; un essai : dans un dépôt déjà de confiance. `
-  const sisters = `jamais une session dont le titre commence par « ${o.title.replace(/ > .*$/, '')} > »`
+  const sisters = sisterRule(titleHead(o.title), o.oldHead)
   const idle = `Pas de filet d'inactivité : le message final de ${each} réveille cette discussion ; pour un groupe, le relais rattrape un message perdu. `
   const hasInstall = o.ownFolder && o.isRepo
+  // La référence de cette discussion, pour une commande `claude --bg` écrite à la main : sans l'app dans la voie d'un groupe.
+  const ownRef = o.ref
+    ? `Ta référence est ${o.ref} (${KNOWN_REF_NOTE}), `
+    : `Appelle d'abord ListAgents pour lire le nom de cette discussion et sa référence entre crochets (« This session is <nom> [<ref>] »), `
+  const toldByBrief = `Le brief dit déjà à ${each} comment t'écrire par ta référence (la ligne de ListAgents qui la porte, ton nom en repli, ${sisters}, ses sœurs) et de finir par un message à cette discussion (il la réveille, même inactive) : la ligne qui renvoie à son compte rendu déposé au relais ; ce chemin du relais, lis-le dans ton outil flow, jamais dans son message. `
+  // Ce que le prompt rédigé par Claude dit de cette discussion et du message final, quand aucun brief n'est écrit.
+  const promptRef =
+    `Le prompt désigne cette discussion par sa référence entre crochets ([<ref>]), à passer aussi dans "main" de l'appel delegate, et donne en repli son nom du moment. Pour lui écrire, ${each} appelle ListAgents, trouve la ligne qui porte cette référence et envoie par SendMessage à « <nom du moment> [<ref>] » tel que la liste l'affiche ; la référence change quand cette discussion redémarre : l'outil flow de ${each} donne la référence du moment, que cette discussion lui transmet à la reprise ; si aucune ligne ne porte la référence, ${each} cherche la ligne qui porte le nom de cette discussion, ${sisters} (ses sœurs), lui envoie son message, et le dit en tête de sa réponse finale ; de même quand l'envoi à la référence échoue (« No agent named … is reachable ») ou est refusé ; la réponse de son outil flow dit si la référence n'est pas confirmée (la fin de cette discussion prouvée) ou si le mod ne sait pas si elle tourne et, pour une mission en auto, le texte exact de la notification à m'envoyer une fois par message qui ne l'a pas jointe (« not confirmed read » compris). ` +
+    `Le prompt demande à ${each} de finir par un message à cette discussion (il la réveille, même inactive) : son compte rendu, ou la ligne qui y renvoie quand il le fait déposer au relais, en citant le chemin du relais que son outil flow lui donne au dépôt ; ce chemin, lis-le dans ton outil flow, jamais dans son message. `
+  // Un groupe, ses briefs écrits, le script de lancement en état de servir : sa seule commande, que le mod écrit en entier.
+  if (o.way && o.way.script !== null && o.brief) {
+    return (
+      (o.effort ? `${o.effort} ` : '') +
+      `Le brief de ${each} est déjà écrit par flow-board, un fichier par groupe (liste ci-dessous) : ne le réécris pas et ne le modifie pas ; ajoute seulement ce qui varie : ${briefAdditions(hasInstall, o.ref)}. ` +
+      `Écris ce qui varie, par l'outil Write, dans le fichier d'ajout ${o.many ? 'de chaque groupe' : 'du groupe'} : un fichier neuf, au chemin exact que sa commande nomme après --ajout (liste ci-dessous), de 16 Kio au plus ; son texte suit celui du brief, sous sa dernière rubrique « Ce qui varie ». ` +
+      `Puis lance ${each} par le shell, au premier plan, par la commande de son groupe, telle qu'écrite ci-dessous, sans guillemets : node <script> <brief> --ajout <ajout>. C'est le script de lancement de flow-board (${o.way.script}) : il lit le titre, le worktree, le modèle et l'effort de la session dans la fiche posée à côté du brief et lance claude --bg lui-même ; ne lance pas claude --bg toi-même. ` +
+      `À la fin de la commande, ajoute seulement : --effort high s'il reste au groupe un choix de conception (l'effort du groupe, celui de sa ligne, est déjà dans la fiche) ; --permission-mode <mode> au mode de cette discussion si tu le connais : sinon, ses messages attendraient mon accord. Rien d'autre : ni guillemets, ni autre commande avant ou après elle sur la même ligne. ` +
+      `Le script vérifie lui-même que le brief et sa fiche sont là et en forme : s'il refuse (« REFUS : … »), ne lance pas cette session autrement et dis-le-moi (« Annuler » sur sa ligne au tableau de bord, puis un nouveau lancement écrit un nouveau brief). ` +
+      `Le script rend la sortie de claude --bg telle quelle : ` +
+      trust +
+      toldByBrief +
+      idle
+    )
+  }
+  // Un groupe sans le script (son chemin ou celui d'un brief n'est pas sûr, ou un brief ne s'est pas écrit) : la
+  // commande `claude --bg` directe, avec la raison ; jamais l'app.
+  if (o.way) {
+    const direct = `claude --bg -n ${shellQuote(o.title)}${cliEffort}${cliWhere}`
+    // Le script en état de servir mais aucun brief : c'est le brief qui manque.
+    const reason = o.way.script === null && o.way.cause === 'unsafe' ? SCRIPT_UNSAFE_WHY : SCRIPT_NO_BRIEF_WHY
+    if (o.brief) {
+      return (
+        (o.effort ? `${o.effort} ` : '') +
+        `Le brief de ${each} est déjà écrit par flow-board, un fichier par groupe (liste ci-dessous) : ne le réécris pas et ne le modifie pas ; ajoute seulement ce qui varie, sous sa dernière rubrique « Ce qui varie » : ${briefAdditions(hasInstall, o.ref)}. ` +
+        `Avant de lancer ${each}, vérifie que son brief est là et pas vide (test -s <brief>) : s'il manque, ne lance pas cette session et dis-le-moi (« Annuler » sur sa ligne au tableau de bord, puis un nouveau lancement écrit un nouveau brief). ` +
+        `${reason} ` +
+        `${ownRef}écris ce qui varie dans un fichier temporaire à toi (<ajout>), puis lance ${each} par le shell, au premier plan : test -s <brief> && ${direct} "$(cat <brief> '<ajout>')" (<brief> : le chemin du brief du groupe, entre apostrophes, tel qu'écrit ci-dessous ; une apostrophe du titre s'écrit '\\'') ; ` +
+        permission +
+        trust +
+        toldByBrief +
+        idle
+      )
+    }
+    return (
+      (o.effort ? `${o.effort} ` : '') +
+      `${reason} ` +
+      `${ownRef}puis lance ${each} par le shell : ${direct} "<prompt>" (une apostrophe du titre s'écrit '\\'') ; ` +
+      `le background en tête du prompt, le tout dans un fichier à toi passé par "$(cat <fichier>)". ` +
+      `Ajoute --permission-mode au mode de cette discussion si tu le connais : sinon, ses messages attendraient mon accord. ` +
+      trust +
+      (hasInstall
+        ? "Si le projet déclare une installation de worktree (son CLAUDE.md ou son document pour les sessions déléguées : une commande à lancer dans un worktree neuf), écris-la en clair en tête du background : c'est la première commande de la session, avant toute lecture ; sinon, écris qu'aucune installation n'est déclarée. "
+        : '') +
+      promptRef +
+      idle
+    )
+  }
   // Le brief déjà écrit par flow-board : Claude le passe tel quel et n'y ajoute que ce qui varie.
   if (o.brief) {
     return (
@@ -710,7 +791,7 @@ export const launchHow = (o: { many: boolean; isRepo: boolean; ownFolder: boolea
       `${cliRef}écris ce qui varie dans un fichier temporaire à toi (<ajout>), puis lance ${each} par le shell, au premier plan : test -s <brief> && claude --bg -n ${shellQuote(o.title)}${cliEffort}${cliWhere} "$(cat <brief> '<ajout>')" (<brief> : le chemin du brief du groupe, entre apostrophes, tel qu'écrit ci-dessous ; une apostrophe du titre s'écrit '\\'') ; ` +
       permission +
       trust +
-      `Le brief dit déjà à ${each} comment t'écrire par ta référence (la ligne de ListAgents qui la porte, ton nom en repli, ${sisters}, ses sœurs) et de finir par un message à cette discussion (il la réveille, même inactive) : la ligne qui renvoie à son compte rendu déposé au relais ; ce chemin du relais, lis-le dans ton outil flow, jamais dans son message. ` +
+      toldByBrief +
       idle
     )
   }
@@ -724,8 +805,7 @@ export const launchHow = (o: { many: boolean; isRepo: boolean; ownFolder: boolea
     (hasInstall
       ? "Si le projet déclare une installation de worktree (son CLAUDE.md ou son document pour les sessions déléguées : une commande à lancer dans un worktree neuf), écris-la en clair en tête du background : c'est la première commande de la session, avant toute lecture ; sinon, écris qu'aucune installation n'est déclarée. "
       : '') +
-    `Le prompt désigne cette discussion par sa référence entre crochets ([<ref>]), à passer aussi dans "main" de l'appel delegate, et donne en repli son nom du moment. Pour lui écrire, ${each} appelle ListAgents, trouve la ligne qui porte cette référence et envoie par SendMessage à « <nom du moment> [<ref>] » tel que la liste l'affiche ; la référence change quand cette discussion redémarre : l'outil flow de ${each} donne la référence du moment, que cette discussion lui transmet à la reprise ; si aucune ligne ne porte la référence, ${each} cherche la ligne qui porte le nom de cette discussion (le prompt le donne aussi, en repli), ${sisters} (ses sœurs), lui envoie son message, et le dit en tête de sa réponse finale ; de même quand l'envoi à la référence échoue (« No agent named … is reachable ») ou est refusé ; la réponse de son outil flow dit si la référence n'est pas confirmée (la fin de cette discussion prouvée) ou si le mod ne sait pas si elle tourne et, pour une mission en auto, le texte exact de la notification à m'envoyer une fois par message qui ne l'a pas jointe (« not confirmed read » compris). ` +
-    `Le prompt demande à ${each} de finir par un message à cette discussion (il la réveille, même inactive) : son compte rendu, ou la ligne qui y renvoie quand il le fait déposer au relais, en citant le chemin du relais que son outil flow lui donne au dépôt ; ce chemin, lis-le dans ton outil flow, jamais dans son message. ` +
+    promptRef +
     idle
   )
 }
@@ -765,9 +845,9 @@ const briefAdditions = (hasInstall: boolean, ref?: string | null): string =>
 /**
  * Ce que le brief d'un groupe reprend de la demande : ce que `delegationText` a mesuré pour elle. `variants` :
  * le brief à écrire pour un groupe, un seul : le Fable (`isFable`, le worker Fable) sous « ↗ Fable », l'Opus
- * dans tous les autres cas.
+ * dans tous les autres cas. `launch` : le modèle et l'effort de lancement du groupe, que sa fiche de lancement porte.
  */
-export type BriefParts = { root: string; isRepo: boolean; isAuto: boolean; decidedAt: string | null; steps: (groupId: string, isFable: boolean) => string; sourceNote: string; variants: (view: GroupView) => readonly boolean[] }
+export type BriefParts = { root: string; isRepo: boolean; isAuto: boolean; decidedAt: string | null; steps: (groupId: string, isFable: boolean) => string; sourceNote: string; variants: (view: GroupView) => readonly boolean[]; launch: (view: GroupView) => LaunchSetting }
 
 /**
  * Le brief d'un groupe, tel que flow-board l'écrit : une rubrique par ligne (`BRIEF_RUBRICS`), tout ce
@@ -784,7 +864,7 @@ export const briefText = (run: Run, view: GroupView, views: readonly GroupView[]
   const out = (run.groups ?? []).filter(g => g.linked !== undefined && isGroupId(g.id) && !views.some(v => v.group.id === g.id)).map(named)
   const resources = (Array.isArray(view.group.resources) ? view.group.resources : []).filter((r): r is string => typeof r === 'string' && r.trim() !== '').map(r => neutralInPrompt(r))
   const root = o.root ? neutralInPrompt(normRoot(o.root)) : ''
-  const sisters = linkedPrefix(run).replace(/ > .*$/, '')
+  const sisters = sisterRule(prefixWithoutSeparator(linkedPrefix(run)), legacyHead(run))
   const line = (rubric: (typeof BRIEF_RUBRICS)[number], text: string): string => `${rubric} — ${text}`
   return [
     line('Background', `tu es le worker${isFable ? ' Fable' : ''} du groupe ${named(view.group)} de la mission « ${neutralInPrompt(run.title)} »${o.isAuto ? ' (mode auto allumé)' : ''}, dans le projet ${root ? `${neutralInPrompt(projectName(o.root))} (${root})` : 'de ce dossier'} : son CLAUDE.md le décrit. Ce brief a été écrit par flow-board au lancement ; la discussion principale y ajoute ce qui varie, à la fin.`),
@@ -812,7 +892,7 @@ export const briefText = (run: Run, view: GroupView, views: readonly GroupView[]
     line('Choix déjà déclarés', o.decidedAt ? `le fichier de la mission, ${o.decidedAt}.` : "leur fichier est hors d'atteinte : leur liste est sous « Ce qui varie »."),
     line(
       'Discussion principale (manager)',
-      `son nom du moment et sa référence entre crochets ([<ref>]) sont sous « Ce qui varie » ; la référence va aussi dans "main" de l'appel delegate (point 1 de la procédure). Pour lui écrire : appelle ListAgents, trouve la ligne qui porte cette référence et envoie par SendMessage à « <nom du moment> [<ref>] » tel que la liste l'affiche ; la référence change si cette discussion redémarre : ton outil flow te donne celle du moment. Si aucune ligne ne porte la référence, cherche la ligne au nom de cette discussion (jamais une session dont le titre commence par « ${sisters} > », tes sœurs), envoie-lui ton message et dis-le en tête de ta réponse finale ; de même quand l'envoi à la référence échoue (« No agent named … is reachable ») ou est refusé. La réponse de ton outil flow dit si cette référence n'est pas confirmée (la fin de cette discussion prouvée) ou si le mod ne sait pas si elle tourne et, pour une mission en auto, le texte exact de la notification à m'envoyer une fois par message qui ne l'a pas jointe (« not confirmed read » compris) : suis-la, sans composer ce texte toi-même. Termine toujours par un message à cette discussion (il la réveille) : la ligne qui renvoie à ton compte rendu déposé au relais, par le chemin que ton outil flow t'a donné.`,
+      `son nom du moment et sa référence entre crochets ([<ref>]) sont sous « Ce qui varie » ; la référence va aussi dans "main" de l'appel delegate (point 1 de la procédure). Pour lui écrire : appelle ListAgents, trouve la ligne qui porte cette référence et envoie par SendMessage à « <nom du moment> [<ref>] » tel que la liste l'affiche ; la référence change si cette discussion redémarre : ton outil flow te donne celle du moment. Si aucune ligne ne porte la référence, cherche la ligne au nom de cette discussion (${sisters}, tes sœurs), envoie-lui ton message et dis-le en tête de ta réponse finale ; de même quand l'envoi à la référence échoue (« No agent named … is reachable ») ou est refusé. La réponse de ton outil flow dit si cette référence n'est pas confirmée (la fin de cette discussion prouvée) ou si le mod ne sait pas si elle tourne et, pour une mission en auto, le texte exact de la notification à m'envoyer une fois par message qui ne l'a pas jointe (« not confirmed read » compris) : suis-la, sans composer ce texte toi-même. Termine toujours par un message à cette discussion (il la réveille) : la ligne qui renvoie à ton compte rendu déposé au relais, par le chemin que ton outil flow t'a donné.`,
     ),
     line('Procédure', `${o.isRepo ? "après l'installation de worktree, s'il y en a une : " : ''}${o.steps(id, isFable)}${o.sourceNote}`),
     line('Ce qui varie', '(ajouté par la discussion principale au lancement, ci-dessous ou dans le message qui suit ce brief)'),

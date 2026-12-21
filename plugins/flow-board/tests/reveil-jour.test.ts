@@ -2,10 +2,10 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 
-import { DAY_WAKE_TEXT, WAKE_TEXT } from '../hooks/coordination.ts'
-import { AUTO_STOPS, LOT_KEY, RELAUNCH_WINDOW_MS, applyReport, emptyBoard, isWakeable, newRun, outsideHolds, reopenNotice, wakeTargets } from '../hooks/model.ts'
+import { DAY_LIFT_TEXT, DAY_WAKE_TEXT, WAKE_TEXT } from '../hooks/coordination.ts'
+import { AUTO_STOPS, DAY_LIFTED_TEXT, DAY_WOKEN_TEXT, LOT_KEY, RELAUNCH_WINDOW_MS, applyReport, archiveRun, closeDelivered, cooLiftsOf, emptyBoard, isHeldByRun, isWakeable, liftTargets, newRun, outsideHolds, reopenNotice, wakeTargets } from '../hooks/model.ts'
 import type { Board, Run } from '../types'
-import { TOOL, coordFile, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, coordFile, openCoo, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
 
 // Le réveil de jour. Invariant : « Le réveil ne part que vers la discussion
 // qui tient la mission réveillée, avec un texte fixe ; il n'écrit rien dans cette mission et ne lance aucune commande. »
@@ -213,6 +213,55 @@ test('wakeTargets, lecture 3 : une retenue par fichier réelle réveille, même 
   expect(wakeTargets(boardOf(returned, reader), boardOf(closed, reader), returned.id, T0 + HOUR)).toEqual([{ run: reader.id, group: 'A' }])
 })
 
+// ─── Le second réveil : la dernière retenue levée sans unité finie ───────
+
+test('liftTargets, cas du 17/11 : rendu avec ses tickets faits (sans fichiers de groupe), la retenue levée réveille ; la fermeture ensuite, rien', () => {
+  const { inFlight, returned, closed, reader } = caseOf17Nov()
+  expect(liftTargets(boardOf(inFlight, reader), boardOf(returned, reader), inFlight.id, T0 + HOUR)).toEqual([reader.id])
+  expect(liftTargets(boardOf(returned, reader), boardOf(closed, reader), returned.id, T0 + HOUR)).toEqual([])
+  // wakeTargets ne change pas : toujours rien sur ces deux écritures.
+  expect(wakeTargets(boardOf(inFlight, reader), boardOf(returned, reader), inFlight.id, T0 + HOUR)).toEqual([])
+})
+
+test('liftTargets : un envoi annulé, un ticket repassé « à faire », la mission effacée réveillent ; une unité finie, un forçage, une mission en manuel, la mission qui écrit, non', () => {
+  const { inFlight, reader } = caseOf17Nov()
+  // L'envoi annulé : le lien retiré, ses tickets pas commencés.
+  const sent = { ...inFlight, tickets: inFlight.tickets.map(t => (t.id === '05' ? t : { ...t, status: 'todo' as const })) }
+  const cancelled = { ...sent, groups: sent.groups!.map(g => (g.id === 'A' ? { ...g, linked: undefined } : g)) }
+  expect(liftTargets(boardOf(sent, reader), boardOf(cancelled, reader), sent.id, T0 + HOUR)).toEqual([reader.id])
+  const a = missionA()
+  const b = missionB()
+  const undone = { ...a, tickets: a.tickets.map(t => (t.id === 't1' ? { ...t, status: 'todo' as const } : t)) }
+  expect(liftTargets(boardOf(a, b), boardOf(undone, b), a.id, T0 + HOUR)).toEqual([b.id])
+  expect(liftTargets(boardOf(a, b), boardOf(b), a.id, T0 + HOUR)).toEqual([b.id])
+  // L'unité finie par l'écriture : c'est le « terminé », pas le second réveil.
+  expect(liftTargets(boardOf(a, b), boardOf(doneA1(a), b), a.id, T0 + HOUR)).toEqual([])
+  // Avec `withFinished` (le COO, qui n'envoie jamais « terminé ») : celle-là aussi.
+  expect(liftTargets(boardOf(a, b), boardOf(doneA1(a), b), a.id, T0 + HOUR, undefined, undefined, { withFinished: true })).toEqual([b.id])
+  // Forcée : rien ne retient avant.
+  expect(liftTargets(boardOf(a, b), boardOf(undone, b), a.id, T0 + HOUR, () => [], () => [{ held: 'B1', run: a.id, group: 'A1' }])).toEqual([])
+  const manual = missionB(T0 + 10, null)
+  expect(liftTargets(boardOf(a, manual), boardOf(undone, manual), a.id, T0 + HOUR)).toEqual([])
+  // Jamais la mission qui écrit.
+  expect(liftTargets(boardOf(a, b), boardOf(undone, b), b.id, T0 + HOUR)).toEqual([])
+  // Rien levé (la même écriture rejouée) : rien.
+  expect(liftTargets(boardOf(undone, b), boardOf(undone, b), a.id, T0 + HOUR)).toEqual([])
+})
+
+test('liftTargets : un groupe pas parti retiré du plan réveille quand aucun autre groupe de la mission ne retient ; rien quand celui qui le remplace retient encore', () => {
+  const b = missionB()
+  // A1 gardé par le manager, t1 en cours sur a.ts : il retient B1.
+  const a = missionA()
+  // Remplacé par A3 qui porte t1 en cours sur a.ts : retenue encore, rien.
+  const replanned = { ...a, groups: [{ id: 'A3', name: 'Gamma', tickets: ['t1'], files: ['a.ts'] }, a.groups![1]!] } as Run
+  expect(liftTargets(boardOf(a, b), boardOf(replanned, b), a.id, T0 + HOUR)).toEqual([])
+  // Retiré sans remplaçant, t1 rendu au lot sans groupe et repassé « à faire » : plus rien de A ne retient B.
+  const dropped = { ...a, tickets: a.tickets.map(t => (t.id === 't1' ? { ...t, status: 'todo' as const } : t)), groups: [a.groups![1]!] } as Run
+  expect(isHeldByRun(boardOf(a, b), b.id, a.id)).toBe(true)
+  expect(isHeldByRun(boardOf(dropped, b), b.id, a.id)).toBe(false)
+  expect(liftTargets(boardOf(a, b), boardOf(dropped, b), a.id, T0 + HOUR)).toEqual([b.id])
+})
+
 test('isWakeable : auto allumé, ou en pause « discussion fermée » de 24 h au plus ; jamais en manuel, en pause d’une autre raison, archivée, en pause, sans titulaire en forme', () => {
   const now = T0 + 2 * HOUR
   const base = missionB()
@@ -241,6 +290,18 @@ test('isWakeable : auto allumé, ou en pause « discussion fermée » de 24 h au
 test('reopenNotice : le texte fixé, le titre neutralisé', () => {
   expect(reopenNotice('Mission B')).toBe('Mission Mission B : à rouvrir')
   expect(reopenNotice('Titre « hostile » ]')).not.toContain('« hostile »')
+})
+
+test('reopenNotice : le titre neutralisé puis coupé à 80 signes, le texte fixé gardé', () => {
+  const titleOf = (notice: string) => notice.slice('Mission '.length, -' : à rouvrir'.length)
+  const halves = reopenNotice('½'.repeat(70))
+  expect(halves.startsWith('Mission ')).toBe(true)
+  expect(halves.endsWith(' : à rouvrir')).toBe(true)
+  expect([...titleOf(halves)].length).toBe(80)
+  expect(titleOf(halves).endsWith('…')).toBe(true)
+  const long = reopenNotice('x'.repeat(120))
+  expect(long).toBe(`Mission ${'x'.repeat(79)}… : à rouvrir`)
+  expect(reopenNotice('Court')).toBe('Mission Court : à rouvrir')
 })
 
 // ─── Dans le monde de la discussion qui écrit ────────────────────────────
@@ -336,7 +397,7 @@ test('réveil refusé, référence du manager relue : sa ligne de ListAgents d�
   w.mem[`relay-main:${b.id}`] = { v: 1, run: b.id, main: 'Mission B [bb12cd]', at: T0 + 30 }
   const r = String(((await $.tool.call({ tool: TOOL, set: [{ id: 't1', status: 'done' }] } as any)) as any).result)
   expect(runOf(w, a.id).tickets.find(t => t.id === 't1')!.status).toBe('done')
-  expect(r).toContain(`send with SendMessage, to the row of ListAgents whose [ref] is [bb12cd], as that row's "<name> [ref]" exactly as listed; if no row of ListAgents carries that [ref] (its discussion restarted under another), to the session of ListAgents titled « Mission B » (never a session whose title starts with it followed by « > »), exactly this text and nothing else: « ${DAY_WAKE_TEXT} »`)
+  expect(r).toContain(`send with SendMessage, to the row of ListAgents whose [ref] is [bb12cd], as that row's "<name> [ref]" exactly as listed; if no row of ListAgents carries that [ref] (its discussion restarted under another), to the session of ListAgents titled « Mission B » (never a session whose title starts with it followed by « · » or « > »), exactly this text and nothing else: « ${DAY_WAKE_TEXT} »`)
   // Le dernier repli, quand ni l'une ni l'autre ne désigne une session : la notification au texte fixe, rien d'autre.
   expect(r).toContain(`If no session matches either way, or the send is refused, send one PushNotification`)
   expect(r).toContain(`« ${reopenNotice(b.title)} »`)
@@ -447,7 +508,7 @@ test('relancée, le groupe attendu encore en cours : son auto repart, mais rien 
   expect(w.runs).toEqual([])
 })
 
-test('wakeTargets : la mission A close d’abord, le worker de son groupe rendu fermé ensuite : la mission close a déjà tout fini, rien ne réveille (limite dite au README)', () => {
+test('wakeTargets : la mission A close d’abord, le worker de son groupe rendu fermé ensuite : la mission close a déjà tout fini, wakeTargets ne rend rien', () => {
   const b = missionB()
   const a0 = missionA()
   const returned = { ...doneA1(a0), status: 'done' as const, groups: a0.groups!.map(g => (g.id === 'A1' ? { ...g, delegated: { at: T0 } } : g)) }
@@ -476,4 +537,623 @@ test('le worker du groupe rendu fermé par l’outil flow (« closed ») : la mi
   const r = String(((await $.tool.call({ tool: TOOL, closed: [{ group: 'A1', state: 'closed' }] } as any)) as any).result)
   expect(r).toMatch(/closed: group A1 noted closed/)
   expect(w.sends).toEqual([{ to: 'session-B', text: DAY_WAKE_TEXT }])
+})
+
+// ─── Le second réveil, dans le monde de la discussion qui écrit ──────────
+
+/** La mission A tenue ici, son groupe A1 en vol chez un worker (sans fichiers de groupe : il retient par ceux de t1), t1 dans l'état donné. */
+const seededInFlight = async ($: any, on: any, t1: 'todo' | 'doing', session?: string, isA2InFlight = false) => {
+  const clock = mock.clock(on, { now: T0 + HOUR })
+  const w = world(on)
+  const a0 = missionA()
+  // `isA2InFlight` : A2 aussi chez un worker, t2 en cours sur z.ts, que B ne touche pas.
+  const a = {
+    ...a0,
+    tickets: a0.tickets.map(t => (t.id === 't1' ? { ...t, status: t1 } : isA2InFlight ? { ...t, status: 'doing' as const } : t)),
+    groups: a0.groups!.map(g => (g.id === 'A1' ? { id: 'A1', name: g.name, tickets: g.tickets, linked: { at: T0, ...(session ? { session } : {}) } } : isA2InFlight ? { ...g, linked: { at: T0, session: 'w2' } } : g)),
+  } as Run
+  const b = missionB()
+  writeBoard(w, () => ({ ...boardOf(a, b), root: '', session: 'session-A' }))
+  await start($)
+  await settle(clock, 3)
+  return { w, clock, a, b }
+}
+
+test('second réveil : rendu sans être clos, ses tickets faits, par l’outil flow : B réveillée au second texte, une fois ; la fermeture ensuite n’envoie rien ; rien d’écrit chez B', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, clock, a, b } = await seededInFlight($, on, 'doing', 'w1')
+  const bBefore = JSON.stringify(runOf(w, b.id))
+  const coordBefore = w.coord.text
+  await $.tool.call({ tool: TOOL, returned: ['A1'], set: [{ id: 't1', status: 'done' }] } as any)
+  await settle(clock, 2)
+  expect(runOf(w, a.id).groups!.find(g => g.id === 'A1')!.delegated).toBeDefined()
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
+  await $.tool.call({ tool: TOOL, closed: [{ group: 'A1', state: 'closed' }] } as any)
+  await settle(clock, 6)
+  expect(w.sends).toHaveLength(1)
+  // Rien d'écrit chez B, ni dans le fichier de coordination ; aucune commande ; le fichier relu, B inchangée.
+  expect(JSON.stringify(runOf(w, b.id))).toBe(bBefore)
+  expect(w.coord.text).toBe(coordBefore)
+  expect(w.runs).toEqual([])
+})
+
+test('second réveil : envoi annulé deux fois : B réveillée une fois à chaque levée ; une écriture sans effet entre les deux n’envoie rien', { timeoutMs: 40000 }, async ($, on) => {
+  const { w, clock, a, b } = await seededInFlight($, on, 'todo')
+  const bBefore = JSON.stringify(runOf(w, b.id))
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
+  await ui.press({ key: 'group-linked-cancel-A1' })
+  await settle(clock, 2)
+  expect(runOf(w, a.id).groups!.find(g => g.id === 'A1')!.linked).toBeUndefined()
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
+  await $.tool.call({ tool: TOOL, note: 'rien' } as any)
+  await settle(clock, 2)
+  expect(w.sends).toHaveLength(1)
+  // A1 relancé (de nouveau en vol : B de nouveau retenue), puis annulé encore : un second réveil.
+  await ui.press({ key: 'launch-linked-A1' })
+  await settle(clock, 2)
+  expect(runOf(w, a.id).groups!.find(g => g.id === 'A1')!.linked).toBeDefined()
+  expect(w.sends).toHaveLength(1)
+  await ui.press({ key: 'group-linked-cancel-A1' })
+  await settle(clock, 2)
+  await ui.unmount()
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }, { to: 'session-B', text: DAY_LIFT_TEXT }])
+  expect(JSON.stringify(runOf(w, b.id))).toBe(bBefore)
+  expect(w.runs).toEqual([])
+})
+
+test('second réveil : B de nouveau retenue par une écriture relue d’une autre discussion, sans écriture d’ici entre les deux : la levée suivante la réveille encore', { timeoutMs: 40000 }, async ($, on) => {
+  const { w, clock, a, b } = await seededInFlight($, on, 'todo', undefined, true)
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
+  await ui.press({ key: 'group-linked-cancel-A1' })
+  await settle(clock, 2)
+  await ui.unmount()
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
+  // La discussion de B touche maintenant z.ts : elle relit, B est de nouveau retenue par A2, sans écriture d'ici.
+  writeBoard(w, board => ({ ...board, runs: board.runs.map(r => (r.id === b.id ? { ...r, updatedAt: T0 + HOUR + 5_000, tickets: r.tickets.map(t => (t.id === 'u2' ? { ...t, files: ['z.ts'] } : t)) } : r)) }))
+  await settle(clock, 12)
+  expect(stored(w).runs.find(r => r.id === b.id)!.tickets.find(t => t.id === 'u2')!.files).toEqual(['z.ts'])
+  expect(runOf(w, a.id).groups!.find(g => g.id === 'A2')!.linked).toBeDefined()
+  expect(isHeldByRun(stored(w), b.id, a.id)).toBe(true)
+  // A2 rendu, t2 fait : la retenue tombe de nouveau, B réveillée une seconde fois.
+  await $.tool.call({ tool: TOOL, returned: ['A2'], set: [{ id: 't2', status: 'done' }] } as any)
+  await settle(clock, 2)
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }, { to: 'session-B', text: DAY_LIFT_TEXT }])
+})
+
+test('second réveil : un « ↗ Worker » qui lève après la pose du lien l’annule sans réveiller B (la retenue n’a jamais été dans le fichier)', { timeoutMs: 30000 }, async ($, on) => {
+  // La table des commandes relue null une fois dès qu'un board écrit porte un lien : la préparation du brief lève.
+  const trap = { isLinked: false, fired: 0 }
+  on('state.set', (_$: unknown, e: any, next: any) => {
+    if (e.key === 'board' && (e.value?.runs ?? []).some((r: any) => r.groups?.some((g: any) => g.linked !== undefined))) trap.isLinked = true
+    return next(e)
+  })
+  on('state.get', async (_$: unknown, e: any, next: any) => {
+    if (e.key === 'commands' && trap.isLinked && trap.fired === 0) {
+      trap.fired += 1
+      return { value: { value: null, version: 1 } }
+    }
+    return next(e)
+  })
+  const clock = mock.clock(on, { now: T0 + HOUR })
+  const w = world(on)
+  const a0 = missionA()
+  // A1 à lancer (t1 pas commencé, sur a.ts) : B n'est pas retenue.
+  const a = { ...a0, tickets: a0.tickets.map(t => ({ ...t, status: 'todo' as const })) } as Run
+  writeBoard(w, () => ({ ...boardOf(a, missionB()), root: '', session: 'session-A' }))
+  await start($)
+  await settle(clock, 3)
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
+  await ui.press({ key: 'launch-linked-A1' })
+  await ui.unmount()
+  await settle(clock, 3)
+  expect(trap.fired).toBe(1)
+  expect(runOf(w, a.id).groups!.find(g => g.id === 'A1')!.linked).toBeUndefined()
+  expect(w.sends).toEqual([])
+})
+
+test('second réveil : la copie levée déjà écrite dans le fichier quand le réveil relit (une sauvegarde passée avant) : B réveillée quand même, la retenue ayant été sauvegardée', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, clock, a } = await seededInFlight($, on, 'todo')
+  // Une sauvegarde de la mission tenue ici, qui porte encore le lien : la retenue est passée par le fichier.
+  await $.tool.call({ tool: TOOL, note: 'avant' } as any)
+  await settle(clock, 2)
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
+  // La relecture suivante du fichier le trouve déjà levé, comme si la sauvegarde de l'annulation était passée avant.
+  w.probe.onBoardRead = () => {
+    w.probe.onBoardRead = undefined
+    writeBoard(w, board => ({ ...board, runs: board.runs.map(r => (r.id === a.id ? { ...r, groups: r.groups!.map(g => (g.id === 'A1' ? { ...g, linked: undefined } : g)) } : r)) }))
+  }
+  await ui.press({ key: 'group-linked-cancel-A1' })
+  await settle(clock, 2)
+  await ui.unmount()
+  expect(w.probe.onBoardRead).toBeUndefined()
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
+})
+
+test('second réveil : levée après une écriture ratée : rien ne part, la levée reste due et part une fois à la prochaine écriture qui tient', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, clock, a } = await seededInFlight($, on, 'doing', 'w1')
+  let refused = 0
+  w.probe.refuseBoard = () => (refused++, true)
+  await $.tool.call({ tool: TOOL, returned: ['A1'], set: [{ id: 't1', status: 'done' }] } as any)
+  expect(refused).toBeGreaterThan(0)
+  expect(w.sends).toEqual([])
+  w.probe.refuseBoard = undefined
+  await $.tool.call({ tool: TOOL, note: 'suite' } as any)
+  await settle(clock, 2)
+  expect(runOf(w, a.id).tickets.find(t => t.id === 't1')!.status).toBe('done')
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
+  await $.tool.call({ tool: TOOL, note: 'encore' } as any)
+  await settle(clock, 2)
+  expect(w.sends).toHaveLength(1)
+})
+
+test('second réveil : une levée due dont la mission est de nouveau retenue tombe sans rien envoyer', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, clock } = await seededInFlight($, on, 'todo')
+  w.probe.refuseBoard = () => true
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
+  await ui.press({ key: 'group-linked-cancel-A1' })
+  expect(w.sends).toEqual([])
+  w.probe.refuseBoard = undefined
+  // t1 repris en cours : A1 (sans lien) retient de nouveau B.
+  await $.tool.call({ tool: TOOL, set: [{ id: 't1', status: 'doing' }] } as any)
+  await settle(clock, 2)
+  await ui.unmount()
+  expect(w.sends).toEqual([])
+})
+
+test('second réveil refusé : la consigne de repli dicte le second texte et « à rouvrir », jamais le « terminé »', { timeoutMs: 30000 }, async ($, on) => {
+  const { w } = await seededInFlight($, on, 'doing', 'w1')
+  w.deliver.ok = false
+  const r = String(((await $.tool.call({ tool: TOOL, returned: ['A1'], set: [{ id: 't1', status: 'done' }] } as any)) as any).result)
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
+  expect(r).toContain('which a group of your mission held until now')
+  expect(r).toContain(`exactly this text and nothing else: « ${DAY_LIFT_TEXT} »`)
+  expect(r).toContain(`« ${reopenNotice('Mission B')} »`)
+  expect(r).not.toContain(DAY_WAKE_TEXT)
+  expect(r).not.toMatch(/claude --bg|--resume|claude -p/)
+})
+
+// ─── Écriture ratée, consigne de repli gardée ────────────────────────────
+
+test('écriture ratée : le réveil ne part pas, il reste dû et part une fois à la prochaine écriture qui tient', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, clock, a } = await seeded($, on)
+  // Le fichier des missions refuse l'écriture pendant l'appel qui fait le dernier ticket de A1.
+  let refused = 0
+  w.probe.refuseBoard = () => (refused++, true)
+  const r = String(((await $.tool.call({ tool: TOOL, set: [{ id: 't1', status: 'done' }] } as any)) as any).result)
+  expect(refused).toBeGreaterThan(0)
+  expect(w.sends).toEqual([])
+  expect(r).not.toMatch(/could not wake/)
+  // L'écriture de nouveau permise : un appel sans effet sur A1 envoie le réveil dû, une fois.
+  w.probe.refuseBoard = undefined
+  await $.tool.call({ tool: TOOL, note: 'suite' } as any)
+  await settle(clock, 2)
+  expect(runOf(w, a.id).tickets.find(t => t.id === 't1')!.status).toBe('done')
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_WAKE_TEXT }])
+  await $.tool.call({ tool: TOOL, note: 'encore' } as any)
+  await settle(clock, 2)
+  expect(w.sends).toHaveLength(1)
+})
+
+test('écriture ratée : un réveil dû dont la mission n’est plus réveillable tombe sans rien envoyer', { timeoutMs: 30000 }, async ($, on) => {
+  // B en pause « discussion fermée » : réveillable encore une minute.
+  const closing = { ...missionB(T0 + 10, pausedEnded(T0 + 30)), updatedAt: T0 + HOUR - RELAUNCH_WINDOW_MS + 60_000 }
+  const { w, clock } = await seeded($, on, closing)
+  w.probe.refuseBoard = () => true
+  await $.tool.call({ tool: TOOL, set: [{ id: 't1', status: 'done' }] } as any)
+  expect(w.sends).toEqual([])
+  // La fenêtre de 24 h passée : B n'est plus réveillable.
+  await clock.advance(120_000)
+  w.probe.refuseBoard = undefined
+  const r = String(((await $.tool.call({ tool: TOOL, note: 'suite' } as any)) as any).result)
+  await settle(clock, 2)
+  expect(r).toMatch(/Mission A/)
+  expect(w.sends).toEqual([])
+  await $.tool.call({ tool: TOOL, note: 'encore' } as any)
+  await settle(clock, 2)
+  expect(w.sends).toEqual([])
+})
+
+test('écriture ratée : un réveil dû dont l’unité n’est plus finie tombe sans rien envoyer', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, clock, a } = await seeded($, on)
+  w.probe.refuseBoard = () => true
+  await $.tool.call({ tool: TOOL, set: [{ id: 't1', status: 'done' }] } as any)
+  expect(w.sends).toEqual([])
+  w.probe.refuseBoard = undefined
+  // t1 repasse « en cours » : A1 n'est plus fini.
+  await $.tool.call({ tool: TOOL, set: [{ id: 't1', status: 'doing' }] } as any)
+  await settle(clock, 2)
+  expect(runOf(w, a.id).tickets.find(t => t.id === 't1')!.status).toBe('doing')
+  expect(w.sends).toEqual([])
+  await $.tool.call({ tool: TOOL, note: 'encore' } as any)
+  await settle(clock, 2)
+  expect(w.sends).toEqual([])
+})
+
+/** La mission A en tickets locaux : son groupe A1 (un seul ticket, « 01 », sur a.ts) se finit par l'outil Edit sur le fichier du ticket. */
+const missionAFile = (): Run => {
+  const run = mission('Mission A', T0, {
+    tickets: [
+      { id: '01', name: 'Un', files: ['a.ts'] },
+      { id: '02', name: 'Deux', files: ['z.ts'] },
+    ],
+    groups: [
+      { id: 'A1', name: 'Alpha', tickets: ['01'], files: ['a.ts'] },
+      { id: 'A2', name: 'Bêta', tickets: ['02'] },
+    ],
+  })
+  return { ...run, owner: 'session-A', queue: undefined, tickets: run.tickets.map(t => (t.id === '01' ? { ...t, status: 'doing' as const } : t)) }
+}
+const TICKET_FILE = '.scratch/lot/issues/01-un.md'
+/** Le dernier ticket de A1 fait par l'outil Edit, hors de l'outil flow ; l'effet vérifié d'abord. */
+const seededFile = async ($: any, on: any) => {
+  on('tool.call', { tool: 'Edit' as any }, () => ({ result: { text: 'ok', stdout: '' } }))
+  const clock = mock.clock(on, { now: T0 + HOUR })
+  const w = world(on)
+  const a = missionAFile()
+  writeBoard(w, () => ({ ...boardOf(a, missionB()), root: '', session: 'session-A' }))
+  await start($)
+  await settle(clock, 3)
+  w.deliver.ok = false
+  const edit = await $.tool.call({ tool: 'Edit', file_path: TICKET_FILE, old_string: '**Status:** en cours', new_string: '**Status:** done' } as any)
+  await settle(clock, 2)
+  expect(runOf(w, a.id).tickets.find(t => t.id === '01')!.status).toBe('done')
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_WAKE_TEXT }])
+  return { w, clock, a, edit }
+}
+
+test('réveil refusé depuis une écriture hors de l’outil flow : la consigne sort au contexte du tour suivant du fil principal, une fois', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, clock, edit } = await seededFile($, on)
+  expect(JSON.stringify(edit)).not.toMatch(/could not wake/)
+  const submitted = await $.prompt.submit({ text: 'suite', origin: { kind: 'composer' } } as any)
+  const context: string[] = (submitted as any)?.context ?? []
+  const notes = context.filter(c => /could not wake the manager of mission/.test(c))
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toContain(`« ${reopenNotice('Mission B')} »`)
+  // L'appel flow suivant ne la répète pas, ni le tour suivant.
+  const next = String(((await $.tool.call({ tool: TOOL, note: 'suite' } as any)) as any).result)
+  expect(next).not.toMatch(/could not wake/)
+  const again = await $.prompt.submit({ text: 'encore', origin: { kind: 'composer' } } as any)
+  expect(((again as any)?.context ?? []).some((c: string) => /could not wake/.test(c))).toBe(false)
+  await settle(clock, 2)
+  expect(w.runs).toEqual([])
+})
+
+test('fin de discussion avec une consigne en attente : la notification « à rouvrir » levée par le mod, une fois ; aucune commande', { timeoutMs: 30000 }, async ($, on) => {
+  const { w } = await seededFile($, on)
+  await $.session.end({ reason: 'prompt_input_exit' } as any)
+  expect(w.notices.filter(n => n === reopenNotice('Mission B'))).toHaveLength(1)
+  expect(w.runs).toEqual([])
+})
+
+test('consigne en attente : le tour d’une commande ne la prend pas, le tour simple suivant la porte', { timeoutMs: 30000 }, async ($, on) => {
+  await seededFile($, on)
+  const command = await $.prompt.submit({ text: '/flow-board:aide', command: { name: 'flow-board:aide', args: '' }, origin: { kind: 'composer' } } as any)
+  expect(((command as any)?.context ?? []).some((c: string) => /could not wake/.test(c))).toBe(false)
+  const plain = await $.prompt.submit({ text: 'suite', origin: { kind: 'composer' } } as any)
+  expect(((plain as any)?.context ?? []).filter((c: string) => /could not wake the manager of mission/.test(c))).toHaveLength(1)
+})
+
+test('consigne en attente : un /clear ne lève pas « à rouvrir », la consigne sort au tour suivant', { timeoutMs: 30000 }, async ($, on) => {
+  const { w } = await seededFile($, on)
+  await $.session.end({ reason: 'clear' } as any)
+  expect(w.notices.filter(n => n === reopenNotice('Mission B'))).toEqual([])
+  const plain = await $.prompt.submit({ text: 'suite', origin: { kind: 'composer' } } as any)
+  expect(((plain as any)?.context ?? []).filter((c: string) => /could not wake the manager of mission/.test(c))).toHaveLength(1)
+})
+
+test('consigne née à la fin de la discussion (la mission A finie, close par cette fin) : « à rouvrir » levée par le mod, une fois', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 + HOUR })
+  const w = world(on)
+  const a0 = missionA()
+  // Toutes ses phases faites : la fin de sa discussion la clôt, ce qui finit A1 (t1 encore en cours).
+  const a = { ...a0, cursor: a0.phases.length - 1, phases: a0.phases.map(p => ({ ...p, status: 'done' as const })) }
+  writeBoard(w, () => ({ ...boardOf(a, missionB()), root: '', session: 'session-A' }))
+  await start($)
+  await settle(clock, 3)
+  expect(String(((await $.tool.call({ tool: TOOL, note: 'avant la fin' } as any)) as any).result)).toMatch(/Mission A/)
+  await settle(clock, 2)
+  w.deliver.ok = false
+  expect(w.sends).toEqual([])
+  await $.session.end({ reason: 'prompt_input_exit' } as any)
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_WAKE_TEXT }])
+  expect(runOf(w, a.id).status).toBe('done')
+  expect(w.notices.filter(n => n === reopenNotice('Mission B'))).toHaveLength(1)
+  expect(w.runs).toEqual([])
+})
+
+test('fin de discussion : l’écriture du réveil ratée, la dernière sauvegarde tenue, le réveil dû part avant la fin', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 + HOUR })
+  const w = world(on)
+  const a0 = missionA()
+  const a = { ...a0, cursor: a0.phases.length - 1, phases: a0.phases.map(p => ({ ...p, status: 'done' as const })) }
+  writeBoard(w, () => ({ ...boardOf(a, missionB()), root: '', session: 'session-A' }))
+  await start($)
+  await settle(clock, 3)
+  expect(String(((await $.tool.call({ tool: TOOL, note: 'avant la fin' } as any)) as any).result)).toMatch(/Mission A/)
+  await settle(clock, 2)
+  // Seule la première écriture du fichier des missions pendant la fin est refusée : celle d'avant le réveil.
+  let writes = 0
+  w.probe.refuseBoard = () => writes++ === 0
+  await $.session.end({ reason: 'prompt_input_exit' } as any)
+  expect(writes).toBeGreaterThan(1)
+  expect(runOf(w, a.id).status).toBe('done')
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_WAKE_TEXT }])
+  expect(w.runs).toEqual([])
+})
+
+test('consigne en attente : un tour que le moteur écarte (drop) ne la consomme pas, le tour suivant la porte', { timeoutMs: 30000 }, async ($, on) => {
+  const { w } = await seededFile($, on)
+  w.submit.drop = true
+  const dropped = await $.prompt.submit({ text: 'écarté', origin: { kind: 'composer' } } as any)
+  expect((dropped as any)?.drop).toBeDefined()
+  w.submit.drop = false
+  const plain = await $.prompt.submit({ text: 'suite', origin: { kind: 'composer' } } as any)
+  expect(((plain as any)?.context ?? []).filter((c: string) => /could not wake the manager of mission/.test(c))).toHaveLength(1)
+})
+
+// ─── La mission réveillée : ce que lui dit la réponse de l'outil ─────────
+
+const WOKEN_LINE = 'This discussion was woken by the day wake-up message: a group this mission waited for in another mission finished (not an error).'
+const NO_HOLD_LINE = 'No other mission holds its groups now.'
+/** La message de réveil tel qu'il arrive (mesuré : `docs/evenements-moteur.md`, « Le corps d'un message reçu d'une autre session »). */
+const wakeMessage = (text = DAY_WAKE_TEXT) => `<cross-session-message from="uds:/tmp/x.sock">\n${text}\n</cross-session-message>`
+/** La discussion « session-B » tient la mission B, retenue par le groupe A1 de A (« session-X ») tant que A1 n'est pas fini. */
+const heldB = async ($: any, on: any, isA1Done = false) => {
+  const clock = mock.clock(on, { now: T0 + HOUR })
+  const w = world(on)
+  w.ids.now = 'session-B'
+  const a = { ...missionA(), owner: 'session-X' }
+  const b = missionB(T0 + 10, null)
+  writeBoard(w, () => ({ ...boardOf(b, isA1Done ? doneA1(a) : a), root: '', session: 'session-B' }))
+  await start($)
+  await settle(clock, 3)
+  return { w, clock, b }
+}
+const flowSays = async ($: any, input: Record<string, unknown> = { note: 'relu' }): Promise<string> => String(((await $.tool.call({ tool: TOOL, ...input } as any)) as any).result)
+
+test('mission réveillée, une retenue restante : la ligne du réveil, puis « Held by other missions » ; l’appel suivant ne la répète pas ; rien d’écrit', { timeoutMs: 30000 }, async ($, on) => {
+  const { w } = await heldB($, on)
+  const before = JSON.stringify(stored(w))
+  await $.prompt.submit({ text: wakeMessage(), origin: { kind: 'peer' }, isMeta: true } as any)
+  expect(JSON.stringify(stored(w))).toBe(before)
+  const r = await flowSays($)
+  expect(r).toContain(` · ${WOKEN_LINE}`)
+  expect(r.indexOf(WOKEN_LINE)).toBeLessThan(r.indexOf('Held by other missions'))
+  expect(r).not.toContain(NO_HOLD_LINE)
+  const next = await flowSays($)
+  expect(next).not.toContain(WOKEN_LINE)
+  expect(next).toContain('Held by other missions')
+})
+
+test('mission réveillée, plus aucune retenue : la ligne du réveil et « No other mission holds its groups now. »', { timeoutMs: 30000 }, async ($, on) => {
+  await heldB($, on, true)
+  await $.prompt.submit({ text: wakeMessage(), origin: { kind: 'peer-send-message' } } as any)
+  const r = await flowSays($)
+  expect(r).toContain(` · ${WOKEN_LINE} ${NO_HOLD_LINE}`)
+  expect(r).not.toContain('Held by other missions')
+  expect(await flowSays($)).not.toContain(WOKEN_LINE)
+})
+
+test('sans message de réveil, la réponse ne change pas : autre message, message tapé, réveil du COO, appel d’un spécialiste', { timeoutMs: 30000 }, async ($, on) => {
+  await heldB($, on)
+  const plain = await flowSays($)
+  expect(plain).not.toContain(WOKEN_LINE)
+  for (const sent of [
+    { text: wakeMessage('Bonjour'), origin: { kind: 'peer' } },
+    { text: `Relis ceci : ${DAY_WAKE_TEXT}`, origin: { kind: 'composer' } },
+    { text: wakeMessage(WAKE_TEXT), origin: { kind: 'peer' } },
+    // Le rapport d'un spécialiste (origine peer aussi) qui cite le texte du réveil n'en est pas un.
+    { text: `<agent-message from="a1b2">Le relecteur cite : ${DAY_WAKE_TEXT}</agent-message>`, origin: { kind: 'peer' } },
+  ]) {
+    await $.prompt.submit(sent as any)
+    expect(await flowSays($)).toBe(plain)
+  }
+  // Un réveil arrivé, puis l'appel d'un spécialiste : il ne la consomme pas ; le fil principal, si.
+  await $.prompt.submit({ text: wakeMessage(), origin: { kind: 'peer' } } as any)
+  expect(await flowSays($, { agentId: 'agent-1', note: 'relu' })).not.toContain(WOKEN_LINE)
+  expect(await flowSays($)).toContain(WOKEN_LINE)
+})
+
+test('mission réveillée, plan du projet illisible et aucune retenue de fichier : la réponse ne dit pas qu’aucune mission ne la retient', () => {
+  const b = { ...missionB(T0 + 10, null), owner: 'session-B' }
+  const board = { ...boardOf(b), session: 'session-B' }
+  const unread = applyReport(board, { note: 'relu' }, T0 + HOUR, { holds: { list: () => [], isPlanUnread: true, isWoken: true } }).text
+  expect(unread).toContain(DAY_WOKEN_TEXT)
+  expect(unread).not.toContain('No other mission holds its groups now.')
+  expect(unread).toContain('the coordination file could not be read')
+  const read = applyReport(board, { note: 'relu' }, T0 + HOUR, { holds: { list: () => [], isPlanUnread: false, isWoken: true } }).text
+  expect(read).toContain(`${DAY_WOKEN_TEXT} No other mission holds its groups now.`)
+})
+
+const LIFTED_LINE = 'This discussion was woken by the day wake-up message: what held this mission in another mission was lifted (not an error).'
+
+test('mission réveillée par le second texte, une retenue restante : sa ligne, puis « Held by other missions » ; jamais la ligne du « terminé »', { timeoutMs: 30000 }, async ($, on) => {
+  await heldB($, on)
+  await $.prompt.submit({ text: wakeMessage(DAY_LIFT_TEXT), origin: { kind: 'peer' }, isMeta: true } as any)
+  const r = await flowSays($)
+  expect(LIFTED_LINE).toBe(DAY_LIFTED_TEXT)
+  expect(r).toContain(` · ${LIFTED_LINE}`)
+  expect(r).not.toContain(WOKEN_LINE)
+  expect(r.indexOf(LIFTED_LINE)).toBeLessThan(r.indexOf('Held by other missions'))
+  expect(await flowSays($)).not.toContain(LIFTED_LINE)
+})
+
+test('mission réveillée par le second texte, plus aucune retenue : sa ligne et « No other mission holds its groups now. »', { timeoutMs: 30000 }, async ($, on) => {
+  await heldB($, on, true)
+  await $.prompt.submit({ text: wakeMessage(DAY_LIFT_TEXT), origin: { kind: 'peer-send-message' } } as any)
+  const r = await flowSays($)
+  expect(r).toContain(` · ${LIFTED_LINE} ${NO_HOLD_LINE}`)
+  // Un « terminé » reçu ensuite reprend sa propre ligne.
+  await $.prompt.submit({ text: wakeMessage(), origin: { kind: 'peer' } } as any)
+  const next = await flowSays($)
+  expect(next).toContain(WOKEN_LINE)
+  expect(next).not.toContain(LIFTED_LINE)
+})
+
+// ─── Le réveil par le COO : une mission close ou archivée qui retenait encore ─
+
+/** La mission A close, son groupe A1 rendu pas fermé (fichier de groupe a.ts) : il retient encore B. */
+const closedA = (): Run => {
+  const a0 = doneA1(missionA())
+  return { ...a0, status: 'done' as const, owner: undefined, finishedAt: T0 + 5, groups: a0.groups!.map(g => (g.id === 'A1' ? { ...g, delegated: { at: T0, session: 'w1' } } : g)) } as Run
+}
+const cooBoardOf = (...runs: Run[]): Board => ({ ...boardOf(...runs), activeId: null })
+
+test('cooLiftsOf : la mission close livrée puis archivée lève la retenue de son groupe rendu ; sans retenue, active ou forcée, rien', () => {
+  const a = closedA()
+  const b = missionB()
+  expect(isHeldByRun(cooBoardOf(a, b), b.id, a.id)).toBe(true)
+  const delivered = closeDelivered(cooBoardOf(a, b), a.id, T0 + HOUR, { version: '0.80.0', push: 'main' })!.board
+  expect(cooLiftsOf(cooBoardOf(a, b), delivered, T0 + HOUR)).toEqual([{ writer: a.id, run: b.id }])
+  const archived = archiveRun(cooBoardOf(a, b), a.id, T0 + HOUR, undefined, 'clic')!.board
+  expect(cooLiftsOf(cooBoardOf(a, b), archived, T0 + HOUR)).toEqual([{ writer: a.id, run: b.id }])
+  // Close sans groupe qui retient : rien à lever.
+  const idle = { ...a, groups: a.groups!.map(g => (g.id === 'A1' ? { ...g, delegated: { at: T0, session: 'w1', closing: { state: 'closed' as const, at: T0 + 2 } } } : g)) } as Run
+  expect(cooLiftsOf(cooBoardOf(idle, b), archiveRun(cooBoardOf(idle, b), idle.id, T0 + HOUR, undefined, 'clic')!.board, T0 + HOUR)).toEqual([])
+  // Active (sa propre discussion s'en charge) : rien.
+  const active = missionA()
+  const undone = { ...active, tickets: active.tickets.map(t => (t.id === 't1' ? { ...t, status: 'todo' as const } : t)) }
+  expect(cooLiftsOf(cooBoardOf(active, b), cooBoardOf(undone, b), T0 + HOUR)).toEqual([])
+  // Forcée : rien ne retient avant.
+  expect(cooLiftsOf(cooBoardOf(a, b), archived, T0 + HOUR, () => [], () => [{ held: 'B1', run: a.id, group: 'A1' }])).toEqual([])
+  // B en manuel : rien.
+  const manual = missionB(T0 + 10, null)
+  expect(cooLiftsOf(cooBoardOf(a, manual), archiveRun(cooBoardOf(a, manual), a.id, T0 + HOUR, undefined, 'clic')!.board, T0 + HOUR)).toEqual([])
+  // wakeTargets ne change pas : toujours rien depuis une discussion sans mission tenue.
+  expect(wakeTargets(cooBoardOf(a, b), archived, a.id, T0 + HOUR)).toEqual([])
+  // La mission close supprimée par l'écriture : la retenue tombe, B rendue ; une mission active supprimée ailleurs : rien.
+  expect(cooLiftsOf(cooBoardOf(a, b), cooBoardOf(b), T0 + HOUR)).toEqual([{ writer: a.id, run: b.id }])
+  expect(cooLiftsOf(cooBoardOf(active, b), cooBoardOf(b), T0 + HOUR)).toEqual([])
+})
+
+/** La discussion « session-A » sans mission tenue : A close, son groupe rendu pas fermé retient B ; `seat` : elle prend le siège du COO. */
+const seededCoo = async ($: any, on: any, seat: boolean, b: Run = missionB()) => {
+  const clock = mock.clock(on, { now: T0 + HOUR })
+  const w = world(on)
+  const a = closedA()
+  const c = { ...mission('Mission C', T0 + 50, { tickets: [{ id: 'v1', name: 'Un', files: ['c.ts'] }] }), status: 'done' as const }
+  writeBoard(w, () => ({ ...cooBoardOf(a, b, c), root: '', session: 'session-A' }))
+  await start($)
+  if (seat) await openCoo($, clock)
+  await settle(clock, 6)
+  return { w, clock, a, b, c }
+}
+const pressArchive = async ($: any, clock: { advance: (ms: number) => Promise<void> }, id: string) => {
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  await ui.press({ key: 'tab-history' })
+  await ui.press({ key: `archive-${id}` })
+  await ui.unmount()
+  await settle(clock, 2)
+}
+
+test('réveil par le COO : « ▣ Archiver » de la mission close dans la discussion du siège réveille B au second texte, une fois ; rien d’écrit chez B, aucune commande', { timeoutMs: 40000 }, async ($, on) => {
+  const { w, clock, a, b } = await seededCoo($, on, true)
+  const bBefore = JSON.stringify(runOf(w, b.id))
+  await pressArchive($, clock, a.id)
+  expect(runOf(w, a.id).archivedAt).toBeDefined()
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
+  await settle(clock, 6)
+  expect(w.sends).toHaveLength(1)
+  expect(JSON.stringify(runOf(w, b.id))).toBe(bBefore)
+  expect(w.runs.filter(r => r !== 'compact')).toEqual([])
+})
+
+test('réveil par le COO : B en manuel n’est pas réveillée', { timeoutMs: 40000 }, async ($, on) => {
+  const { w, clock, a } = await seededCoo($, on, true, missionB(T0 + 10, null))
+  await pressArchive($, clock, a.id)
+  expect(runOf(w, a.id).archivedAt).toBeDefined()
+  expect(w.sends).toEqual([])
+})
+
+test('réveil par le COO : la même levée écrite par une discussion qui ne tient pas le siège n’envoie rien', { timeoutMs: 40000 }, async ($, on) => {
+  const { w, clock, a } = await seededCoo($, on, false)
+  await pressArchive($, clock, a.id)
+  expect(runOf(w, a.id).archivedAt).toBeDefined()
+  expect(w.sends).toEqual([])
+})
+
+test('réveil par le COO : l’écriture ratée laisse la levée due ; elle part à la prochaine écriture du siège qui tient', { timeoutMs: 40000 }, async ($, on) => {
+  const { w, clock, a, c } = await seededCoo($, on, true)
+  w.probe.refuseBoard = text => (JSON.parse(text) as Board).runs.some(r => r.id === a.id && r.archivedAt !== undefined)
+  w.probe.refuseStore = key => key === 'board:' && w.probe.refuseBoard !== undefined
+  await pressArchive($, clock, a.id)
+  expect(w.sends).toEqual([])
+  w.probe.refuseBoard = undefined
+  w.probe.refuseStore = undefined
+  // Une autre écriture du siège (l'archivage de la mission C) qui tient : la levée due part.
+  await pressArchive($, clock, c.id)
+  await settle(clock, 2)
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
+})
+
+test('réveil par le COO : une archive écrite par une autre discussion, relue ici, n’envoie rien', { timeoutMs: 40000 }, async ($, on) => {
+  const { w, clock, a } = await seededCoo($, on, true)
+  writeBoard(w, board => ({ ...board, runs: board.runs.map(r => (r.id === a.id ? { ...r, archivedAt: T0 + HOUR, updatedAt: T0 + HOUR + 1 } : r)) }))
+  await settle(clock, 12)
+  expect(runOf(w, a.id).archivedAt).toBeDefined()
+  expect(w.sends).toEqual([])
+})
+
+test('réveil par le COO : la fermeture d’un worker notée par le COO (« discussionsClosed ») n’écrit pas le fichier des missions et n’envoie rien', { timeoutMs: 40000 }, async ($, on) => {
+  const { w, clock } = await seededCoo($, on, true)
+  const runsBefore = JSON.stringify(stored(w).runs)
+  await $.tool.call({ tool: TOOL, coordinate: { discussionsClosed: [{ session: '0a1b2c3d-0000-4000-8000-0000000000f1', state: 'closed' }] } } as any)
+  await settle(clock, 6)
+  expect(JSON.stringify(stored(w).runs)).toBe(runsBefore)
+  expect(w.sends).toEqual([])
+})
+
+test('réveil par le COO : le rattrapage des clôtures d’une livraison marque livrée la mission close dont le groupe rendu retenait B : B réveillée une fois ; un second relevé n’envoie rien', { timeoutMs: 40000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 + HOUR })
+  const w = world(on)
+  const a0 = closedA()
+  // Le parcours d'une mission livrée : Implémentation et compte rendu faits (rapport validé), « Version et push » à faire.
+  const impl = { ...a0.phases[0]!, status: 'done' as const, finishedAt: T0 + 15 }
+  const report = { ...a0.phases[0]!, skill: 'compte-rendu', status: 'done' as const, startedAt: T0 + 16, finishedAt: T0 + 20, steps: [], items: [] }
+  const v = newRun('project:version', a0.startedAt, 'v').phases[0]!
+  const pending = { ...v, status: 'pending' as const, startedAt: undefined, steps: v.steps.map(s => ({ id: s.id, status: 'pending' as const })) }
+  const a = { ...a0, phases: [impl, report, pending], cursor: 1, reportValidatedAt: T0 + 20 } as Run
+  const b = missionB()
+  writeBoard(w, () => ({ ...cooBoardOf(a, b), root: '', session: 'session-A' }))
+  w.mem['coo-delivery:'] = { v: 1, id: 'd1', missions: [{ id: a.id, title: a.title, validatedAt: T0 + 20 }], steps: [{ key: 'version', status: 'done', detail: '0.80.0' }, { key: 'push', status: 'done', detail: 'main' }, { key: 'project', status: 'done' }], startedAt: T0 + 1_000, finishedAt: T0 + 2_000 }
+  await start($)
+  await openCoo($, clock)
+  await settle(clock, 6)
+  expect(runOf(w, a.id).phases.every(p => p.status === 'done')).toBe(true)
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
+  await settle(clock, 11)
+  expect(w.sends).toHaveLength(1)
+})
+
+test('réveil par le COO refusé : la consigne de repli sort au tour suivant, dicte le second texte et « à rouvrir », et dit qu’une mission close la retenait', { timeoutMs: 40000 }, async ($, on) => {
+  const { w, clock, a } = await seededCoo($, on, true)
+  w.deliver.ok = false
+  await pressArchive($, clock, a.id)
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
+  const submitted = await $.prompt.submit({ text: 'suite', origin: { kind: 'composer' } } as any)
+  const notes = (((submitted as any)?.context ?? []) as string[]).filter(c => /could not wake the manager of mission/.test(c))
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toContain('which a closed or archived mission held until now')
+  expect(notes[0]).toContain(`exactly this text and nothing else: « ${DAY_LIFT_TEXT} »`)
+  expect(notes[0]).toContain(`« ${reopenNotice('Mission B')} »`)
+  expect(notes[0]).not.toContain(DAY_WAKE_TEXT)
+})
+
+test('réveil par le COO : le fichier illisible quand le siège se relit avant l’envoi : la levée reste due et part à la prochaine écriture du siège', { timeoutMs: 40000 }, async ($, on) => {
+  const { w, clock, a, c } = await seededCoo($, on, true)
+  // Dès que l'archivage de A est écrit, la lecture suivante du fichier (la relecture du siège avant l'envoi) rate, une fois.
+  let refusals = 0
+  w.probe.onBoardWrite = text => {
+    if ((JSON.parse(text) as Board).runs.some(r => r.id === a.id && r.archivedAt !== undefined)) {
+      w.probe.onBoardWrite = undefined
+      w.probe.refuseRead = key => (key === 'board:' || key.includes('/flow-board/parcours/')) && refusals++ === 0
+    }
+  }
+  await pressArchive($, clock, a.id)
+  expect(refusals).toBeGreaterThan(0)
+  expect(w.sends).toEqual([])
+  w.probe.refuseRead = undefined
+  await pressArchive($, clock, c.id)
+  await settle(clock, 2)
+  expect(runOf(w, c.id).archivedAt).toBeDefined()
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_LIFT_TEXT }])
 })

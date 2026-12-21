@@ -46,7 +46,7 @@ If some guidance only applies to part of the project (database migrations, trans
 ## 5. Outside the project
 
 These steps reach outside the working directory, so ask before each:
-- `git init` if the directory is not a repository;
+- `git init` if the directory is not a repository; right after it, when the project root has no `.gitattributes`, write `${CLAUDE_PLUGIN_ROOT}/templates/gitattributes` there as `.gitattributes` (line endings: LF everywhere, CRLF for Windows scripts). Never change a `.gitattributes` already there, never run a renormalization (`git add --renormalize`), and leave the machine's git configuration (`core.autocrlf`) alone. A directory that already was a repository gets the template offered instead, as `${CLAUDE_PLUGIN_ROOT}/reference/git.md` says;
 - in Asana, with the `asana-board:suivi-asana` skill if it is available in this session: the project's section, and in it the unassigned parent task « [code] <section> : prochaines sessions Claude Code » whose description starts with « Statut : à faire ». Then write the project and section GIDs into `CLAUDE.md`.
 
 ## 6. Verify and report

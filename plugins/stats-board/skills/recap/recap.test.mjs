@@ -177,6 +177,68 @@ test('le titre complet d’une mission retrouve aussi ses workers au titre racco
   }
 })
 
+// Le titre d'un worker de flow-board s'écrit « <mission> · Groupe A · <thème> », le « · » du titre de la mission
+// remplacé par une espace ; ses anciens workers s'écrivaient avec « > ». `seen` : si le worker est de la mission,
+// et son libellé dans le bloc « Contexte et coût » (« Worker A », ou « Worker » d'après son seul worktree).
+const seen = (prefix, title) => {
+  const out = renderParcours({ ...parcours, prefix, titles: { [MAIN]: prefix, [LINKED]: title, other: 'Autre chose' } })
+  const row = out.split('\n').find((l) => /^\| (Worker|Manager)/.test(l) && l.includes(`· ${title} |`))
+  return { counted: /· 2 sessions · /.test(out), label: row?.match(/^\| (Worker(?: [A-Za-z0-9]+)?) · /)?.[1] ?? null }
+}
+
+test('récap : « Foo > Groupe A · t » et « Foo · Groupe A · t » sont de la mission « Foo », Worker A', () => {
+  for (const title of ['Foo > Groupe A · t', 'Foo · Groupe A · t']) assert.deepEqual([title, seen('Foo', title)], [title, { counted: true, label: 'Worker A' }])
+})
+
+test('récap : mission au titre long, tête coupée « … > » et « … · » : de la mission, Worker A', () => {
+  const long = 'Tickets lots, espace privé et partagé'
+  for (const title of ['Tickets lots, espace privé… > Groupe A · t', 'Tickets lots, espace privé… · Groupe A · t']) {
+    assert.deepEqual([title, seen(long, title)], [title, { counted: true, label: 'Worker A' }])
+  }
+})
+
+test('récap : mission « Foo · Bar », ancien worker « Foo · Bar > Groupe A · t » : de la mission, comme avant', () => {
+  assert.deepEqual(seen('Foo · Bar', 'Foo · Bar > Groupe A · t'), { counted: true, label: 'Worker A' })
+})
+
+test('récap : mission « Foo · Bar », worker neuf « Foo Bar · Groupe A · t », coupé ou non : de la mission', () => {
+  assert.deepEqual(seen('Foo · Bar', 'Foo Bar · Groupe A · t'), { counted: true, label: 'Worker A' })
+  assert.deepEqual(seen('Tickets · lots, espace privé et partagé', 'Tickets lots, espace privé… · Groupe A · t'), { counted: true, label: 'Worker A' })
+  // « › » et « ' » entre deux espaces quittent aussi le titre de la mission dans celui de ses workers.
+  assert.deepEqual(seen("A ' B", 'A B · Groupe A · t'), { counted: true, label: 'Worker A' })
+  assert.deepEqual(seen("A ' B", "A ' B > Groupe A · t"), { counted: true, label: 'Worker A' })
+  // Un séparateur de l'ancienne forme en fin ou au milieu du titre de la mission : flow-board le retire du préfixe.
+  for (const [mission, title] of [["Foo '", 'Foo · Groupe A · t'], ['Foo >', 'Foo · Groupe A · t'], ['Foo ›', 'Foo · Groupe A · t'], ["Foo ' bar", 'Foo bar · Groupe A · t'], ['Foo > bar', 'Foo bar · Groupe A · t'], ['Foo › bar', 'Foo bar · Groupe A · t']]) {
+    assert.deepEqual([mission, seen(mission, title)], [mission, { counted: true, label: 'Worker A' }])
+  }
+})
+
+test('récap : préfixe « Foo », session « Foobar · Groupe A · t » d’une autre mission : comme avant pour « Foobar > Groupe A · t »', () => {
+  assert.deepEqual(seen('Foo', 'Foobar · Groupe A · t'), seen('Foo', 'Foobar > Groupe A · t'))
+})
+
+test('récap : un titre sans « Groupe » après le séparateur n’est pas un worker de groupe, comme avant', () => {
+  // Le worktree `groupe-A` du worker en fait un « Worker » sans lettre : seul le titre ne le nomme pas.
+  for (const title of ['Foo > Bug · Groupe A cassé', 'Foo · Bug · Groupe A cassé', 'Bug · Groupe A cassé', 'Foo · Pistes · Groupe A']) {
+    assert.deepEqual([title, seen(title.startsWith('Bug') ? 'Bug' : 'Foo', title).label], [title, 'Worker'])
+  }
+  // Un ancien séparateur fait foi avant « · » : le titre de la mission en tête peut porter « · Groupe B ».
+  assert.deepEqual(seen('Lot · Groupe B', 'Lot · Groupe B > Groupe A · t'), { counted: true, label: 'Worker A' })
+  // « · » déformé en « Â· » par une page de code.
+  assert.deepEqual(seen('Foo', 'Foo Â· Groupe A Â· t'), { counted: true, label: 'Worker A' })
+  // « Groupe X » n'est un rôle que suivi de « · » : un manager « Revue · Groupe D » reste manager.
+  const manager = renderParcours({ ...parcours, prefix: 'Revue · Groupe D', titles: { [MAIN]: 'Revue · Groupe D', [LINKED]: 'Autre', other: 'Autre chose' } })
+  assert.match(manager, /^\| Manager · Revue · Groupe D \|/m)
+  assert.deepEqual(seen('Foo', 'Foo · Groupe A (envoi 2) · t'), { counted: true, label: 'Worker A' })
+  // Un thème libre qui porte « > » ne retire pas son groupe au worker neuf, comme à l'ancienne forme.
+  assert.deepEqual(seen('Boutique', 'Boutique · Groupe A · Fermeture > relance'), seen('Boutique', 'Boutique > Groupe A · Fermeture > relance'))
+  assert.equal(seen('Boutique', 'Boutique · Groupe A · Fermeture > relance').label, 'Worker A')
+  // Un ancien worker de bug ou de pistes d'une mission dont le titre porte « · Groupe B · » : pas un worker de groupe, comme avant.
+  for (const title of ['Lot · Groupe B · suite > Bug · t', 'Lot · Groupe B · suite > Pistes · t', 'Lot · Groupe B · suite › Bug · t', "Lot · Groupe B · suite ' Bug · t"]) {
+    assert.deepEqual([title, seen('Lot · Groupe B · suite', title).label], [title, 'Worker'])
+  }
+})
+
 test('une période bornée à la fin est rappelée', () => {
   const out = renderParcours({ ...parcours, prefix: 'Refonte UI', until: '2026-10-20' })
   assert.match(out, /sessions retrouvées du 15\/08\/2026 au 20\/10\/2026\./)

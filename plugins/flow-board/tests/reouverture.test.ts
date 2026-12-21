@@ -78,7 +78,7 @@ test('pas de commande sans sessionId sûr, sans fermeture notée « closed », n
 })
 
 const ADD = `${SHOW} && git -C '${ROOT}' worktree add '${WT}' 'worktree-groupe-boutique-A'`
-const UNARCHIVE = 'Puis désarchive dans l’app Claude Desktop la session dont le titre commence par « Boutique > Groupe A · » : elle reprend dans ce worktree.'
+const UNARCHIVE = "Puis désarchive dans l’app Claude Desktop la session dont le titre commence par « Boutique · Groupe A · » (ancien titre : « Boutique > Groupe A · », « › » ou « ' » pour « > ») : elle reprend dans ce worktree."
 
 test('session de l’app : seule la commande qui recrée le worktree se copie ; la consigne de la désarchiver va dans le toast', () => {
   const out = reopenText({ run, target: group, closing: closed(), session: 'local_A42', root: ROOT })!
@@ -96,7 +96,7 @@ test('session de l’app : seule la commande qui recrée le worktree se copie ; 
   // Sans branche ni worktree sûrs, rien à copier : pas de bouton.
   expect(reopenText({ run, target: group, closing: closed({ branch: undefined, sessionId: 'local_A42' }), root: ROOT })).toBeNull()
   // La session des pistes : son titre à elle, dans le toast.
-  expect(reopenText({ run, target: { kind: 'items', skill: 'retro' }, closing: closed(), session: 'local_P1', root: ROOT })!.copied).toContain('« Boutique > Pistes · »')
+  expect(reopenText({ run, target: { kind: 'items', skill: 'retro' }, closing: closed(), session: 'local_P1', root: ROOT })!.copied).toContain('« Boutique · Pistes · »')
 })
 
 test('claude --resume ne reprend qu’un sessionId complet : un id court du CLI ne donne pas de commande', () => {
@@ -271,7 +271,7 @@ test('la session des pistes d’une rétro, fermée avec son sessionId : « ↺ 
   expect(w.copies.at(-1)).toBe(
     `git -C '${ROOT}' show-ref --verify 'refs/heads/worktree-pistes-1' && git -C '${ROOT}' worktree add '${ROOT}/.claude/worktrees/pistes-1' 'worktree-pistes-1'`,
   )
-  expect(w.toasts.at(-1)).toMatch(/Puis désarchive dans l’app Claude Desktop la session dont le titre commence par « .*Pistes · » : elle reprend dans ce worktree\./)
+  expect(w.toasts.at(-1)).toMatch(/Puis désarchive dans l’app Claude Desktop la session dont le titre commence par « .*Pistes · » \(ancien titre : « .*> Pistes · », « › » ou « ' » pour « > »\) : elle reprend dans ce worktree\./)
 })
 
 test('le bouton survit à un champ hors forme envoyé ensuite : le champ refusé ne remplace pas celui noté', { timeoutMs: 20000 }, async ($, on) => {

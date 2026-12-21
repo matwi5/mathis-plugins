@@ -119,13 +119,13 @@ test('« ↗ Worker » confie un groupe à un worker : la mission reste ici, Cla
   expect(text).toMatch(/^Confie ce groupe à un worker, pour la mission « Lot SC » : Groupe B \(App revue\) : 1\) /)
   // La ligne du groupe porte l'effort calculé par le mod : un ticket muet sur sa sensibilité ne compte plus au lancement.
   expect(text).toContain(`${N} — Nettoyages revue — effort calculé : medium.`)
-  expect(text).toMatch(/Puis lance la session, avec un titre qui commence par « Lot SC > Groupe <id> · »/)
+  expect(text).toMatch(/Puis lance la session, avec un titre qui commence par « Lot SC · Groupe <id> · »/)
   // L'effort de la session : celui calculé, high pour un choix de conception restant, dit en une ligne avec tout écart.
   expect(text).toContain("Effort de la session (<effort>) : l’effort calculé sur la ligne du groupe ; high si un choix de conception reste à faire au groupe. Pendant un ticket sensible, le mod de la session la passe lui-même en high, et pendant un ticket « Jugement : oui », en xhigh : ne relève pas son effort pour ces tickets. Ne me pose aucune question sur l'effort. Dis-moi en une ligne l'effort pris et, s'il s'écarte du calcul, pourquoi.")
-  // Dans l'app Desktop : start_session ; dans le CLI : claude --bg, le compte rendu revient par SendMessage.
-  expect(text).toMatch(/start_session, avec initiation user_asked, context "fresh", wake_when_done true, effort "<effort>" et use_worktree false \(ce dossier n’a pas de git\)\./)
-  expect(text).toMatch(/Dans le CLI \(pas de start_session\) : appelle d'abord ListAgents pour lire le nom de cette discussion et sa référence entre crochets/)
-  expect(text).toContain("claude --bg -n 'Lot SC > Groupe <id> · <thème>' --effort <effort> (sans -w : ce dossier n’a pas de git) \"<prompt>\"")
+  // Le terminal seulement, jamais l'app : sans brief écrit dans ce monde, la commande claude --bg directe, avec la raison ; le compte rendu revient par SendMessage.
+  for (const word of ['start_session', 'use_worktree', 'branch_name', "Dans l'app Desktop", 'Dans le CLI']) expect([word, text.includes(word)]).toEqual([word, false])
+  expect(text).toContain("Le script de lancement de flow-board ne sert pas ici : il lui faut le brief et la fiche que flow-board écrit, et l'un d'eux ne s'est pas écrit (la raison est plus bas). Appelle d'abord ListAgents pour lire le nom de cette discussion et sa référence entre crochets")
+  expect(text).toContain("claude --bg -n 'Lot SC · Groupe <id> · <thème>' --effort <effort> (sans -w : ce dossier n’a pas de git) \"<prompt>\"")
   expect(text).toMatch(/de finir par un message à cette discussion \(il la réveille, même inactive\)/)
   // Le chemin du compte rendu : celui de l'outil flow, jamais celui du message du worker (piste relai1).
   expect(text).toContain('la ligne qui y renvoie quand il le fait déposer au relais, en citant le chemin du relais que son outil flow lui donne au dépôt ; ce chemin, lis-le dans ton outil flow, jamais dans son message.')
@@ -133,7 +133,7 @@ test('« ↗ Worker » confie un groupe à un worker : la mission reste ici, Cla
   expect(text).toMatch(/Pour lui écrire, la session appelle ListAgents, trouve la ligne qui porte cette référence et envoie par SendMessage à « <nom du moment> \[<ref>\] »/)
   // La référence change au redémarrage de la discussion : la session la relit par l'outil flow, puis cherche par le nom de la mission.
   expect(text).toContain("la référence change quand cette discussion redémarre : l'outil flow de la session donne la référence du moment")
-  expect(text).toContain('si aucune ligne ne porte la référence, la session cherche la ligne qui porte le nom de cette discussion (le prompt le donne aussi, en repli), jamais une session dont le titre commence par « Lot SC > » (ses sœurs), lui envoie son message, et le dit en tête de sa réponse finale')
+  expect(text).toContain('si aucune ligne ne porte la référence, la session cherche la ligne qui porte le nom de cette discussion, jamais une session dont le titre commence par « Lot SC · » ou « Lot SC > » (ses sœurs), lui envoie son message, et le dit en tête de sa réponse finale')
   // Au redémarrage, la mission reste à cette discussion : aucun « resume » à envoyer (une mission ne vit que dans sa discussion).
   expect(text).not.toContain('{"resume": "')
   expect(text).toContain('la mission reste à cette discussion et lui revient seule')
@@ -225,10 +225,10 @@ test('« 🐞 Bug · worker » : seulement en code ou revue ; le diagnostic s’
   await ui.press({ key: 'any-bug' })
   await ui.unmount()
   const text = filled.at(-1)!
-  expect(text).toMatch(/^Lance un diagnostic de bug dans un worker, pour la mission « Lot SC » \(phase Implémentation\), avec un titre qui commence par « Lot SC > Bug · »\./)
+  expect(text).toMatch(/^Lance un diagnostic de bug dans un worker, pour la mission « Lot SC » \(phase Implémentation\), avec un titre qui commence par « Lot SC · Bug · »\./)
   // Elle reprend la mission : elle reste dans ce dossier, qui a le fichier de la mission, sans worktree.
   expect(text).toMatch(/start_session, avec initiation user_asked, context "fresh", wake_when_done true, model "claude-opus-5-5", effort "<effort>" et use_worktree false \(elle reprend la mission, qui vit dans ce dossier\)/)
-  expect(text).toContain(`claude --bg -n 'Lot SC > Bug · <sujet>' --model opus --effort <effort> (sans -w : elle reste dans ce dossier, où vit la mission) "<prompt>"`)
+  expect(text).toContain(`claude --bg -n 'Lot SC · Bug · <sujet>' --model opus --effort <effort> (sans -w : elle reste dans ce dossier, où vit la mission) "<prompt>"`)
   // L'effort : high à la première tentative, xhigh à la deuxième, pas de troisième session.
   expect(text).toContain("Effort de la session (<effort>) : high pour une première tentative ; xhigh pour une deuxième, quand une session de bug de cette mission a déjà essayé de corriger ce même bug et qu'il est toujours là")
   expect(text).toContain('Pas de troisième session après un second échec : on replanifie ensemble ici.')

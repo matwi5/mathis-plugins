@@ -22,8 +22,16 @@ export const TO_CLOSE_MAX = 30
  */
 export const UNMARKED_MAX = 100
 
-/** Une discussion à fermer : son id de session, et les missions archivées qui la désignent (id, titre brut, date et chemin de l'archivage). */
-export type ToClose = { session: string; runs: { id: string; title: string; at: number; by?: ArchivePath }[] }
+/**
+ * Une discussion à fermer : son id de session, et les missions archivées qui la désignent (id, titre brut, date et chemin
+ * de l'archivage ; `app` : l'id d'app gardé au lancement de la mission par sa carte, seulement quand la discussion
+ * désignée est celle où la mission est née ; `titleUnique` : aucune autre mission du fichier, archivée ou non, ne porte
+ * ce titre, non vide, ce qui permet de chercher sa discussion par lui dans l'app).
+ */
+export type ToClose = { session: string; runs: { id: string; title: string; at: number; by?: ArchivePath; app?: string; titleUnique?: true }[] }
+
+/** L'id d'app d'une mission (`appSessionOf` sur la liste des cartes relue), donné aux listes des discussions à fermer. */
+export type AppOf = (run: Run) => string | undefined
 
 /** Un id de session de l'app (`local_…`) ; tout autre est lu comme celui du terminal. */
 const isAppId = (id: string): boolean => id.startsWith('local_')
@@ -40,8 +48,11 @@ const isAppId = (id: string): boolean => id.startsWith('local_')
  * nomment une fois. Dans l'ordre du fichier, `max` au plus (`TO_CLOSE_MAX` par défaut : le texte du relevé ; un
  * contrôle, qui juge si une discussion est encore à fermer, passe `Infinity`) ; `only` : seules ces missions sont
  * retenues, avant le plafond (une mission qu'on vient d'archiver n'est jamais coupée par des discussions plus anciennes).
+ * `appOf` : l'id d'app d'une mission, mis dans son entrée seulement quand la discussion désignée est son `bornIn` (celle
+ * que le lancement a ouverte), jamais quand elle vient de `owner`. `titleUnique` se juge sur tout le fichier `runs`, avant
+ * `only` et `max`.
  */
-export const discussionsToClose = (runs: readonly Run[], entries: readonly CoordEntry[], here: string, unmarked = false, only?: ReadonlySet<string>, max = TO_CLOSE_MAX): ToClose[] => {
+export const discussionsToClose = (runs: readonly Run[], entries: readonly CoordEntry[], here: string, unmarked = false, only?: ReadonlySet<string>, max = TO_CLOSE_MAX, appOf?: AppOf): ToClose[] => {
   // Une discussion que nomme une mission pas vraiment archivée (sans date d'archivage lisible, ou archivée mais
   // redevenue active : un clic posé sur une copie qui ignorait une reprise) la tient encore : jamais listée.
   const isDone = (r: Run): boolean => isTime(r.archivedAt) && r.status !== 'active'
@@ -55,7 +66,9 @@ export const discussionsToClose = (runs: readonly Run[], entries: readonly Coord
     if (typeof session !== 'string' || held.has(session) || isAppId(session) !== isAppId(here)) continue
     const at = run.archivedAt as number
     if (entries.some(e => e.kind === 'discussion' && e.run === run.id && e.at >= at)) continue
-    const one = { id: run.id, title: run.title, at, ...(by !== undefined ? { by } : {}) }
+    const app = appOf !== undefined && session === run.bornIn ? appOf(run) : undefined
+    const isUnique = typeof run.title === 'string' && run.title.trim() !== '' && runs.filter(r => r.title === run.title).length === 1
+    const one = { id: run.id, title: run.title, at, ...(by !== undefined ? { by } : {}), ...(app !== undefined ? { app } : {}), ...(isUnique ? { titleUnique: true as const } : {}) }
     const got = out.get(session)
     if (got) got.runs.push(one)
     else if (out.size < max) out.set(session, { session, runs: [one] })
@@ -67,16 +80,19 @@ export const discussionsToClose = (runs: readonly Run[], entries: readonly Coord
  * Les discussions à fermer d'après les deux copies du fichier des missions : celle d'ici, relue et fusionnée (`local`), et
  * celle du fichier commun (`stored`, null quand il ne se relit pas : rien). Seules les missions que les deux listent pour
  * la même discussion comptent : un archivage pas encore écrit dans le fichier, ou une reprise que la copie d'ici ne voit
- * pas encore, ne fait rien fermer. La date d'archivage gardée est la plus récente des deux. `only` et `max` : comme pour
- * `discussionsToClose`.
+ * pas encore, ne fait rien fermer. La date d'archivage gardée est la plus récente des deux. `only`, `max` et `appOf` :
+ * comme pour `discussionsToClose` ; l'id d'app n'est gardé que si les deux copies donnent le même, et `titleUnique` que
+ * si les deux le donnent.
  */
-export const discussionsToCloseBoth = (local: readonly Run[], stored: readonly Run[] | null, entries: readonly CoordEntry[], here: string, unmarked = false, only?: ReadonlySet<string>, max = TO_CLOSE_MAX): ToClose[] => {
+export const discussionsToCloseBoth = (local: readonly Run[], stored: readonly Run[] | null, entries: readonly CoordEntry[], here: string, unmarked = false, only?: ReadonlySet<string>, max = TO_CLOSE_MAX, appOf?: AppOf): ToClose[] => {
   if (stored === null) return []
-  const there = new Map(discussionsToClose(stored, entries, here, unmarked, only, max).flatMap(d => d.runs.map(r => [`${d.session} ${r.id}`, r.at] as const)))
-  return discussionsToClose(local, entries, here, unmarked, only, max).flatMap(d => {
+  const there = new Map(discussionsToClose(stored, entries, here, unmarked, only, max, appOf).flatMap(d => d.runs.map(r => [`${d.session} ${r.id}`, r] as const)))
+  return discussionsToClose(local, entries, here, unmarked, only, max, appOf).flatMap(d => {
     const runs = d.runs.flatMap(r => {
-      const at = there.get(`${d.session} ${r.id}`)
-      return at === undefined ? [] : [{ ...r, at: Math.max(at, r.at) }]
+      const other = there.get(`${d.session} ${r.id}`)
+      if (other === undefined) return []
+      const { app, titleUnique, ...rest } = r
+      return [{ ...rest, at: Math.max(other.at, r.at), ...(app !== undefined && app === other.app ? { app } : {}), ...(titleUnique === true && other.titleUnique === true ? { titleUnique } : {}) }]
     })
     return runs.length > 0 ? [{ session: d.session, runs }] : []
   })

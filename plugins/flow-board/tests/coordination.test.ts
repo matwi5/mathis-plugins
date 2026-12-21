@@ -321,7 +321,7 @@ test('réveil refusé, référence du manager relue : la ligne de cette référe
   await start($)
   await openCoo($, clock)
   const text = String(((await $.tool.call({ tool: TOOL, coordinate: { close: [{ mission: run.id }] } } as any)) as any).result)
-  expect(text).toContain(`send with SendMessage, to the row of ListAgents whose [ref] is [bb12cd], as that row's "<name> [ref]" exactly as listed; if no row of ListAgents carries that [ref] (its discussion restarted under another), to the session of ListAgents titled « Mission B » (never a session whose title starts with it followed by « > »), exactly this text and nothing else: « ${WAKE_TEXT} ». If no session matches either way, or the send is refused, tell the user the mission waits until its discussion is opened.`)
+  expect(text).toContain(`send with SendMessage, to the row of ListAgents whose [ref] is [bb12cd], as that row's "<name> [ref]" exactly as listed; if no row of ListAgents carries that [ref] (its discussion restarted under another), to the session of ListAgents titled « Mission B » (never a session whose title starts with it followed by « · » or « > »), exactly this text and nothing else: « ${WAKE_TEXT} ». If no session matches either way, or the send is refused, tell the user the mission waits until its discussion is opened.`)
 })
 
 test('« clore » une mission en pause : close tout de suite par le mod du COO, sans archivage ni marque de livraison, sans entrée ni réveil', { timeoutMs: 20000 }, async ($, on) => {
@@ -353,7 +353,7 @@ test('une discussion sans le siège n’écrit rien dans le fichier de coordinat
   const run = missionOfB(now - 1000)
   writeBoard(w, b => ({ ...b, runs: [run], coo: seatOf('session-C', now - 500) }))
   await start($)
-  expect(await openCoo($, clock)).toMatch(/held by another live discussion/)
+  expect(await openCoo($, clock)).toMatch(/held by another discussion/)
   const text = String(((await $.tool.call({ tool: TOOL, coordinate: { close: [{ mission: run.id }] } } as any)) as any).result)
   expect(text).toMatch(/Refused|does not hold the COO seat/)
   expect(w.coord.writes).toEqual([])

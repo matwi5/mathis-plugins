@@ -174,12 +174,16 @@ _Avoid_: session liée, session fille, session déléguée, équipe
 Un agent lancé à l'intérieur d'une discussion (COO, manager ou worker), qui travaille pour elle et lui rend un rapport.
 _Avoid_: sous-agent, agent, worker, expert
 
+**Consultant** :
+Un spécialiste en lecture seule, d'un modèle au moins aussi fort que la discussion qui le lance, qui lit les fichiers qu'elle lui nomme et rend un avis sans agir.
+_Avoid_: advisor, second avis, relecteur, revue
+
 **Advisor** :
-Un modèle relecteur, plus fort, qu'une discussion ou un spécialiste consulte en lui passant toute son histoire ; il conseille sans agir.
+Un outil que Claude Code proposait et que les postes ne règlent plus : un modèle relecteur, plus fort, à qui une discussion passait toute son histoire pour un conseil ; on le lit encore dans les anciennes discussions.
 _Avoid_: conseiller, reviewer
 
 **Attente** :
-Un moment où un agent ne travaille pas lui-même parce qu'il attend quelqu'un d'autre : un spécialiste, une tâche de fond, l'advisor, ou la réponse de l'utilisateur.
+Un moment où un agent ne travaille pas lui-même parce qu'il attend quelqu'un d'autre : un spécialiste, une tâche de fond, la réponse de l'utilisateur, ou, dans les anciennes discussions seulement, l'advisor.
 _Avoid_: blocage
 
 **Pause** :
@@ -236,6 +240,10 @@ _Avoid_: question en attente, blocage
 Un réglage du projet sur un poste, que l'utilisateur coche dans la page « Réglages » de la vue Coordination : pour une sorte de question, il dit qu'une mission en mode auto la tranche avec sa recommandation au lieu de la poser. Décochée, absente ou illisible, la question reste une question bloquante. Il y en a cinq : « Choix d'expérience », « Invariant d'un ticket », « Décision déjà prise contredite », « Dépense ou action externe » et « Relecture après la fusion ». Certaines sortes n'ont pas de case et restent toujours posées : une suppression sans retour ou une exposition, une faille laissée sans correctif, le chemin Fable, un invariant déjà validé à affaiblir ou à réécrire.
 _Avoid_: niveau d'auto, auto par défaut
 
+**Mode par défaut** :
+Un réglage du projet sur un poste, que l'utilisateur choisit dans la page « Réglages » de la vue Coordination : « auto » ou « manuel ». Il dit quel lancement est mis en avant quand une mission se crée (le bouton en tête d'une carte de lancement, le bouton « ⚡ Auto » d'une mission ouverte à la main) et n'allume jamais le mode auto, qui reste un clic de l'utilisateur. Pas encore choisi, il ne change rien. À distinguer du mode recommandé d'une carte, que le COO écrit avec sa raison : une carte écrite en manuel reste en manuel.
+_Avoid_: auto par défaut, mode automatique
+
 **Validation sautée** :
 Une validation à boutons (accord du cadrage, partage d'un tri, spec, découpage, plan, écritures Asana de la mission) que le mode auto ne demande pas, déclarée dans « Décidé sans toi » avec le chemin ou le lien du texte validé, pour que l'utilisateur la relise au rapport.
 _Avoid_: validation automatique, accord implicite
@@ -273,6 +281,14 @@ _Avoid_: piste en double, piste périmée
 **Liste d'attente des rétros** :
 Les pistes de toutes les rétros d'un projet, en un seul endroit, chacune avec son état (pas encore validée, validée, écartée, en ticket, en exécution, faite) et les fichiers qu'elle touche. Une piste n'en sort jamais : elle change d'état, et une piste en exécution ne change plus.
 _Avoid_: backlog des rétros, file des pistes
+
+**Avis du COO sur les pistes** :
+Le tri que le COO propose, à la demande de l'utilisateur, pour chaque piste pas encore validée de la liste d'attente des rétros : la garder ou l'écarter, avec sa raison, et le ticket où il la rangerait. Le COO ne coche et n'écarte qu'une fois cet avis confirmé ou corrigé par l'utilisateur ; valider et découper restent le clic de l'utilisateur.
+_Avoid_: tri automatique, validation du COO
+
+**Pistes pour mathis-plugins** :
+Les pistes qu'une rétro trouve, dans un autre projet, pour les plugins et les règles communes de mathis-plugins, préférences et pièges valables pour tous les projets compris. Elles ne vont pas dans la liste d'attente des rétros du projet : elles attendent à part d'être transmises au COO de mathis-plugins, puis restent, à l'état « transmise ».
+_Avoid_: pistes des plugins, corrections mathis-plugins
 
 **Groupe rendu** :
 Un groupe dont le worker a rendu son compte rendu, et dont le manager a vérifié le travail et rendu les statuts au tableau de bord.

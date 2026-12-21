@@ -22,7 +22,7 @@ export const NIGHT_MS = 12 * 60 * 60_000
 /**
  * Le siège doit s'être montré depuis aussi peu pour qu'une surveillance vaille (le titulaire se montre
  * toutes les 5 minutes, `SEAT_REFRESH_MS`) : après un `/clear` ou un plantage, l'ancien id tient encore le
- * siège jusqu'à 30 minutes, la surveillance ne vaut plus au-delà de 10.
+ * siège (il reste à sa discussion), mais la surveillance ne vaut plus au-delà de 10 minutes sans signe.
  */
 const NIGHT_SEAT_FRESH_MS = 10 * 60_000
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { abandonDelivery, finishUntidied, isDeliveryOpen, isDelivered, isShipped, newDelivery, nextStep, parseDelivery, reportStep, retryStep, startStep, type Delivery } from '../hooks/delivery.ts'
+import { abandonDelivery, failSentStep, finishUntidied, isDeliveryOpen, isDelivered, isShipped, newDelivery, nextStep, parseDelivery, reportStep, retryStep, startStep, type Delivery } from '../hooks/delivery.ts'
 
 // La livraison lancée chez le COO. Invariant : « Rien n'est poussé sans un clic "▶ Livrer" de l'utilisateur ;
 // une étape de la livraison ne part que si la précédente a réussi ; une seule livraison à la fois. »
@@ -133,4 +133,26 @@ test('un état sans la version, le push ou les étapes du projet ne se lit pas',
   const d = newDelivery('d1', M, true, 1)
   expect(parseDelivery({ ...d, steps: d.steps.filter(s => s.key !== 'push') })).toBeNull()
   expect(parseDelivery({ ...d, steps: d.steps.filter(s => s.key !== 'pr') })).not.toBeNull()
+})
+
+test('un envoi d’étape refusé par le moteur la rend échouée, seulement pour la même livraison et le même lancement', () => {
+  const d = startStep(newDelivery('d1', M, false, 1), 'version', 5)!
+  // Même livraison, même lancement : échouée, sans détail ; la carte dit « arrêtée à » et « ↻ Réessayer » la refait.
+  const failed = failSentStep(d, 'd1', 'version', 5, 9)!
+  expect(failed.steps.find(s => s.key === 'version')).toEqual({ key: 'version', status: 'failed', at: 9 })
+  expect(isDeliveryOpen(failed)).toBe(true)
+  expect(retryStep(failed)!.steps.find(s => s.key === 'version')!.status).toBe('todo')
+  // Une autre livraison, un autre lancement, une autre étape : rien.
+  expect(failSentStep(d, 'd2', 'version', 5, 9)).toBeNull()
+  expect(failSentStep(d, 'd1', 'version', 6, 9)).toBeNull()
+  expect(failSentStep(d, 'd1', 'push', 5, 9)).toBeNull()
+  // L'issue déjà rendue, faite ou échouée : rien.
+  expect(failSentStep(reportStep(d, 'version', true, '', 7)!, 'd1', 'version', 5, 9)).toBeNull()
+  expect(failSentStep(reportStep(d, 'version', false, 'x', 7)!, 'd1', 'version', 5, 9)).toBeNull()
+  // La livraison finie : rien.
+  expect(failSentStep({ ...d, finishedAt: 7 }, 'd1', 'version', 5, 9)).toBeNull()
+  // La commande déjà entrée (son skill chargé) pour ce lancement : un rejet venu ensuite la laisse « en cours ».
+  expect(failSentStep(d, 'd1', 'version', 5, 9, { id: 'd1', key: 'version', at: 5 })).toBeNull()
+  // Entrée pour un autre lancement : elle ne protège pas celui-ci.
+  expect(failSentStep(d, 'd1', 'version', 5, 9, { id: 'd1', key: 'version', at: 4 })!.steps[0]!.status).toBe('failed')
 })

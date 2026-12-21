@@ -4,6 +4,34 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.93.0 — 2026-12-21
+
+Six missions : « Livraison, archivage et réveil », « Retours d'un projet sous Windows », « Siège du COO perdu dans l'app », « Avis du COO sur les pistes », « Mode par défaut des missions », « Retrait de l'advisor ».
+
+### Ajouté
+- **Lancement d'un worker par un script** : le tableau de bord écrit une fiche de lancement à côté de chaque brief, et le worker d'un groupe se lance au terminal par `node <script> <brief>` ; le script cherche lui-même `claude` dans le PATH. flow-board reconnaît cette commande comme un lancement et l'approuve en mode auto pour le seul groupe demandé, et rien d'autre.
+- **Mode par défaut des missions** : un réglage par projet et par poste, choisi dans la page « Réglages » du COO, met en tête de chaque carte de lancement le bouton du mode choisi, colore « ⚡ Auto » d'une mission ouverte à la main quand il vaut « auto », et le COO le lit dans son relevé.
+- **Avis du COO sur les pistes** : le bouton « ✦ Avis du COO » demande son avis sur les pistes en attente ; le COO les coche ou les écarte (`avis-keep`, `avis-drop`) seulement après la réponse tapée de la personne. « Écarter » une piste d'un clic, avec confirmation ; le brief d'une mission « Pistes de rétro » cite le dernier commentaire du COO ; « ✓ Clore la mission » quand il ne reste rien à découper.
+- **Pistes pour mathis-plugins** : une rétro d'un autre projet les dépose à part, dans leur propre fichier sous `~/.claude` ; le relevé du COO dit combien attendent, et un bouton donne leur prompt prêt à coller.
+- **Consultant** : les consignes générées demandent l'avis de l'agent `agents:consultant` à la place de l'advisor ; il est rangé « Autre » dans l'onglet Agents.
+- **Réveil** : une mission en attente est réveillée quand sa dernière retenue se lève, même sans groupe fini ou par une écriture du COO ; la réponse de l'outil lui dit pourquoi elle a été réveillée et ce qui la retient encore.
+- **Fermeture** : un `.venv` est jetable, un dépôt imbriqué jamais ; des fichiers ignorés s'acceptent par leur nom ; un worktree à HEAD détachée se retire quand rien n'est perdu ; une vieille branche de l'app non fusionnée est gardée et nommée ; une discussion de l'app se retrouve par son id de lancement ou son titre.
+- **Revues** : l'instantané d'un ticket se prend d'après `git status` (`--depuis-status`) ; un dossier temporaire se donne par `--tmp` ; les consignes acceptent un chemin absolu sous le dépôt et joignent celles du projet.
+- **Titres des workers** : « <mission> · Groupe A · <thème> », les anciens titres restant reconnus.
+
+### Modifié
+- **Siège du COO** : il reste à sa discussion, comme une mission ; la fin d'une discussion ne le libère plus.
+- **Procédure d'un worker** : la section par ticket est coupée du noyau, et un aide-mémoire court sert à la reprise après une compaction.
+- **Carte de lancement du COO** : elle nomme les choses par leur nom et donne le chemin exact d'un document.
+- **Manager** : il ne relaie plus un point d'étape, relit son propre correctif et refait une écriture refusée.
+
+### Corrigé
+- L'id d'app d'une mission lancée par une carte est gardé jusqu'à sa fermeture ; une étape de livraison refusée s'arrête au lieu de rester « en cours » ; un lancement de groupes qui lève annule ses liens et le dit.
+- « ✓ Archiver » : plus de marque « clic » depuis un id hors forme, une mission relancée n'est plus retenue, le bouton n'est plus montré pour la mission que montre la discussion du COO.
+- Mode auto : la fin d'une discussion n'éteint plus l'auto d'une mission reprise ailleurs ; la pause laissée par une relance n'est plus perdue, et Claude apprend qu'elle est en pause.
+
+---
+
 ## 0.92.0 — 2026-12-12
 
 Une mission : « Découpage des pistes de rétro » (58 pistes de rétro en 41 tickets).

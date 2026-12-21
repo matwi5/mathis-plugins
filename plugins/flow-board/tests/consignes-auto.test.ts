@@ -74,7 +74,7 @@ const opened = async ($: any, on: any, entry: string, isAuto: boolean) => {
   return { clock, ...w }
 }
 
-const COMMON = ['Auto mode is on for this mission', '"origin": "recommendation"', '"origin": "skipped-validation"', 'Six kinds of decisions stay with the user', '{"waiting": [{"id"', 'PushNotification', 'Before coding a decision you take alone outside the framing (a design change, a question in a sensitive area settled by you), consult the advisor (the advisor tool, when you have it), once per decision']
+const COMMON = ['Auto mode is on for this mission', '"origin": "recommendation"', '"origin": "skipped-validation"', 'Six kinds of decisions stay with the user', '{"waiting": [{"id"', 'PushNotification', 'Before coding a decision you take alone outside the framing (a design change, a question in a sensitive area settled by you, a choice covered by an autonomy box), write it first: the draft of its entry of the decision file', "then ask the consultant's opinion on that draft (the `agents:consultant` specialist, moment (c) of the rule « Demander l'avis du consultant »", '), once per decision; the entry you then record says that the consultant was consulted and what its opinion changed']
 // Le texte de la notification vient de la même fonction que celui du mod (`autoNotices`).
 const NOTICE = `« ${autoQuestionsNotice('Boutique', 'N')} »`
 

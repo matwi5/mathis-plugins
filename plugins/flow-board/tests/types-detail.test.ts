@@ -32,6 +32,26 @@ test('le type d’un spécialiste : son subagent_type, puis ce que flow-board a 
   expect(agentTypeOf(undefined, undefined, 'Quelque chose')).toBe('other')
 })
 
+test('un consultant est « Autre », quels que soient son sujet et l’étape en cours, repli general-purpose compris', () => {
+  for (const description of ['Consultant · spec', 'Consultant · plan', 'Un avis quelconque']) {
+    expect(agentTypeOf('agents:consultant', undefined, description)).toBe('other')
+  }
+  expect(agentTypeOf('agents:consultant', 'review', 'Consultant · spec')).toBe('other')
+  // L'agent du plugin l'est par son subagent_type, même sous une autre description.
+  expect(agentTypeOf('agents:consultant', 'review', 'Un avis quelconque')).toBe('other')
+  expect(agentTypeOf('Agents:Consultant', undefined, 'Relecture du plan')).toBe('other')
+  for (const description of ['Consultant · spec', 'Consultant · plan', 'Consultant · décision S4', 'Consultant · 03']) {
+    expect(agentTypeOf('general-purpose', undefined, description)).toBe('other')
+    expect(agentTypeOf('general-purpose', 'review', description)).toBe('other')
+    expect(agentTypeOf(undefined, undefined, description)).toBe('other')
+  }
+  // Seule la description qui commence par « Consultant · » change de genre.
+  expect(agentTypeOf('general-purpose', undefined, 'Spec · 03')).toBe('review')
+  expect(agentTypeOf('general-purpose', undefined, 'Revue du consultant · spec')).toBe('review')
+  expect(agentTypeOf('general-purpose', undefined, 'Plan du consultant')).toBe('plan')
+  expect(agentTypeOf('general-purpose', 'implement', 'Avis consultant · spec')).toBe('implement')
+})
+
 test('les tokens s’additionnent requête par requête ; modèles et effort sont relevés', () => {
   let r = startCall(emptyRegistry('s1', '/p', 0), { key: 't1', name: 'X', isBackground: true }, 1)!
   r = spawnAgent(r, { agentId: 'a1', callKey: 't1', isBackground: true }, new Set(), 1)!

@@ -1,6 +1,6 @@
 # Procédure d'un worker de groupe : sans git (section 9)
 
-Annexe du noyau `procedure-groupe.md` (dans le dossier de ce fichier), à lire seulement quand le prompt dit que le dossier de travail n'a pas de git. Les numéros de section sont ceux de la procédure entière : les sections 1, 2, 3, 7 et 8 sont dans le noyau, les sections 4 à 6 dans `procedure-groupe-fin.md`. « Je », « me » et « moi » désignent la personne qui porte la mission, comme dans le noyau.
+Annexe du noyau `procedure-groupe.md` (dans le dossier de ce fichier), à lire seulement quand le prompt dit que le dossier de travail n'a pas de git. Les numéros de section sont ceux de la procédure entière : les sections 1, 3, 7 et 8 sont dans le noyau, la section 2 dans `procedure-groupe-ticket.md`, les sections 4 à 6 dans `procedure-groupe-fin.md`. « Je », « me » et « moi » désignent la personne qui porte la mission, comme dans le noyau.
 
 ## 9. Sans git
 

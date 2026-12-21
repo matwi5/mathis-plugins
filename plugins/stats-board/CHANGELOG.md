@@ -4,6 +4,13 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.15.0 — 2026-12-21
+
+### Ajouté
+- **Récap d'une mission** : les workers titrés « <mission> · Groupe A · <thème> » sont retrouvés, les anciens titres aussi.
+
+---
+
 ## 0.14.0 — 2026-11-24
 
 ### Ajouté

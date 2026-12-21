@@ -76,7 +76,9 @@ for (const v of [1, 2])
     expect(shown).not.toContain('Liste des cartes illisible')
     expect(shown).toContain('Carte kcartea01')
     expect(shown).toContain('Carte kcarteb01')
-    expect(said).not.toContain('UNREADABLE')
+    // L'alerte de la liste des cartes, elle seule : le relevé peut dire illisible un autre fichier (le mode par défaut des
+    // missions se lit illisible dans ce monde, qui ne dit pas le dépôt).
+    expect(said).not.toContain('List of launch cards: UNREADABLE')
     expect(said).toContain('kcartea01')
     expect(said).toContain('kcarteb01')
   })

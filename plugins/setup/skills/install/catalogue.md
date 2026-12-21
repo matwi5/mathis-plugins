@@ -6,7 +6,7 @@ Lu par `/setup:install`. Une ligne par plugin : ce qu'il apporte, ce qu'il exige
 
 | Plugin | Apporte | Dépend de | Prérequis | Réglage à l'installation | Règles |
 |---|---|---|---|---|---|
-| `agents` | Spécialistes routés par coût : `agents:explorer` (Haiku, lecture seule) et `agents:researcher` (Sonnet, documentation) | — | — | — | `agents.md` |
+| `agents` | Spécialistes routés par coût : `agents:explorer` (Haiku, lecture seule), `agents:researcher` (Sonnet, documentation) et `agents:consultant` (Fable 5.2, avis en lecture seule) | — | — | — | `agents.md` |
 | `project` | Convention de projet (`/project:new`, `/project:audit`) et commandes git (`commit`, `sync`, `push`, `pr`, `version`) que seul l'utilisateur lance | — | `git` ; `gh` pour `pr` et le suivi de CI ; Python 3.8+ pour `/project:audit` | — | `project.md` |
 | `mattpocock-skills` | Copie figée des skills de Matt Pocock (grilling, spec, tickets, TDD, revue de code) | — | — | Doublon amont à couper (voir plus bas) | — |
 | `flow-board` | Tableau de bord des missions mattpocock-skills (`/flow`) | `mattpocock-skills` (obligatoire) ; `project` (conseillé : étapes de livraison) | Claude Code 2.1.286+ | — | `flow-board.md` |
@@ -59,4 +59,4 @@ Option `model` du plugin : `opus` (par défaut), `sonnet` ou `haiku`, toujours e
 
 ## Barre d'état (facultative)
 
-`statusLine` de `~/.claude/settings.json` : `{"type": "command", "command": "bash ~/.claude/plugins/marketplaces/mathis-plugins/config/statusline.sh"}`. Elle affiche dossier, modèle et effort, contexte, quotas 5 h et semaine ; il lui faut Python 3.
+`statusLine` de `~/.claude/settings.json` : `{"type": "command", "command": "bash ~/.claude/plugins/marketplaces/mathis-plugins/config/statusline.sh"}`. Elle affiche dossier, modèle et effort, contexte, quotas 5 h et semaine, et la part du quota hebdomadaire de Fable ; il lui faut Python 3. Pour Fable, elle lit le jeton OAuth de `~/.claude/.credentials.json` et interroge l'endpoint d'usage de claude.ai (celui de `/usage`), au plus toutes les 5 minutes (cache `~/.claude/cache/statusline-usage.json`) ; sans ce fichier, la jauge Fable ne paraît pas.

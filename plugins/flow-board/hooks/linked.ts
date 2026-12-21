@@ -9,6 +9,7 @@
 // - Reconnue par son titre seul, une session est montrée mais jamais effacée avec le manager (S15).
 
 import type { LinkedLaunch, Relay, SessionRegistry } from '../types'
+import { SKILLS } from './catalog.ts'
 
 /** Ce qu'on sait d'un worker par son lancement dans `claude --bg` (`state.json` de son job). */
 export type JobInfo = { sessionId?: string; name?: string; state?: string; updatedAt?: number }
@@ -43,21 +44,65 @@ export const LINKED_STALE_MS = 30 * 60_000
 const norm = (title: string): string => title.toLowerCase().replace(/\s+/g, ' ').replace(/[·›»>"']/g, '').trim()
 
 /**
- * Le séparateur entre le titre de la mission et celui du worker : « > », en ASCII, depuis
- * que l'app affiche « ' » à la place de « › » (décision de la rétro de la mission « Frise, groupes et
- * titres »). Les anciens titres se lisent encore : « › », sa forme déformée par une page de code
- * (« â€º »), et « ' » entre deux espaces (une apostrophe n'en a pas).
+ * Le séparateur entre le titre de la mission et celui du worker : « · », comme entre le rôle et le
+ * thème (« <mission> · Groupe A · <thème> »). Avant lui, « > » : une surface de l'app l'écrivait en
+ * apostrophe, une autre en `&gt;`. Les anciens titres se lisent encore, d'abord et d'après le
+ * dernier : « > », « › », sa forme déformée par une page de code (« â€º »), et « ' » entre deux
+ * espaces (une apostrophe n'en a pas).
  */
-export const TITLE_SEPARATOR = '>'
-const SEPARATORS = /›|â€º| > | ' /g
+export const TITLE_SEPARATOR = '·'
+const OLD_SEPARATORS = /›|â€º| > | ' /g
+
+/** « · », ou sa forme déformée par une page de code (« Â· »). */
+const DOT = '(?:Â)?·'
+
+/** Les rôles d'un titre de worker autres qu'un groupe, tels qu'écrits : « Bug » et les libellés à `linkedStep`. */
+export const NAMED_ROLES: readonly string[] = ['Bug', ...Object.values(SKILLS).flatMap(d => (d.items?.linkedStep !== undefined ? [d.items.label] : []))]
+
+/**
+ * Les rôles qu'un titre de worker porte après le préfixe de la mission : « Groupe <id> », avec ou sans
+ * « (envoi N) », « Bug », et le libellé des éléments d'une phase qu'une session à part traite (`linkedStep`
+ * du catalogue : « Pistes »). L'id d'un groupe a la classe que `link.ts` lit (`groupe\s+([^\s·:,()]+)`).
+ */
+const ROLE = `(?:${['groupe\\s+[^\\s·:,()]+(?:\\s*\\(envoi\\s+\\d+\\))?', ...NAMED_ROLES.map(label => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))].join('|')})`
+const ROLE_ONLY = new RegExp(`^${ROLE}$`, 'i')
+const STARTS_WITH_ROLE = new RegExp(`^\\s*${ROLE}\\s*${DOT}`, 'i')
+/** Le premier « · » que suit un rôle connu, lui-même suivi de « · ». */
+const NEW_SEPARATOR = new RegExp(`\\s${DOT}\\s*(?=${ROLE}\\s*${DOT})`, 'i')
+
+/**
+ * Vrai si le texte n'est qu'un rôle connu (« Bug », « pistes », « Groupe A (envoi 2) ») : un titre de mission
+ * pareil ne fait aucun préfixe (`linkedPrefix`), sans quoi le titre du worker commencerait par un rôle et se
+ * lirait en entier. Le même prédicat de rôle que la coupe du titre.
+ */
+export const isRoleOnly = (text: string): boolean => ROLE_ONLY.test(text.trim())
+
+/** Les anciens séparateurs d'un texte, remplacés par une espace : un préfixe de mission n'en porte aucun. */
+export const withoutOldSeparators = (text: string): string => text.replace(/›|â€º/g, ' ').replace(/ '(?= |$)/g, ' ').replace(/ >(?= |$)/g, ' ')
+
+/**
+ * Où finit le séparateur « · » d'un titre sans ancien séparateur : après le premier « · » que suit un rôle
+ * connu, lui-même suivi de « · » ; -1 pour un titre qui commence par un rôle (« Groupe A · <thème>, sans
+ * préfixe ») ou qui n'en porte pas. Le préfixe que le mod écrit n'a ni « · » ni ancien séparateur, et
+ * n'est jamais un rôle : la coupe tombe sur le séparateur, quel que soit le thème.
+ */
+const newSeparatorEnd = (title: string): number => {
+  if (STARTS_WITH_ROLE.test(title)) return -1
+  const m = NEW_SEPARATOR.exec(title)
+  return m ? m.index + m[0].length : -1
+}
 
 /** Vrai si le titre porte un séparateur de worker, nouveau ou ancien. */
-export const hasSeparator = (title: string): boolean => new RegExp(SEPARATORS.source).test(title)
+export const hasSeparator = (title: string): boolean => new RegExp(OLD_SEPARATORS.source).test(title) || newSeparatorEnd(title) >= 0
 
-/** La partie d'un titre de worker après son dernier séparateur ; le titre entier sans séparateur. */
+/**
+ * La partie d'un titre de worker après son séparateur : un ancien d'abord, d'après le dernier ; sinon le
+ * premier « · » que suit un rôle connu ; le titre entier sans séparateur.
+ */
 export const ownPart = (title: string): string => {
   let end = -1
-  for (const m of title.matchAll(SEPARATORS)) end = m.index! + m[0].length
+  for (const m of title.matchAll(OLD_SEPARATORS)) end = m.index! + m[0].length
+  if (end < 0) end = newSeparatorEnd(title)
   return end >= 0 ? title.slice(end) : title
 }
 
@@ -81,7 +126,7 @@ export type LinkInput = {
 /** Un id de lancement assez long pour reconnaître une session par le début de son id : pas moins de 8 caractères. */
 const ID_MIN = 8
 
-/** La lettre du groupe qu'un titre de lancement nomme (« … > Groupe B · … »). */
+/** La lettre du groupe qu'un titre de lancement nomme (« … · Groupe B · … », ou « … > Groupe B · … » avant « · »). */
 const groupOf = (title: string | undefined): string | undefined => /\bgroupe\s+([a-z0-9]+)\b/i.exec(title ?? '')?.[1]?.toUpperCase()
 
 /**
@@ -99,10 +144,18 @@ export const isSameProject = (root: string, other: string): boolean => {
 
 /**
  * Le titre d'une session reconnue par sa mission : la fin de son titre de discussion
- * (« … > Groupe A · Synchro ») ; sans elle, son groupe, car son titre de repli est celui de la mission.
+ * (« … · Groupe A · Synchro », ou « … > Groupe A · Synchro » avant « · »), ou son titre entier quand il commence
+ * par son rôle (une mission sans préfixe : « Groupe A · Synchro ») ; sans elle, son groupe, car son titre de
+ * repli est celui de la mission.
  */
-const runTitle = (o: SessionRegistry): string =>
-  o.title !== undefined && hasSeparator(o.title) ? shortTitle(o.title) : o.group ? `Groupe ${o.group}` : shortTitle(o.title ?? o.session.slice(0, 8))
+const runTitle = (o: SessionRegistry): string => {
+  if (o.title !== undefined && new RegExp(OLD_SEPARATORS.source).test(o.title)) return shortTitle(o.title)
+  // Un titre à « · » ou qui commence par son rôle : seulement s'il nomme le groupe de la session. Le titre de repli
+  // est celui de la mission, qui peut lui-même commencer par un rôle (« Bug · relevé ») ou en porter un (« Lot · Groupe B · suite »).
+  const own = o.title !== undefined && (hasSeparator(o.title) || STARTS_WITH_ROLE.test(o.title)) ? shortTitle(o.title) : undefined
+  if (own !== undefined && (o.group === undefined || groupOf(own) === String(o.group).toUpperCase())) return own
+  return o.group ? `Groupe ${o.group}` : shortTitle(o.title ?? o.session.slice(0, 8))
+}
 
 /**
  * Les workers du manager, dans l'ordre de lancement : ceux que sa mission

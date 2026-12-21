@@ -33,8 +33,12 @@ export const COO_SKILL = `${SELF}:coo`
 /** Le skill qui allume la surveillance de nuit, tapé par la personne dans la discussion du COO. */
 export const NIGHT_SKILL = `${SELF}:nuit`
 
-/** Une écriture du siège : prise (siège libre ou déjà ici), reprise (« ↻ Reprendre ici »), rafraîchissement, libération. */
-export type SeatWrite = 'take' | 'retake' | 'refresh' | 'release'
+/**
+ * Une écriture du siège : prise (siège libre ou déjà ici), reprise (« ↻ Reprendre ici »), rafraîchissement, reprise d'un
+ * siège libéré au nom d'ici par une version d'avant (`own`), prise neuve au même id quand l'arrêt de la nuit a raté à la fin
+ * de la discussion (`renew`). Rien ne le libère : il reste à sa discussion.
+ */
+export type SeatWrite = 'take' | 'retake' | 'refresh' | 'own' | 'renew'
 
 /**
  * Ce que Claude lit avec chaque message d'une discussion qui a demandé le siège du COO, d'après le siège
@@ -44,7 +48,7 @@ export const seatContext = (board: Board, here: string, now: number, isRead: boo
   if (board.delegate || board.cooHere === undefined || activeRun(board)) return null
   if (!isRead) return `COO seat (flow-board): the missions file could not be read, so the seat is unknown. Write nothing as COO until it reads again, and tell the user: « ${SEAT_UNREAD} »`
   if (seatState(board.coo, here, now) === 'mine') return 'COO seat (flow-board): held by this discussion. You are the COO of this project: follow the /flow-board:coo instructions.'
-  return 'COO seat (flow-board): NOT held by this discussion (another discussion holds it, it was released, or this discussion was cleared). Write nothing as COO: no roadmap, no coordination entry, no relayed decision, no launch. Tell the user that « ↻ Reprendre ici » in the band takes the seat back.'
+  return 'COO seat (flow-board): NOT held by this discussion (another discussion holds it, it is free, or this discussion was cleared). Write nothing as COO: no roadmap, no coordination entry, no relayed decision, no launch. Tell the user that « ↻ Reprendre ici » in the band takes the seat back.'
 }
 
 /**

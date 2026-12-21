@@ -26,6 +26,10 @@ Toutes les commandes se lancent à la main (`disable-model-invocation`), car ell
 
 `/project:push`, `/project:audit`, `/project:new` et `/project:version` commencent par une liste de tâches de Claude Code, une entrée par étape du skill, tenue à jour au fil du travail : le déroulé s'affiche toujours de la même façon, dans le terminal comme dans l'app desktop. Seule exception : `/project:push` sur une branche qui n'a rien à pousser (à jour avec son amont, arbre propre, aucune étiquette en attente) le dit en une ligne et s'arrête, sans liste de tâches (il suit encore la CI du dernier commit quand le dépôt en a une).
 
+## Fins de ligne
+
+Le gabarit `templates/gitattributes` fixe les fins de ligne d'un dépôt : LF partout (`* text=auto eol=lf`), CRLF pour les scripts de Windows (`*.cmd`, `*.bat`, `*.ps1`), les images courantes et les PDF en binaire. Sur un poste Windows en `core.autocrlf=true`, il fait taire « LF will be replaced by CRLF » pour les fichiers texte écrits en LF. `/project:new` l'écrit à la racine sous le nom `.gitattributes`, juste après le `git init` qu'il propose, quand le projet n'en a pas ; il ne modifie jamais un `.gitattributes` déjà là et ne lance aucune renormalisation. Dans un projet qui existe déjà sans ce fichier, Claude le propose une fois, quand une sortie de git montre cet avertissement ou que le porteur parle des fins de ligne, après l'opération git (`reference/git.md`, « Line endings »), et ne l'écrit que sur l'accord du porteur, un refus, noté dans le `DECISIONS.md` du projet, valant pour la suite ; la renormalisation des fichiers déjà commités (`git add --renormalize`) attend aussi son accord, et la configuration git du poste (`core.autocrlf`) n'est jamais touchée. Le gabarit ne porte pas de point en tête : nommé `.gitattributes`, il s'appliquerait au dossier `templates/` de ce dépôt.
+
 ## Convention
 
 Décrite dans [`reference/conventions.md`](reference/conventions.md) : structure, rôle de chaque fichier, choix du mécanisme (`CLAUDE.md`, règles, skills, hooks), règles de rédaction des fichiers d'instructions (appliquées avec `/claude-api prompt-audit` et `/doctor`), recommandations Claude Code et Opus 5.5, migration des anciennes structures. Les tâches du projet vivent dans Asana (le projet de suivi de l'utilisateur) ; il n'y a pas de `TODO.md`.
@@ -36,7 +40,7 @@ Décrite dans [`reference/conventions.md`](reference/conventions.md) : structure
 project/
 ├── .claude-plugin/plugin.json
 ├── reference/        # conventions.md (la convention), git.md (règles git partagées) ; documentation.md, demarrage.md, compte-rendu.md (lus à partir du CLAUDE.md commun)
-├── templates/        # modèles des fichiers générés
+├── templates/        # modèles des fichiers générés, dont gitattributes (fins de ligne)
 ├── scripts/audit.py  # contrôles mécaniques, Python standard, lecture seule
 └── skills/           # new, audit, commit, sync, push, pr, version
 ```

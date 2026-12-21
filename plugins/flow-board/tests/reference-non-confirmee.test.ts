@@ -1,8 +1,9 @@
 // Stockage : les deux modes (scripts/check.py relance ce fichier dans le mode qu'il n'a pas eu : tests/stockage.ts).
 import { expect, mock, test } from 'claude-code/testing'
 
-import { applyReport, AUTO_STOPS, emptyBoard, isEndedPause, managerReachOf, newRun, parkActive, reopenNotice, switchOnAuto, type ManagerReach } from '../hooks/model.ts'
-import type { Board, Run } from '../types'
+import { applyReport, AUTO_STOPS, emptyBoard, isEndedPause, managerReachOf, newRun, parkActive, reopenNotice, restoreDelegate, switchOnAuto, type ManagerReach } from '../hooks/model.ts'
+import type { Board, Run, Ticket } from '../types'
+import { playStep, stepUsage, stoppedStep } from './flux-turn-step.ts'
 import { storageMode } from './stockage.ts'
 
 // Un worker avait fini à 16:36 UTC le 16/11/2026 face à un manager arrêté : l'envoi à sa référence avait répondu
@@ -426,4 +427,255 @@ test('dans un worker, un libellé déclaré fait rappeler le choix d’expérien
   seed(w, managerBoard('off'))
   const manual = String((await $.tool.call({ tool: TOOL, decided: [{ what: 'Bouton « Annuler » retiré' }] } as any)).result)
   expect(manual).not.toContain('experience choice')
+})
+
+// ─── La mission du dépôt principal : lue, illisible, ou sans fichier commun ──
+
+// Un worker dans un worktree relit la mission de son manager dans le fichier commun du dépôt principal. Quand ce
+// fichier existe et ne se lit pas (ou pas comme le board de ce dépôt), rien ne se décide d'après la copie de `$.store`,
+// peut-être périmée ; quand il n'existe pas (absence confirmée par la liste de son dossier), cette copie se lit.
+// Invariant : la délégation d'un worker n'est jamais retirée, et rien n'est décidé pour lui, d'après une copie que le
+// fichier commun pourrait contredire ; ces lectures n'écrivent jamais rien dans la mission du dépôt principal.
+
+const MAIN_KEY = 'board:c:/proj'
+
+/** Aucune écriture de la mission du dépôt principal : ni son fichier commun, ni sa clé de `$.store` (octets relus). */
+const expectMainUntouched = (w: World, before: { mem: string; file: string | null }) => {
+  expect(w.writes.filter(p => p.endsWith('/flow-board/parcours/c-proj.json'))).toEqual([])
+  expect(JSON.stringify(w.mem[MAIN_KEY])).toBe(before.mem)
+  expect(w.mainFile.text).toBe(before.file)
+}
+const snapshotMain = (w: World) => ({ mem: JSON.stringify(w.mem[MAIN_KEY]), file: w.mainFile.text })
+
+/** Le fichier commun du dépôt principal absent : son dossier se liste et ne porte pas son nom (`isMissing`), ou le porte. */
+const dropMainFile = (w: World, isMissing: boolean) => {
+  w.mainFile.text = null
+  w.claude[isMissing ? 'flow-board/parcours/autre-projet.json' : 'flow-board/parcours/c-proj.json'] = '{}'
+}
+
+const DONE_BOARD = (): Board => {
+  const b = managerBoard('off')
+  return { ...b, runs: [{ ...runOf(b), status: 'done' }] }
+}
+
+test('fichier commun absent : la mission se lit dans $.store, et la réponse ne la dit plus illisible', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on)
+  seed(w, managerBoard('ended'))
+  dropMainFile(w, true)
+  const before = snapshotMain(w)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  const text = String((await $.tool.call({ tool: TOOL, delegate: 'mboutique1', group: 'B', main: '[0a1b2c]' } as any)).result)
+  expect(text).toContain("That reference is not confirmed: the manager's discussion has stopped.")
+  expect(text).toContain('« Mission Boutique : à rouvrir »')
+  expect(text).not.toContain('could not read the mission')
+  // Le titre aussi vient de la copie de $.store.
+  expect(text).toContain('works for the mission "Boutique"')
+  expectMainUntouched(w, before)
+})
+
+test('fichier commun que exists dit absent mais que son dossier liste : illisible, jamais la copie de $.store', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on)
+  seed(w, managerBoard('ended'))
+  dropMainFile(w, false)
+  const before = snapshotMain(w)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  const text = String((await $.tool.call({ tool: TOOL, delegate: 'mboutique1', group: 'B', main: '[0a1b2c]' } as any)).result)
+  if (isFileMode) {
+    expect(text).toContain('could not read the mission')
+    expect(text).not.toContain('Boutique')
+  } else expect(text).toContain('« Mission Boutique : à rouvrir »')
+  expectMainUntouched(w, before)
+})
+
+test('fichier commun qui porte le board d’une autre racine : illisible', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on)
+  seed(w, managerBoard('ended'))
+  w.mainFile.text = JSON.stringify({ ...managerBoard('ended'), root: 'C:/autre' })
+  const before = snapshotMain(w)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  const text = String((await $.tool.call({ tool: TOOL, delegate: 'mboutique1', group: 'B', main: '[0a1b2c]' } as any)).result)
+  if (isFileMode) {
+    expect(text).toContain('could not read the mission')
+    expect(text).not.toContain('Boutique')
+  } else expect(text).toContain('« Mission Boutique : à rouvrir »')
+  expectMainUntouched(w, before)
+})
+
+test('fichier commun absent et copie de $.store qui lève à la lecture : illisible', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on)
+  seed(w, managerBoard('ended'))
+  dropMainFile(w, true)
+  // La clé lève à la lecture ; une écriture se note (le mod avale une écriture ratée : il faut la voir).
+  const keyWrites: unknown[] = []
+  Object.defineProperty(w.mem, MAIN_KEY, {
+    get: () => {
+      throw new Error('EIO store')
+    },
+    set: (value: unknown) => {
+      keyWrites.push(value)
+    },
+    enumerable: true,
+    configurable: true,
+  })
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  const text = String((await $.tool.call({ tool: TOOL, delegate: 'mboutique1', group: 'B', main: '[0a1b2c]' } as any)).result)
+  expect(text).toContain('could not read the mission')
+  expect(text).not.toContain('Boutique')
+  expect(w.writes.filter(p => p.endsWith('/flow-board/parcours/c-proj.json'))).toEqual([])
+  expect(keyWrites).toEqual([])
+})
+
+test('fichier commun illisible : le titre de la copie de $.store n’est pas repris', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on)
+  seed(w, managerBoard('on'))
+  w.mainFile.isFailing = true
+  const before = snapshotMain(w)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  const text = String((await $.tool.call({ tool: TOOL, delegate: 'mboutique1', group: 'B', main: '[0a1b2c]' } as any)).result)
+  if (isFileMode) expect(text).not.toContain('Boutique')
+  else expect(text).toContain('works for the mission "Boutique"')
+  expectMainUntouched(w, before)
+})
+
+/** La délégation gardée du worker, telle que `keepDelegate` l'écrit dans son magasin. */
+const keepDelegation = (w: World) => {
+  w.mem['delegate:session-W'] = { run: 'mboutique1', at: T0, group: 'B', main: '[0a1b2c]' }
+}
+
+test('délégation gardée et fichier commun illisible : elle revient au chargement, même quand la copie de $.store dit la mission finie', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on)
+  seed(w, DONE_BOARD())
+  w.mainFile.isFailing = true
+  keepDelegation(w)
+  const before = snapshotMain(w)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  const text = String((await $.tool.call({ tool: TOOL, note: 'reprise' } as any)).result)
+  // Toujours worker de la mission : la réponse parle de son manager, mission illisible.
+  if (isFileMode) expect(text).toContain('could not read the mission')
+  // En mode $.store, cette copie est le stockage même : la mission finie retire la délégation.
+  else expect(text).not.toContain("manager's discussion")
+  expectMainUntouched(w, before)
+})
+
+test('délégation gardée et fichier commun qui dit la mission finie : elle ne revient pas', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on)
+  seed(w, DONE_BOARD())
+  keepDelegation(w)
+  const before = snapshotMain(w)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  const text = String((await $.tool.call({ tool: TOOL, note: 'reprise' } as any)).result)
+  expect(text).not.toContain("manager's discussion")
+  expect(text).not.toContain('could not read the mission')
+  expectMainUntouched(w, before)
+})
+
+test('fichier commun illisible : la règle d’effort du worker ne lit pas la copie de $.store, high sensibilité inconnue', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on)
+  const sent: (string | undefined)[] = []
+  const answer = stoppedStep(stepUsage('claude-opus-5-5'))
+  on('turn.step', async function* (_$: unknown, e: any) {
+    sent.push(e.effort)
+    return yield* answer(_$, e)
+  })
+  const base = managerBoard('on')
+  const tickets: Ticket[] = [{ id: 't2', name: 'Deux', status: 'todo', sensitive: false, files: ['b.ts'] }]
+  const report = { tickets, groups: [{ id: 'B', name: 'B', tickets: ['t2'] }, { id: 'C', name: 'C', tickets: [] }] }
+  const planned = applyReport(base, report, T0 + 3_000).board
+  seed(w, planned)
+  w.mainFile.isFailing = true
+  const before = snapshotMain(w)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  await $.tool.call({ tool: TOOL, delegate: 'mboutique1', group: 'B', main: '[0a1b2c]' } as any)
+  await $.tool.call({ tool: TOOL, set: [{ id: 't2', status: 'doing' }] } as any)
+  await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
+  // Mode fichier : la mission illisible, sensibilité inconnue ; mode $.store : la copie est le stockage, t2 non sensible.
+  expect(sent).toEqual([isFileMode ? 'high' : 'medium'])
+  expectMainUntouched(w, before)
+})
+
+// La même règle à la racine de la mission (pas de worktree) : le stockage ne se lit pas, la copie chargée de `$.store`
+// dit la mission finie ; la délégation gardée revient quand même, seule une mission lue finie la retire.
+test('restoreDelegate : un stockage illisible qui dit la mission finie ne retire pas la délégation ; lu, il la retire', () => {
+  const done = DONE_BOARD()
+  const kept = { run: 'mboutique1', at: T0, group: 'B', main: '[0a1b2c]' }
+  expect(restoreDelegate(done, kept, T0 + 10_000).delegate).toBeUndefined()
+  expect(restoreDelegate(done, kept, T0 + 10_000, true).delegate).toMatchObject({ run: 'mboutique1', group: 'B' })
+})
+
+test('à la racine de la mission, fichier commun illisible et copie de $.store qui dit la mission finie : la délégation revient au chargement', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on, 'C:/proj')
+  seed(w, DONE_BOARD())
+  w.mainFile.isFailing = true
+  keepDelegation(w)
+  const before = snapshotMain(w)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  const text = String((await $.tool.call({ tool: TOOL, note: 'reprise' } as any)).result)
+  if (isFileMode) expect(text).toContain('could not read the mission')
+  else expect(text).not.toContain("manager's discussion")
+  expectMainUntouched(w, before)
+})
+
+test('à la racine de la mission, fichier commun illisible : la règle d’effort ne lit pas la copie chargée de $.store, high sensibilité inconnue', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on, 'C:/proj')
+  const sent: (string | undefined)[] = []
+  const answer = stoppedStep(stepUsage('claude-opus-5-5'))
+  on('turn.step', async function* (_$: unknown, e: any) {
+    sent.push(e.effort)
+    return yield* answer(_$, e)
+  })
+  const tickets: Ticket[] = [{ id: 't2', name: 'Deux', status: 'todo', sensitive: false, files: ['b.ts'] }]
+  const report = { tickets, groups: [{ id: 'B', name: 'B', tickets: ['t2'] }, { id: 'C', name: 'C', tickets: [] }] }
+  seed(w, applyReport(managerBoard('on'), report, T0 + 3_000).board)
+  w.mainFile.isFailing = true
+  const before = snapshotMain(w)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  await $.tool.call({ tool: TOOL, delegate: 'mboutique1', group: 'B', main: '[0a1b2c]' } as any)
+  await $.tool.call({ tool: TOOL, set: [{ id: 't2', status: 'doing' }] } as any)
+  await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
+  expect(sent).toEqual([isFileMode ? 'high' : 'medium'])
+  expectMainUntouched(w, before)
+})
+
+test('à la racine de la mission, fichier commun absent confirmé : la mission se lit dans $.store pour la règle d’effort', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on, 'C:/proj')
+  const sent: (string | undefined)[] = []
+  const answer = stoppedStep(stepUsage('claude-opus-5-5'))
+  on('turn.step', async function* (_$: unknown, e: any) {
+    sent.push(e.effort)
+    return yield* answer(_$, e)
+  })
+  const tickets: Ticket[] = [{ id: 't2', name: 'Deux', status: 'todo', sensitive: false, files: ['b.ts'] }]
+  const report = { tickets, groups: [{ id: 'B', name: 'B', tickets: ['t2'] }, { id: 'C', name: 'C', tickets: [] }] }
+  seed(w, applyReport(managerBoard('on'), report, T0 + 3_000).board)
+  dropMainFile(w, true)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  await $.tool.call({ tool: TOOL, delegate: 'mboutique1', group: 'B', main: '[0a1b2c]' } as any)
+  await $.tool.call({ tool: TOOL, set: [{ id: 't2', status: 'doing' }] } as any)
+  await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
+  // t2 non sensible, lu dans la copie de $.store (le stockage même sans fichier commun) : l'effort de la session.
+  expect(sent).toEqual(['medium'])
+})
+
+test('à la racine de la mission, fichier que exists dit absent mais que son dossier liste, copie de $.store qui dit la mission finie : la délégation revient', async ($, on) => {
+  mock.clock(on, { now: T0 + 10_000 })
+  const w = world(on, 'C:/proj')
+  seed(w, DONE_BOARD())
+  dropMainFile(w, false)
+  keepDelegation(w)
+  await $.session.start({ cwd: '', surface: null, isInteractive: true })
+  const text = String((await $.tool.call({ tool: TOOL, note: 'reprise' } as any)).result)
+  // Mode fichier : l'absence non confirmée ne décide rien, la délégation revient ; mode $.store : la copie est le stockage.
+  if (isFileMode) expect(text).toContain("manager's discussion")
+  else expect(text).not.toContain("manager's discussion")
 })

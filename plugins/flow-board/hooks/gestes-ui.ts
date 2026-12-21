@@ -14,12 +14,13 @@ import { type GroupView, type OutsideHold, VERSION_MANIFESTS, groupPlan, isCooDi
 import { groupSendSeq, linkedInFlight } from './link.ts'
 import { activeRun, currentPhase, normRoot, shownGroupId } from './basics.ts'
 import { lastCompactionAt } from './registry.ts'
-import { GROUP_ID_FORM_FR, archiveConsent, asciiJson, briefFileName, consentAt, consentDay, groupTitle, groupWorktree, isGroupId, isNotedWorktree, isSafeId, itemsWorktree, linkedPrefix, neutralInPrompt, neutralLine, shellQuote, systemTempDir } from './closing.ts'
+import { GROUP_ID_FORM_FR, archiveConsent, asciiJson, briefFileName, consentAt, consentDay, groupTitle, groupWorktree, isGroupId, isNotedWorktree, isSafeId, itemsWorktree, legacyHead, linkedPrefix, neutralInPrompt, withOldTitles, neutralLine, shellQuote, systemTempDir } from './closing.ts'
 import { breaksLine, retroTranscriptNote } from './compaction.ts'
 import { type QuotaWindow, isFableStuck, modelName } from './effort.ts'
 import { type NightMorning } from './night.ts'
 import { INSTRUCTIONS_IN_PROMPT_FR, briefText, itemList, launchHow, securityMethodFr } from './decoupage.ts'
 import type { BriefParts } from './decoupage.ts'
+import { launchCard, launchCardName, launchCardText } from './fiche-lancement.ts'
 import { PROCEDURE_FILE, REPORTS_SCRIPT_FILE, SUGGEST_RETRY_MS, noteReferences, quietly, reportsScript, sessionRoot } from './socle-session.ts'
 import { nightLogLinesOf, readNight } from './siege-coo.ts'
 
@@ -245,16 +246,14 @@ export const isUnsafe = (x: unknown): x is Unsafe => x !== null && typeof x === 
 export const unsafeToast = (u: Unsafe): string => `Rien n’est mis dans le prompt : ${u.unsafe} est hors forme dans le fichier de mission (relu, peut-être retouché).`
 
 /**
- * Écrit le brief d'un groupe dans le dossier temporaire du système (`dir`, déjà résolu), à un nom
- * neuf : rend son chemin, ou null quand il ne s'écrit pas (nom hors forme, un fichier ou un lien déjà
- * à ce nom, écriture refusée, relecture différente). Un fichier ou un lien déjà là au contrôle n'est
+ * Écrit un fichier neuf (le brief d'un groupe, sa fiche de lancement) dans le dossier temporaire du système
+ * (`dir`, déjà résolu), sous un nom déjà en forme : rend son chemin, ou null quand il ne s'écrit pas (un fichier
+ * ou un lien déjà à ce nom, écriture refusée, relecture différente). Un fichier ou un lien déjà là au contrôle n'est
  * pas réécrit ; `$.fs.write` n'a pas de création exclusive : un lien posé entre le contrôle et
  * l'écriture, par un processus du même compte (le dossier temporaire de macOS et de Windows est propre
  * au compte), serait suivi, et seule la relecture le voit (repli, rien de supprimé).
  */
-async function writeBrief($: any, dir: string, runId: string, groupId: string, at: number, text: string, isFable = false): Promise<string | null> {
-  const name = briefFileName(runId, groupId, at, isFable)
-  if (!name) return null
+async function writeFresh($: any, dir: string, name: string, text: string): Promise<string | null> {
   const path = `${dir}/${name}`
   try {
     if ((await $.fs.exists(path)) !== false) return null
@@ -272,7 +271,7 @@ async function writeBrief($: any, dir: string, runId: string, groupId: string, a
   try {
     await $.fs.write(path, text)
     // Relu après l'écriture : un vrai fichier (pas un lien posé entre-temps), à ce nom sous le dossier
-    // résolu, et le texte écrit ; sinon la demande d'avant (rien n'est supprimé).
+    // résolu, et le texte écrit ; sinon la demande sans brief (rien n'est supprimé).
     const own = await $.fs.stat(path, { resolve: true })
     const real = typeof own?.realPath === 'string' ? own.realPath.replace(/\\/g, '/') : ''
     if (own?.kind !== 'file' || own.isLink === true || real !== path) return null
@@ -284,8 +283,12 @@ async function writeBrief($: any, dir: string, runId: string, groupId: string, a
 
 /**
  * Écrit le brief de chaque groupe lancé (`briefText`), un par groupe (`o.variants` : le Fable sous « ↗ Fable »,
- * l'Opus sinon) : rend leurs chemins, ou la raison, en mots, pour laquelle l'un d'eux ne s'est pas écrit (sans
- * la valeur hors forme) ; la demande d'avant revient alors, pour tous.
+ * l'Opus sinon), et à côté de lui sa fiche de lancement (`launchCard` : le même nom, `.json` à la place de `.md`),
+ * avec les mêmes vérifications : rend leurs chemins, ou la raison, en mots, pour laquelle l'un d'eux ne s'est pas
+ * écrit (sans la valeur hors forme) ; la demande sans brief revient alors, pour tous (la commande `claude --bg` directe). Un groupe sans envoi noté en
+ * forme n'a pas de fiche : son brief ne s'écrit pas non plus. Une fiche dont l'écriture rate laisse son brief, déjà
+ * écrit, sans fiche, et les briefs et fiches des groupes d'avant restent aussi (rien n'est supprimé) : le script de
+ * lancement refuse un brief sans fiche. L'envoi se lit dans `run`, pas dans les vues.
  */
 export async function writeBriefs($: any, run: Run, views: readonly GroupView[], o: BriefParts): Promise<{ paths: { group: string; path: string; isFable: boolean }[]; why?: undefined } | { paths: null; why: string }> {
   const dir = await systemTempDir($)
@@ -300,8 +303,14 @@ export async function writeBriefs($: any, run: Run, views: readonly GroupView[],
   const paths: { group: string; path: string; isFable: boolean }[] = []
   for (const view of views) {
     for (const isFable of o.variants(view)) {
-      const path = await writeBrief($, dir, run.id, view.group.id, at, briefText(run, view, views, hasRules, o, isFable), isFable)
+      const name = briefFileName(run.id, view.group.id, at, isFable)
+      const cardName = launchCardName(name)
+      // La fiche d'abord composée : sans elle, aucun brief ne s'écrit pour ce groupe.
+      const card = launchCard(run, view.group.id, o.launch(view), o.isRepo)
+      if (!card) return { paths: null, why: `fiche de lancement du groupe ${shownGroupId(view.group.id)} impossible à composer (envoi non noté ou valeur hors forme)` }
+      const path = name ? await writeFresh($, dir, name, briefText(run, view, views, hasRules, o, isFable)) : null
       if (!path) return { paths: null, why: `écriture du brief${isFable ? ' Fable' : ''} du groupe ${shownGroupId(view.group.id)} refusée dans le dossier temporaire` }
+      if (!cardName || !(await writeFresh($, dir, cardName, launchCardText(card)))) return { paths: null, why: `écriture de la fiche de lancement du groupe ${shownGroupId(view.group.id)} refusée dans le dossier temporaire` }
       paths.push({ group: view.group.id, path, isFable })
     }
   }
@@ -346,9 +355,6 @@ export const resentFindings = (views: readonly GroupView[]): string =>
 /** Le refus de lancer un groupe à l'id hors forme : ce qu'il faut faire pour le lancer. */
 export const unsafeGroupToast = (ids: readonly string[]): string =>
   `Pas de worker pour ${ids.map(id => `« ${neutralInPrompt(String(id))} »`).join(', ')} : un id de groupe n’a que des ${GROUP_ID_FORM_FR}, sinon sa session ne se fermerait jamais d’office. Renomme le groupe dans le plan (demande à Claude de renvoyer les groupes avec un id en forme), puis lance-le.`
-
-/** Les efforts sous xhigh : relevée à l'un d'eux, une discussion de l'app plafonne la session xhigh qu'elle lance. */
-export const BELOW_XHIGH: readonly string[] = ['low', 'medium', 'high']
 
 /**
  * Ce qu'une demande de revue dit des failles en mode auto : la règle de l'auto (toutes corrigées d'office),
@@ -423,7 +429,7 @@ export async function itemsRequest($: any, run: Run, phase: FlowPhase, ids: read
     `Traite ces ${label} de la phase ${def.label} de la mission « ${neutralInPrompt(run.title)} » dans un worker : ${list}. ` +
     `Avant de la lancer : repère les ${label} qui ont besoin d'une information ou d'une décision de ma part (un accès, un choix entre options) et règle-les d'abord avec moi ici, sinon la session y butera. ` +
     `Puis lance la session, avec un titre qui commence par « ${linkedPrefix(run)}${def.items!.label} · ». ` +
-    launchHow({ many: false, isRepo, ownFolder: true, title: `${linkedPrefix(run)}${def.items!.label} · <sujet>`, worktree: itemsWorktree(run, label, phase.linked?.seq), isOpus: true }) +
+    launchHow({ many: false, isRepo, ownFolder: true, title: `${linkedPrefix(run)}${def.items!.label} · <sujet>`, oldHead: legacyHead(run), worktree: itemsWorktree(run, label, phase.linked?.seq), isOpus: true }) +
     `Si tu ne peux pas la lancer (outil absent, refus, erreur), dis-le-moi avec la raison et n'envoie rien sur ces ${label} à l'outil flow : le tableau de bord les garde à lancer, avec « Redemander » et « Annuler ». ` +
     `Seules les ${label} de ce dépôt vont à la session : une ${def.items!.label.toLowerCase().replace(/s$/, '')} qui touche un autre dépôt (plugins, config commune, autre projet) ne s'applique pas d'ici : ne la mets pas dans le prompt de la session, donne-la-moi dans une liste de corrections prête à confier à un agent de ce dépôt (le constat, puis la correction attendue), et, une fois la session lancée (son id relevé), rends-la à l'outil flow en todo : elle quitte l'envoi et revient à mon choix. Si aucune de ces ${label} n'est de ce dépôt, ne lance pas de session : donne-moi la liste et dis-moi d'utiliser « Annuler » au tableau de bord. ` +
     `Rédige toi-même le background, sans y reprendre le texte des règles : les règles de travail (écritures permises, gestes qui me sont réservés, dépôt public, contraintes du projet) sont dans le document du projet pour les sessions déléguées s'il en a un (son CLAUDE.md le nomme), sinon dans son CLAUDE.md, et dans mes règles communes ; la session les charge d'elle-même, le background les cite par leur chemin. Il ne garde que ce qui varie : le projet en une phrase, la session étudiée par la rétro, la ressource unique à ne pas partager (une appli ouverte), les décisions déjà prises par renvoi au fichier de décisions du projet. ` +
@@ -470,7 +476,7 @@ export async function recoverLinked($: any) {
     session !== undefined
       ? `Vérifie l'état du worker (${session}) qui traite les ${label} de la mission « ${title} » : ${list}. Lis-le ${howToRead}. ` +
         `Si elle travaille encore, dis-le-moi et n'envoie rien. Sinon, contrôle son travail (diff, commits, contrôles), puis envoie à l'outil flow la liste complète des items avec le statut de chacun : ${ITEM_VERDICTS} ; enfin {"complete": true} seulement si aucune n'est revenue à todo.`
-      : `${opening} Cherche d'abord si une session a été lancée pour elles : un titre qui commence par « ${linkedPrefix(run)}${def?.items?.label ?? ''} · », ${howToRead}, et cette discussion (un appel de lancement, une erreur). ` +
+      : `${opening} Cherche d'abord si une session a été lancée pour elles : un titre qui commence par ${withOldTitles(run, `${def?.items?.label ?? ''} · `)}, ${howToRead}, et cette discussion (un appel de lancement, une erreur). ` +
         `Si tu n'en trouves aucune, le lancement n'a pas eu lieu : n'envoie aucun statut à l'outil flow et ne clos pas la phase ; dis-moi ce qui l'a empêché si tu le vois, je choisis dans le tableau de bord entre « Redemander » et « Annuler » (les ${label} reviennent à mon choix). ` +
         `Si tu en trouves une : contrôle son travail (diff, commits, contrôles), envoie à l'outil flow la liste complète des items, les ${label} faites et vérifiées en done et les autres en todo, sans en clore la phase, et dis-moi celles qui restent : je les rends à mon choix par « Annuler ».`
   await fillRequest($, text, `Reprise des ${label} : la demande est dans le prompt, Entrée pour l'envoyer`, `Demande à taper : vérifie le worker et rends les ${label}`)

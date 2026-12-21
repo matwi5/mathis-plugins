@@ -36,6 +36,9 @@ export const DELIVERY_FR: Record<DeliveryKey, string> = { version: '/project:ver
  */
 export type DeliveryStep = { key: DeliveryKey; status: 'todo' | 'running' | 'done' | 'failed'; at?: number; detail?: string }
 
+/** Un lancement d'étape : la livraison, l'étape et l'heure de son lancement (`at` de l'étape « en cours »). */
+export type StepLaunch = { id: string; key: DeliveryKey; at: number }
+
 /**
  * Une livraison : son id, les missions au rapport validé qu'elle livre (avec la date de leur validation : une
  * mission livrée ne redevient livrable que sur un nouveau rapport validé), ses étapes, son début et sa fin.
@@ -131,6 +134,22 @@ export const reportStep = (d: Delivery, key: DeliveryKey, ok: boolean, detail: s
   const steps = d.steps.map(s => (s.key === key ? { key, status: ok ? ('done' as const) : ('failed' as const), at: now, ...(text !== '' ? { detail: text } : {}) } : s))
   const next = { ...d, steps }
   return steps.every(s => s.status === 'done') ? { ...next, finishedAt: now } : next
+}
+
+/**
+ * Un envoi d'étape que le moteur a refusé (un message rendu `drop`, une commande rejetée) : l'étape rendue échouée, sans
+ * détail, seulement si c'est encore la même livraison (`id`) et que l'étape `key` est encore celle lancée à `at` ;
+ * sinon null (une autre livraison, un autre lancement, une issue déjà rendue, une livraison finie). `entered` : le
+ * lancement dont la commande est déjà entrée dans la session (son skill chargé) ; un rejet qui arrive ensuite (un Stop
+ * pendant l'étape) ne dit pas qu'elle n'est jamais partie : null, l'étape reste « en cours » (rien n'est refait sur une
+ * étape peut-être entamée ; « ↻ Demander l'issue » la fait vérifier). Rien ne repart de lui-même : « ↻ Réessayer »
+ * la refait, sur un clic.
+ */
+export const failSentStep = (d: Delivery, id: string, key: DeliveryKey, at: number, now: number, entered: StepLaunch | null = null): Delivery | null => {
+  const step = runningStep(d)
+  if (d.id !== id || step?.key !== key || step.at !== at) return null
+  if (entered !== null && entered.id === id && entered.key === key && entered.at === at) return null
+  return reportStep(d, key, false, '', now)
 }
 
 /** « ↻ Réessayer » : l'étape échouée redevient à faire, elle seule ; les étapes faites le restent. */

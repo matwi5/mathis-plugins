@@ -370,7 +370,7 @@ test('la ligne d’un groupe rendu et relu : rien tant que rien n’est tenté, 
   await u.press({ key: 'launch-linked-A' })
   await u.unmount()
   const second = filled.at(-1)!
-  expect(second).toContain('Worktree et branche de cet envoi : groupe-boutique-A-2 (2e envoi du groupe A : les noms des envois précédents restent pris), à la place de groupe-boutique-A ; titre : « Boutique > Groupe A (envoi 2) · <thème> »')
+  expect(second).toContain('Worktree et branche de cet envoi : groupe-boutique-A-2 (2e envoi du groupe A : les noms des envois précédents restent pris), à la place de groupe-boutique-A ; titre : « Boutique · Groupe A (envoi 2) · <thème> »')
   // Le nom que dit le brief est celui noté à cet envoi, que la fermeture cherchera (le board sauvé d'abord).
   await clock.advance(1000)
   const noted = (mem['board:'] as Board).runs.find(x => x.title === 'Boutique')!.groups!.find(g => g.id === 'A')!.linked!
@@ -403,7 +403,7 @@ test('les envois d’un groupe sont numérotés : le premier garde son nom, les 
   const during3 = applyReport(third2, { reviewed: ['A'] }, 7_100, REPO).text
   expect(during3).toContain('Close now: the previous worker of group A (Alpha)')
   expect(during3).toContain('worktree-groupe-lot-A-2 (lancée par le CLI)')
-  expect(during3).toContain('« Lot > Groupe A (envoi 2) · »')
+  expect(during3).toContain('« Lot · Groupe A (envoi 2) · »')
   expect(applyReport(third, { set: [{ id: 'a0', status: 'done' }, { id: 'a1', status: 'done' }], returned: ['A'] }, 8_000, REPO).board.runs[0]!.groups!.find(g => g.id === 'A')!.delegated!.earlier).toMatchObject([{ at: 3_000 }, { at: 5_000, seq: 2 }])
 })
 

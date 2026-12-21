@@ -7,7 +7,7 @@ import { playStep, stepUsage, stoppedStep } from './flux-turn-step.ts'
 import { TOOL, start, world, writeBoard } from './monde-coordination.ts'
 
 import { applyReport, emptyBoard, factsRelayOf, isStillActive, newRun } from '../hooks/model.ts'
-import { applyRelay, relayForGroup, shownWorkerStop, WORKER_RESUMED_TEXT, workerStopOf, workerStopText } from '../hooks/relay.ts'
+import { applyRelay, relayForGroup, shownWorkerStop, WORKER_RESUME_STOP_TEXT, WORKER_RESUMED_TEXT, workerStopOf, workerStopText } from '../hooks/relay.ts'
 import { silenceNote, silentWorkers } from '../hooks/silence.ts'
 import type { Board, Run, Ticket } from '../types'
 
@@ -35,6 +35,8 @@ test('le texte d’arrêt : la liste fermée, le nom de l’erreur seul, rien ho
   for (const [error, text] of STOPS) expect(workerStopText(error, false)).toBe(text)
   expect(workerStopText('billing_error', true)).toBeNull()
   expect(workerStopText('authentication_failed', true)).toBe('worker arrêté : /login')
+  // La relance après compaction non entrée : un texte de la liste fermée sans erreur du moteur.
+  expect(workerStopOf({ kind: 'note', text: WORKER_RESUME_STOP_TEXT, at: T0 })).toEqual({ text: WORKER_RESUME_STOP_TEXT, at: T0 })
   for (const other of ['rate_limit', 'overloaded', 'server_error', 'invalid_request', 'max_output_tokens', 'unknown', 'autre', '', undefined, null, 42, { error: 'authentication_failed' }])
     expect(workerStopText(other, false)).toBeNull()
 })
@@ -836,4 +838,72 @@ test('la relance refusée à l’écriture : la fin reste, la ligne dit « worke
   const after = entryOf(w, mission.id)
   expect(after.endedAt).toBeUndefined()
   expect(after.last).toMatchObject({ kind: 'note', text: WORKER_RESUMED_TEXT })
+})
+
+// ─── La relance après compaction non entrée : la même note d'arrêt ───────
+
+const RESUME_STOP = 'worker arrêté : relance après compaction non entrée'
+
+test('la relance après compaction non entrée : un texte de la liste fermée, lu comme un arrêt ; un texte voisin non', () => {
+  expect(WORKER_RESUME_STOP_TEXT).toBe(RESUME_STOP)
+  expect(workerStopOf({ kind: 'note', text: RESUME_STOP, at: T0 })).toEqual({ text: RESUME_STOP, at: T0 })
+  expect(workerStopOf({ kind: 'note', text: `${RESUME_STOP} (détail)`, at: T0 })).toBeNull()
+  expect(workerStopOf({ kind: 'note', text: 'worker arrêté : relance après compaction', at: T0 })).toBeNull()
+  // Le silence part 30 minutes après la note, comme pour un arrêt sur erreur.
+  const relay = applyRelay(applyRelay(undefined, 'm1', 'fille', { kind: 'start', group: 'A' }, T0 + 1_000)!, 'm1', 'fille', { kind: 'note', text: RESUME_STOP }, T0 + 10 * MIN)!
+  expect(silentWorkers(flying(), relay, T0 + 39 * MIN)).toEqual([])
+  expect(silentWorkers(flying(), relay, T0 + 40 * MIN)).toEqual([{ group: 'A', lastAt: T0 + 10 * MIN }])
+})
+
+test('chez le manager : la note de la relance non entrée s’affiche sur la ligne du groupe et notifie une fois ; le signal suivant rend l’état', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const { mem, notices, runId, relay } = await launched($, on, clock)
+  mem[`relay:${runId}`] = relay
+  await settle(clock)
+  expect(await paneTexts($)).toContain('en cours · worker')
+  mem[`relay:${runId}`] = applyRelay(relay, runId, 'fille', { kind: 'note', text: RESUME_STOP }, T0 + 3000)!
+  await settle(clock)
+  const shown = await paneTexts($)
+  expect(shown).toContain(RESUME_STOP)
+  expect(shown).not.toContain('en cours · worker')
+  expect(notices).toEqual([RESUME_STOP])
+  await settle(clock)
+  expect(notices).toEqual([RESUME_STOP])
+  // Le worker reparti (« worker reparti » à la fin de son tour réussi) : la ligne revient « en cours ».
+  mem[`relay:${runId}`] = applyRelay(mem[`relay:${runId}`] as any, runId, 'fille', { kind: 'resume', turnAt: T0 + 4000 }, T0 + 5000)!
+  await settle(clock)
+  const back = await paneTexts($)
+  expect(back).not.toContain('worker arrêté')
+  expect(back).toContain('en cours · worker')
+})
+
+/** Une entrée riche dont le dernier signal est la note d'une relance après compaction non entrée, à `stopAt`. */
+const resumeStopped = (stopAt: number) => applyRelay(richStopped(T0 + 60), 'm1', 'fille', { kind: 'note', text: RESUME_STOP }, stopAt)!
+
+test('la note de la relance non entrée : levée par la fin réussie d’un tour commencé après elle, quel que soit l’ordre des signaux dans la file ; datée dans le tour, elle reste', () => {
+  const before = resumeStopped(T0 + 150)
+  const after = applyRelay(before, 'm1', 'fille', { kind: 'resume', turnAt: T0 + 200 }, T0 + 300)!
+  const was: any = before.sessions.fille
+  const now: any = after.sessions.fille
+  expect(now.last).toEqual({ kind: 'note', text: WORKER_RESUMED_TEXT, at: T0 + 300 })
+  for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) if (key !== 'last' && key !== 'at') expect([key, now[key]]).toEqual([key, was[key]])
+  // La reprise d'un tour fini avant la note, appliquée après elle (file dans l'autre ordre) : la note reste.
+  expect(applyRelay(before, 'm1', 'fille', { kind: 'resume', turnAt: T0 + 100 }, T0 + 300)).toBeNull()
+})
+
+test('la note de la relance non entrée et un tour commencé dans la même milliseconde : sa fin réussie la lève ; une note d’erreur de la même milliseconde reste', () => {
+  const lifted: any = applyRelay(resumeStopped(T0 + 150), 'm1', 'fille', { kind: 'resume', turnAt: T0 + 150 }, T0 + 300)!.sessions.fille
+  expect(lifted.last).toEqual({ kind: 'note', text: WORKER_RESUMED_TEXT, at: T0 + 300 })
+  expect(applyRelay(richStopped(T0 + 150), 'm1', 'fille', { kind: 'resume', turnAt: T0 + 150 }, T0 + 300)).toBeNull()
+})
+
+test('la session finie sur la note de la relance non entrée, relancée : sa fin retirée, la note reste jusqu’à la fin de son premier tour réussi', () => {
+  const ended = applyRelay(resumeStopped(T0 + 100), 'm1', 'fille', { kind: 'end' }, T0 + 200)!
+  const revived = applyRelay(ended, 'm1', 'fille', { kind: 'revive' }, T0 + 300)!
+  const now: any = revived.sessions.fille
+  expect(now.endedAt).toBeUndefined()
+  expect(now.last).toEqual({ kind: 'note', text: RESUME_STOP, at: T0 + 100 })
+  expect(shownWorkerStop(now)).toEqual({ text: RESUME_STOP, at: T0 + 100 })
+  const resumed: any = applyRelay(revived, 'm1', 'fille', { kind: 'resume', turnAt: T0 + 300 }, T0 + 400)!.sessions.fille
+  expect(resumed.last).toEqual({ kind: 'note', text: WORKER_RESUMED_TEXT, at: T0 + 400 })
 })

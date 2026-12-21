@@ -17,7 +17,7 @@ const NB = ' '
 export const WORKING_LABEL = { page: `↗${NB}en cours · worker`, list: `en${NB}cours`, color: C.blue, isWorking: true } as const
 
 /**
- * Où en est le worker d'un groupe : à lancer, arrêté par une erreur (rouge, tant que sa note d'arrêt est son dernier
+ * Où en est le worker d'un groupe : à lancer, arrêté (une erreur, ou une relance après compaction non entrée ; rouge, tant que sa note d'arrêt est son dernier
  * signal et que sa session n'a pas fini depuis : `shownWorkerStop`, un des textes fixes du mod), au travail, ou terminé
  * avec des tickets ouverts (ambre). `page` : le texte de la ligne du groupe de la page Mission ; `list` : celui de la
  * liste du COO, où « en cours » se dit sans « · worker » (la ligne est déjà celle d'un worker) ; `isWorking` : sa

@@ -115,7 +115,7 @@ Règles d'écriture :
 
 Ajoute le rapport, sous un titre « Compte rendu », au fichier de suivi de cette discussion s'il en a un, pour qu'il reste après elle.
 
-Donne-le aussi en entier à l'outil flow, `{"report": "<le rapport entier>"}` ; ou, quand tu l'as écrit dans un fichier de ton dossier temporaire (`CLAUDE_JOB_DIR`, un `.md` ou un `.txt`), par son chemin absolu, `{"reportPath": "<chemin>"}` sans `group` et sans `report` dans le même appel : l'outil le lit, pendant le compte rendu seulement, et le garde comme `report`, sans que tu le recopies. Le tableau de bord le garde pour le COO, qui l'affiche en entier et où la personne peut le valider. Après chaque changement, redonne-le en entier par le même champ : c'est la version gardée que la personne valide.
+Donne-le aussi en entier à l'outil flow, `{"report": "<le rapport entier>"}` ; ou, quand tu l'as écrit dans un fichier de ton dossier temporaire (`CLAUDE_JOB_DIR`, un `.md` ou un `.txt` ; sans `CLAUDE_JOB_DIR`, une session de l'app, par `report` seulement : aucun autre dossier n'est lu), par son chemin absolu, `{"reportPath": "<chemin>"}` sans `group` et sans `report` dans le même appel : l'outil le lit, pendant le compte rendu seulement, et le garde comme `report`, sans que tu le recopies. Le tableau de bord le garde pour le COO, qui l'affiche en entier et où la personne peut le valider. Après chaque changement, redonne-le en entier par le même champ : c'est la version gardée que la personne valide.
 
 ## 3. Attendre la validation
 

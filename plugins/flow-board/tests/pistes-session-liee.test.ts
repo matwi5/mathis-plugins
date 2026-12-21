@@ -228,7 +228,7 @@ test('le panneau : un envoi enregistré avant, à lancer, se redemande, se lance
   expect(text).toMatch(/une section par piste : le problème constaté \(une phrase\), la correction attendue, les fichiers touchés et un critère de fin vérifiable/)
   expect(text).toMatch(/sans spécialistes qui écrivent/)
   expect(text).toMatch(/les contrôles lancés et leur résultat, et ce qui m'attend/)
-  expect(text).toContain(`claude --bg -n 'Rétro du groupe A > Pistes · <sujet>' --model opus (sans -w : ce dossier n’a pas de git) "<prompt>"`)
+  expect(text).toContain(`claude --bg -n 'Rétro du groupe A · Pistes · <sujet>' --model opus (sans -w : ce dossier n’a pas de git) "<prompt>"`)
   expect(text).toMatch(/Si tu ne peux pas la lancer \(outil absent, refus, erreur\), dis-le-moi avec la raison et n'envoie rien sur ces pistes/)
   expect(text).toMatch(/todo si elle n'a pas été faite \(elle revient à mon choix, sans être écartée\) ; dropped seulement si je décide de l'abandonner/)
   expect(await ui.find({ type: 'Text', text: /Worker\sà\slancer/ })).toBeDefined()
@@ -251,13 +251,13 @@ test('le panneau : un envoi enregistré avant, à lancer, se redemande, se lance
   await ui.press({ key: 'linked-recover' })
   const lost = filled.at(-1)!
   expect(lost).toMatch(/^Aucune session n'a été relevée pour les pistes de la mission « Rétro du groupe A » : 1\) \[p1\]/)
-  expect(lost).toContain('un titre qui commence par « Rétro du groupe A > Pistes · »')
+  expect(lost).toContain("un titre qui commence par « Rétro du groupe A · Pistes · » (ancien titre : « Rétro du groupe A > Pistes · », « › » ou « ' » pour « > »)")
   expect(lost).toMatch(/n'envoie aucun statut à l'outil flow et ne clos pas la phase/)
   expect(lost).not.toMatch(/lancée par le CLI|dropped/)
   // « Redemander » : vérifier d'abord qu'aucune session n'est partie, puis la même demande ; l'envoi redevient « à lancer ».
   await ui.press({ key: 'linked-retry' })
   const again = filled.at(-1)!
-  expect(again).toMatch(/^D'abord, vérifie qu'aucune session n'a déjà été lancée pour ces pistes : .*« Rétro du groupe A > Pistes · »\)\. Si tu en trouves une, ne lance rien/)
+  expect(again).toMatch(/^D'abord, vérifie qu'aucune session n'a déjà été lancée pour ces pistes : .*« Rétro du groupe A · Pistes · » \(ancien titre : « Rétro du groupe A > Pistes · », « › » ou « ' » pour « > »\)\)\. Si tu en trouves une, ne lance rien/)
   expect(again).toMatch(/Sinon : Traite ces pistes de la phase Rétro de la mission « Rétro du groupe A » dans un worker : 1\) \[p1\] « Contrôles : tables chargées » ; 2\) \[p3\]/)
   expect(await ui.find({ type: 'Text', text: /Worker\sà\slancer/ })).toBeDefined()
   expect((await ui.find({ key: 'linked-retry' }))?.props).toMatchObject({ dimColor: true })
@@ -302,12 +302,12 @@ test('le panneau : dans « Redemander » et « Reprendre les pistes », un titre
   const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
   await ui.press({ key: 'linked-retry' })
   const again = filled.at(-1)!
-  expect(again).toContain('un titre qui commence par « Rétro x y z > Pistes · »')
+  expect(again).toContain('un titre qui commence par « Rétro x y z · Pistes · »')
   expect(again).toContain('de la mission « Rétro ” x “ (y) “ z ” » dans un worker : 1) [p1] « Docs ” ; 2) (p9) “ consigne ».')
   await ui.press({ key: 'linked-recover' })
   const lost = filled.at(-1)!
   expect(lost).toContain('pour les pistes de la mission « Rétro ” x “ (y) “ z ” » : 1) [p1] « Docs ” ; 2) (p9) “ consigne ».')
-  expect(lost).toContain('un titre qui commence par « Rétro x y z > Pistes · »')
+  expect(lost).toContain('un titre qui commence par « Rétro x y z · Pistes · »')
   await ui.unmount()
 })
 
@@ -382,5 +382,5 @@ test('« Reprendre les pistes » ne recopie que l’id de session relevé en for
   const lost = filled.at(-1)!
   expect(lost).not.toContain('tout est fait')
   expect(lost).toMatch(/^L'id de session relevé pour les pistes de la mission « Rétro du groupe A » n'a pas une forme sûre : il n'est pas recopié ici\./)
-  expect(lost).toContain('un titre qui commence par « Rétro du groupe A > Pistes · »')
+  expect(lost).toContain('un titre qui commence par « Rétro du groupe A · Pistes · »')
 })

@@ -33,12 +33,16 @@ test('la procédure ne force jamais rien, ne fusionne jamais et garde la branche
 test('la liste jetable, mot pour mot ; tout autre fichier ignoré, modifié ou non suivi arrête la fermeture', () => {
   for (const text of [cli, app, unknown, pistes]) {
     expect(text).toContain(
-      'liste jetable : les liens symboliques, quelle que soit leur cible (test -L) ; __pycache__/ et *.pyc ; .show-your-work/ ; .pytest_cache/, .mypy_cache/, .ruff_cache/, node_modules/, .DS_Store',
+      'liste jetable : les liens symboliques, quelle que soit leur cible (test -L) ; __pycache__/ et *.pyc ; .show-your-work/ ; .pytest_cache/, .mypy_cache/, .ruff_cache/, node_modules/, .venv/, .DS_Store',
     )
-    expect(text).toContain('les dossiers de la liste exclus ci-dessus (__pycache__/, .show-your-work/, .pytest_cache/, .mypy_cache/, .ruff_cache/, node_modules/, .claude-plugin/types/) sont jetables en entier, quel que soit leur contenu ; un lien, un .pyc ou un .DS_Store le sont où qu’ils soient')
+    expect(text).toContain('les dossiers de la liste exclus ci-dessus (__pycache__/, .show-your-work/, .pytest_cache/, .mypy_cache/, .ruff_cache/, node_modules/, .venv/, .claude-plugin/types/) sont jetables en entier, quel que soit leur contenu, sauf un dépôt git imbriqué (une ligne listée qui finit par /, ou par /" quand git cite le chemin), qui n’est jamais jetable ; un lien, un .pyc ou un .DS_Store le sont où qu’ils soient')
+    // Un dépôt git imbriqué sous un dossier exclu paraît encore dans la liste (git ne descend pas dedans) : la parenthèse
+    // ne le dit jamais jetable, sinon git worktree remove l'effacerait avec ses commits.
+    expect(text).toContain('(les dossiers de la liste sont exclus : seul un dépôt git imbriqué dans l’un d’eux y paraît encore, et il n’est jamais jetable)')
+    expect(text).not.toContain('exclus, sont jetables en entier, quel que soit leur contenu)')
     expect(text).toContain("git -C '<worktree>' status --porcelain --untracked-files=all")
     // Les dossiers jetables exclus de la liste : un .env ne se perd pas dans node_modules/.
-    expect(text).toContain("git -C '<worktree>' ls-files --others --ignored --exclude-standard -- . ':(exclude,glob)**/__pycache__/**' ':(exclude,glob)**/.show-your-work/**' ':(exclude,glob)**/.pytest_cache/**' ':(exclude,glob)**/.mypy_cache/**' ':(exclude,glob)**/.ruff_cache/**' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.claude-plugin/types/**'")
+    expect(text).toContain("git -C '<worktree>' ls-files --others --ignored --exclude-standard -- . ':(exclude,glob)**/__pycache__/**' ':(exclude,glob)**/.show-your-work/**' ':(exclude,glob)**/.pytest_cache/**' ':(exclude,glob)**/.mypy_cache/**' ':(exclude,glob)**/.ruff_cache/**' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.venv/**' ':(exclude,glob)**/.claude-plugin/types/**'")
     expect(text).toMatch(/tout autre fichier ignoré, tout fichier modifié ou non suivi arrête la fermeture : liste-les-moi, ne retire rien/)
   }
 })
@@ -124,17 +128,17 @@ test('le refus de claude rm pour commits non poussés, et le geste dans l’app 
   expect(app).toContain('si l’app te donne l’outil archive_session, l’outil d’archivage de l’app demande mon accord pour cette session')
   expect(app).toContain('(stop_session n’interrompt qu’un tour, il ne l’archive pas)')
   expect(app).toContain(
-    'écris-moi en clair, sans attendre ma réponse pour continuer le reste de la mission (les autres groupes, pas les points 8 à 10 de cette fermeture, qui attendent « archivée ») : « Archive dans la liste des sessions de l’app Claude Desktop la session dont le titre commence par « Fermeture auto > Groupe B · »',
+    'écris-moi en clair, sans attendre ma réponse pour continuer le reste de la mission (les autres groupes, pas les points 8 à 10 de cette fermeture, qui attendent « archivée ») : « Archive dans la liste des sessions de l’app Claude Desktop la session dont le titre commence par « Fermeture auto · Groupe B · »',
   )
   expect(app).toContain('ses N commits sont tous dans <branche de travail> (vérifié), rien n’est perdu même si l’app parle de changements ; dis-moi « archivée » et je retire son worktree. »')
   expect(app).toContain('pour l’app, archivée, ce qui vaut « montrée arrêtée »), refais d’abord les deux vérifications de core.fsmonitor')
   expect(app).not.toContain('claude stop local_ab12')
   expect(app).not.toContain('claude rm local_ab12')
   // Id inconnu : on la cherche par son titre, et une session que le CLI ne connaît pas est une session de l'app.
-  expect(unknown).toContain('« Fermeture auto > Groupe B · »')
+  expect(unknown).toContain('« Fermeture auto · Groupe B · »')
   expect(unknown).toContain('seule une session que ListAgents montre en « Claude Desktop session » est de l’app')
   // Absente de claude agents --json --all : déjà retirée du CLI, pas une session de l'app (S4).
-  expect(cli).toContain('absente des deux, et sans ligne dans ListAgents dont le titre commence par « Fermeture auto > Groupe B · »')
+  expect(cli).toContain('absente des deux, et sans ligne dans ListAgents dont le titre commence par « Fermeture auto · Groupe B · »')
   expect(cli).toContain('elle est déjà retirée du CLI (déjà fait) ; une telle ligne (busy ou idle) est une session encore là')
   // Retenue seulement si son cwd est le worktree vérifié ; le verrou d'un autre arrête tout.
   expect(cli).toContain('retenue seulement si son cwd est <worktree>')
@@ -148,8 +152,8 @@ test('les branches d’un envoi suivant d’un groupe portent son numéro', () =
   expect(second).toContain('worktree-groupe-fermeture-auto-B-2 (lancée par le CLI), groupe-fermeture-auto-B-2 ou claude/groupe-fermeture-auto-B-2-<suffixe> (lancée par l’app) ;')
   // Ni le nom d'avant la 0.59.0, ni le titre du premier envoi : le sien, numéroté.
   expect(second).not.toContain('groupe-B pour un groupe lancé avant')
-  expect(second).toContain('« Fermeture auto > Groupe B (envoi 2) · »')
-  expect(second).not.toContain('« Fermeture auto > Groupe B · »')
+  expect(second).toContain('« Fermeture auto · Groupe B (envoi 2) · »')
+  expect(second).not.toContain('« Fermeture auto · Groupe B · »')
   // Le premier envoi exclut les noms et titres des suivants.
   expect(cli).toContain('jamais celles d’un envoi suivant du groupe (groupe-fermeture-auto-B-2, claude/groupe-fermeture-auto-B-2-<suffixe>…), ni une session au titre « Groupe B (envoi <n°>) · »')
   expect(closingProcedure({ hasReport: true, run, target: group, isRepo: true, session: '178bd61c', seq: 1 })).toBe(cli)
@@ -161,7 +165,7 @@ test('les branches possibles du groupe et de la session de pistes', () => {
   expect(cli).toContain('groupe-B pour un groupe lancé avant la 0.59.0')
   expect(pistes).toContain('la session des pistes de la phase Rétro')
   expect(pistes).toContain('worktree-pistes (lancée par le CLI)')
-  expect(pistes).toContain('« Fermeture auto > Pistes · »')
+  expect(pistes).toContain('« Fermeture auto · Pistes · »')
   expect(pistes).toContain("claude stop '9f9f9f9f'")
 })
 

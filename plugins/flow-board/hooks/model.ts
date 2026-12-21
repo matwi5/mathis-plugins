@@ -41,7 +41,7 @@ import type {
   RunLaunch,
 } from '../types'
 import { CODE_SKILLS, SECURITY_OFF_DELEGATE, SECURITY_OFF_REPLY, SENSITIVE_AREAS, SKILLS, agree, commandOf, skillIdOf, skillsWith, type PhaseSpec, type SkillDef } from './catalog.ts'
-import { GROUP_ID_FORM, asciiJson, closingScript, isScriptPath, neutralInPrompt, neutralLine, neutralRelayed, closedHint, closingFingerprint, closingKey, closingOrReminder, closingReminder, closingProcedure, hasSendName, sendRefusalEn, isGroupId, isKeptForReport, isQuestionIdForm, isSafeId, sendNumber, type SendName } from './closing.ts'
+import { GROUP_ID_FORM, SISTERS_EN, asciiJson, closingScript, isScriptPath, launchScript, launchScriptPath, neutralInPrompt, neutralLine, neutralRelayed, closedHint, closingFingerprint, closingKey, closingOrReminder, closingReminder, closingProcedure, hasSendName, sendRefusalEn, isGroupId, isKeptForReport, isQuestionIdForm, isSafeId, isSessionId, sendNumber, type SendName } from './closing.ts'
 import { maxOf, minOf } from './timeline.ts'
 import { missionDiscussionsLine } from './discussions-recap.ts'
 import { keepManagerReports, managerReportAt } from './depot-manager.ts'
@@ -133,6 +133,8 @@ export type Suggestions = {
   versionNote?: string
   /** À la livraison, sous les boutons Version et Push : « ancienne → nouvelle » par partie versionnée (`versionPreview`). */
   versionPreview?: string[]
+  /** Pourquoi la carte propose de clore au lieu de la suite (`NOTHING_TO_CUT_LINE`), montré en note. */
+  note?: string
 }
 
 /**
@@ -140,8 +142,24 @@ export type Suggestions = {
  * distant (null : le projet n'a pas de fichier de version ; absent : pas encore mesuré), parties
  * versionnées changées (pour l'aperçu). `security` : le réglage « revue de sécurité » du projet, relu juste avant la décision (le module ne lit
  * jamais le moteur) ; absent, `on` ou `unread` (une lecture ratée) : la revue reste due, seul `off` la désactive.
+ * `nothingToCut` : l'id de la mission « Pistes de rétro » dont la surveillance de sa discussion a constaté, au dernier
+ * passage, qu'aucune piste de sa carte n'est plus « validée », « en ticket » ni « en exécution » (au moins une la portant) ;
+ * absent ou null, ou l'id d'une autre mission : pas constaté, rien ne change (`isNothingLeftToCut`).
  */
-export type SuggestOpts = { hasPullRequests?: boolean; isVersionSet?: boolean | null; versionUnits?: readonly VersionUnit[] | null; security?: SecurityReview }
+export type SuggestOpts = { hasPullRequests?: boolean; isVersionSet?: boolean | null; versionUnits?: readonly VersionUnit[] | null; security?: SecurityReview; nothingToCut?: string | null }
+
+/** La ligne de la carte « Ensuite » d'une mission « Pistes de rétro » qui n'a plus rien à découper (texte validé). */
+export const NOTHING_TO_CUT_LINE = 'Plus aucune piste à découper : celles de la carte sont écartées.'
+
+/**
+ * Plus rien à découper : le fait constaté pour cette mission (`nothingToCut`), sans aucun ticket, sa phase en cours
+ * finie et sa suite l'Implémentation. La carte propose alors de clore, et l'auto n'attend plus `/implement`.
+ */
+const isNothingLeftToCut = (run: Run, opts: SuggestOpts): boolean =>
+  opts.nothingToCut === run.id &&
+  run.tickets.length === 0 &&
+  currentPhase(run).status === 'done' &&
+  run.phases.slice(run.cursor + 1).find(p => p.status === 'pending')?.skill === 'implement'
 
 /**
  * Sans GitHub (distant ailleurs, ou aucun), la PR par /project:pr n'a pas de sens : la mission
@@ -233,6 +251,9 @@ export const suggestionsFor = (run: Run, opts: SuggestOpts = {}): Suggestions =>
     !run.phases.slice(run.cursor + 1).some(p => p.status === 'pending' && !isPhaseOptional(run, p))
   // Avec des groupes, une revue qui manque n'a pas de skill pour suite : elle se lance sur la ligne du groupe.
   const primary = (isReviewDue && !isUnfinished && (run.groups ?? []).length > 0) || isLotSecurityHeld ? null : (kept[0] ?? null)
+  // Une mission « Pistes de rétro » dont toutes les pistes de la carte sont écartées : ni suite principale ni
+  // Implémentation, la clôture à la place, et la ligne qui dit pourquoi.
+  if (isNothingLeftToCut(run, opts)) return { primary: null, others: others.filter(skill => skill !== 'implement'), canFinish: true, note: NOTHING_TO_CUT_LINE }
   return { primary, others, canFinish, ...(versionNote ? { versionNote } : {}), ...(preview.length > 0 ? { versionPreview: preview } : {}) }
 }
 
@@ -1017,7 +1038,7 @@ const stepsFor = (skill: string, now?: number, withLegacy = false): FlowStep[] =
     .filter(s => (withLegacy || !s.isLegacy) && !s.isCooOnly)
     .map((s, i) => (now !== undefined && i === 0 ? { id: s.id, status: 'active', at: now } : { id: s.id, status: 'pending' }))
 
-/** Le projet a un COO : le siège relu est bien formé (tenu, libéré ou abandonné). */
+/** Le projet a un COO : le siège relu est bien formé (tenu, ou libéré par une version d'avant du mod). */
 const hasCooSeat = (board: Board): boolean => soundSeat(board.coo) !== undefined
 
 /** La phase relit la liste d'attente des rétros (étape `attente`) : une rétro née dans un projet qui a un COO. */
@@ -1208,6 +1229,31 @@ export const setWaitsUser = (board: Board, kind: WaitsUser['kind'], now: number)
   run.waitsUser = { since: now, kind }
   run.updatedAt = now
   return { board: b, fx: noFx() }
+}
+
+/** La pause de la relance que la fin de la discussion dira : la mission, son titulaire, le processus et l'allumage. */
+export type EndMark = { run: string; owner: string; boot: string; onAt: number | undefined }
+
+/**
+ * À la dernière sauvegarde de la fin de la discussion, sur la copie fusionnée avec le fichier relu à l'instant : la
+ * pause de la relance `mark` se dit seulement si la mission y est encore en cours au nom de cette discussion, prise par
+ * ce processus, auto éteint pour le même allumage, en pause « discussion fermée » ou « plus rien ne peut avancer sans
+ * toi » (une clôture, une reprise ou une suppression écrite ailleurs entre-temps l'emporte : null, rien ne se dit). Rend
+ * alors la copie à écrire, le signal « t'attend » (« étape suivante ») posé et daté de maintenant, comme
+ * `setWaitsUser` ; une attente déjà posée garde son genre et sa date (une attente n'est notifiée qu'une fois), et la
+ * copie reste la même.
+ */
+export const markEndWaiting = (board: Board, mark: EndMark, now: number): Board | null => {
+  const run0 = board.runs.find(r => r.id === mark.run)
+  if (!run0 || run0.status !== 'active' || run0.owner !== mark.owner || soundClaim(run0.claim)?.boot !== mark.boot) return null
+  const why = autoPauseWhy(run0)
+  if (isAutoOn(run0) || run0.auto?.onAt !== mark.onAt || autoOnByOf(run0) !== mark.owner || (why !== AUTO_STOPS.ended && why !== AUTO_STOPS.stuck)) return null
+  if (soundWaitsUser(run0.waitsUser) !== null) return board
+  const b = clone(board)
+  const run = b.runs.find(r => r.id === mark.run)!
+  run.waitsUser = { since: now, kind: 'step' }
+  run.updatedAt = now
+  return b
 }
 
 /** Efface le signal « t'attend » de la mission active ici : la personne a repris le travail (un tour commence). */
@@ -2071,7 +2117,7 @@ export const applyReport = (
   board: Board,
   input: Readonly<Record<string, unknown>>,
   now: number,
-  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; delegateTitle?: string; fableFirst?: FableFirst; relay?: unknown; seenReports?: ReadonlySet<string>; seenClosings?: ReadonlyMap<string, string>; isRepo?: boolean; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; isRelayWhole?: boolean; managerReach?: ManagerReach; relayDir?: string | null; workerVerdicts?: ReadonlyMap<string, Liveness>; holds?: HoldsHere; facts?: ReportFactsInput | null } = {},
+  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; nothingToCut?: string | null; delegateTitle?: string; fableFirst?: FableFirst; relay?: unknown; seenReports?: ReadonlySet<string>; seenClosings?: ReadonlyMap<string, string>; isRepo?: boolean; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; isRelayWhole?: boolean; managerReach?: ManagerReach; relayDir?: string | null; workerVerdicts?: ReadonlyMap<string, Liveness>; holds?: HoldsHere; facts?: ReportFactsInput | null } = {},
 ): { board: Board; fx: Effects; text: string; closingShown?: ReadonlyMap<string, string> } => {
   const untitled = untitledStepRefusal(board, input)
   if (untitled !== '') return { board, fx: noFx(), text: untitled }
@@ -2092,16 +2138,31 @@ export const applyReport = (
   // Et ce qui retient ses groupes dans d'autres missions, calculé par la discussion (`holdsHere`) sur le board d'après
   // l'appel : un plan de groupes envoyé par cet appel a déjà ses retenues.
   const held = run && opts.holds ? outsideHoldsText(opts.holds.list(out.board), opts.holds.isPlanUnread) : ''
+  // Avant elles, à une mission réveillée par le message de réveil de jour : pourquoi, et qu'il ne reste rien quand c'est le cas.
+  // « Plus aucune retenue » seulement quand le plan du projet s'est lu : illisible, seules les retenues de fichier et de ressource sont connues.
+  const noHold = held !== '' ? '' : opts.holds?.isPlanUnread === true ? ` ${NO_FILE_HOLD_TEXT}` : ` ${NO_HOLD_TEXT}`
+  const woken = run && opts.holds?.isWoken === true ? ` · ${opts.holds.isLifted === true ? DAY_LIFTED_TEXT : DAY_WOKEN_TEXT}${noHold}` : ''
   const shownOut = closingShown.size > 0 ? { closingShown } : {}
-  return reports || closing || reminders || held ? { ...out, text: `${out.text}${reports}${closing}${reminders}${held}`, ...shownOut } : out
+  return reports || closing || reminders || woken || held ? { ...out, text: `${out.text}${reports}${closing}${reminders}${woken}${held}`, ...shownOut } : out
 }
 
 /**
  * Les retenues de la mission active, relevées par la discussion qui la porte : `list` les calcule sur le board
  * qu'on lui donne (celui d'après l'appel) ; `isPlanUnread`, le fichier de coordination illisible (seules les
- * retenues de fichier et de ressource y sont alors).
+ * retenues de fichier et de ressource y sont alors) ; `isWoken`, un message de réveil de jour reçu par cette discussion
+ * depuis la dernière réponse qui l'a dit (fil principal seulement) ; `isLifted`, ce message était le second réveil
+ * (ce qui la retenait est levé), pas le « terminé ».
  */
-export type HoldsHere = { list: (board: Board) => readonly OutsideHold[]; isPlanUnread: boolean }
+export type HoldsHere = { list: (board: Board) => readonly OutsideHold[]; isPlanUnread: boolean; isWoken?: boolean; isLifted?: boolean }
+
+/** La ligne de la réponse de l'outil à une mission réveillée par le message de réveil de jour : ce n'est pas une erreur. */
+export const DAY_WOKEN_TEXT = 'This discussion was woken by the day wake-up message: a group this mission waited for in another mission finished (not an error).'
+/** La même ligne pour le second réveil de jour : ce qui retenait la mission dans une autre mission est levé. */
+export const DAY_LIFTED_TEXT = 'This discussion was woken by the day wake-up message: what held this mission in another mission was lifted (not an error).'
+/** Sa suite, quand plus aucune autre mission ne retient ses groupes. */
+const NO_HOLD_TEXT = 'No other mission holds its groups now.'
+/** Sa suite quand le fichier de coordination ne se lit pas : les retenues du plan du projet ne sont pas connues. */
+const NO_FILE_HOLD_TEXT = 'No file or resource hold of another mission remains (the coordination file could not be read: project-plan holds are unknown).'
 
 /** Les retenues nommées une par une dans la réponse de l'outil, au plus. */
 const HOLDS_NAMED = 5
@@ -2157,7 +2218,7 @@ const reportOnce = (
   board: Board,
   input: Readonly<Record<string, unknown>>,
   now: number,
-  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; delegateTitle?: string; fableFirst?: FableFirst; relay?: unknown; seenReports?: ReadonlySet<string>; isRepo?: boolean; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; managerReach?: ManagerReach; workerVerdicts?: ReadonlyMap<string, Liveness>; facts?: ReportFactsInput | null },
+  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; nothingToCut?: string | null; delegateTitle?: string; fableFirst?: FableFirst; relay?: unknown; seenReports?: ReadonlySet<string>; isRepo?: boolean; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; managerReach?: ManagerReach; workerVerdicts?: ReadonlyMap<string, Liveness>; facts?: ReportFactsInput | null },
 ): { board: Board; fx: Effects; text: string } => {
   // Un worker qui travaille pour un groupe d'une mission restée ailleurs : rien ne s'écrit ici.
   const delegateId = str(input.delegate)
@@ -2255,14 +2316,16 @@ export const linkedGroupProgress = (run: Run, g: TicketGroup, relay: Relay | nul
 /**
  * La délégation gardée pour cette session (`$.store`, clé `delegate:<session>`), remise sur un board
  * chargé du stockage : sans elle, un rechargement du mod dans un worker la perdait, et ses
- * skills pouvaient ouvrir une mission. Une forme inconnue est ignorée.
+ * skills pouvaient ouvrir une mission. Une forme inconnue est ignorée. `isUnread` : le board vient d'un stockage qui ne
+ * s'est pas lu (la copie de `$.store` quand le fichier commun ne se lit pas) : une mission qu'il dit finie ne retire
+ * pas la délégation, qui revient (rien ne se décide sur une copie que le fichier pourrait contredire).
  */
-export const restoreDelegate = (board: Board, kept: unknown, now?: number): Board => {
+export const restoreDelegate = (board: Board, kept: unknown, now?: number, isUnread = false): Board => {
   if (board.delegate || kept === null || typeof kept !== 'object') return board
   const d = kept as Record<string, unknown>
   if (typeof d.run !== 'string' || d.run === '' || typeof d.at !== 'number') return board
   // Une délégation ancienne ou sur une mission finie ne revient pas : sinon la session ne la quitterait jamais.
-  if ((now !== undefined && now - d.at > DELEGATE_KEEP_MS) || board.runs.some(r => r.id === d.run && r.status === 'done')) return board
+  if ((now !== undefined && now - d.at > DELEGATE_KEEP_MS) || (!isUnread && board.runs.some(r => r.id === d.run && r.status === 'done'))) return board
   const text = (key: string) => (typeof d[key] === 'string' && d[key] !== '' ? { [key]: d[key] as string } : {})
   // La date de la référence suivie (`mainAt`) revient avec elle : sinon, après un rechargement, une référence plus
   // ancienne que celle déjà suivie passerait pour nouvelle. Bornée comme une référence lue (`parseMainRef`, sa marge
@@ -2354,7 +2417,7 @@ const reachStatus = (reach: ManagerReach, isShort = false): string =>
 const reachFallback = (reach: ManagerReach): string => {
   const notice = reachNotice(reach)
   const head =
-    `If no row has that [ref]${reach.seen === 'ended' ? ' (to be expected now; still look for it: a row with it may mean the manager runs again, so send to it as above)' : ''}, or the send to it answers "success": false ("No agent named … is reachable") or is refused, send your message to the row named like the manager's discussion (never a session whose title starts with the mission's title followed by « > »: your sisters). ` +
+    `If no row has that [ref]${reach.seen === 'ended' ? ' (to be expected now; still look for it: a row with it may mean the manager runs again, so send to it as above)' : ''}, or the send to it answers "success": false ("No agent named … is reachable") or is refused, send your message to the row named like the manager's discussion (${SISTERS_EN}: your sisters). ` +
     'If the send to the [ref] answers "success": true with "not confirmed read" (it left over Remote Control, unread), send nothing more. '
   const notify = notice
     ? `In each of these cases, send the user one PushNotification (a deferred tool: load it with ToolSearch, select:PushNotification) with exactly this text and nothing else: « ${notice} », once per message that did not reach the [ref]; never after a delay, never when the send to the [ref] was delivered. `
@@ -2522,7 +2585,7 @@ const reportHere = (
   board: Board,
   input: Readonly<Record<string, unknown>>,
   now: number,
-  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; relay?: unknown; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; workerVerdicts?: ReadonlyMap<string, Liveness>; facts?: ReportFactsInput | null } = {},
+  opts: { hasPullRequests?: boolean; isVersionSet?: boolean | null; nothingToCut?: string | null; relay?: unknown; security?: SecurityReview; autonomy?: AutonomyCases | null; isNamed?: boolean; workerVerdicts?: ReadonlyMap<string, Liveness>; facts?: ReportFactsInput | null } = {},
 ): { board: Board; fx: Effects; text: string } => {
   const b = clone(board)
   const fx = noFx()
@@ -3125,11 +3188,13 @@ const reportHere = (
         fx.toasts.push(`✓ ${def.label} ${agree(def, 'terminé')}${next ? ` · suite : ${SKILLS[next]!.label}` : ''}`)
         // La suite dite à Claude : il ne la devine pas (il avait proposé la version avant le rapport).
         // « l'auto l'envoie » seulement si l'auto, allumé, l'enverrait vraiment (ni lot vide, ni question qui la bloque).
-        const decision = next && isAutoOn(run) ? autoDecision(run, { security: opts.security }, false) : null
+        const decision = next && isAutoOn(run) ? autoDecision(run, { security: opts.security, nothingToCut: opts.nothingToCut }, false) : null
         const isSent = decision?.kind === 'send' && decision.action.kind === 'command' && decision.action.skill === next
         // Une Implémentation proposée à une mission sans ticket ne se dit pas comme une suite à lancer (un lot vide).
-        const empty = emptyLotNext(run, next)
-        completeText = !next
+        const empty = emptyLotNext(run, next, opts)
+        completeText = isNothingLeftToCut(run, opts)
+          ? ' · next: no /' + commandOf('implement') + ', nothing is left to cut (every piste of the card is dropped): « ✓ Clore la mission » shows on the dashboard; tell the user to close the mission there'
+          : !next
           ? ''
           : empty?.kind === 'skip' || empty?.kind === 'close'
             ? ` · next: no /${commandOf('implement')} (the lot has no ticket): ${empty.kind === 'skip' ? `/${commandOf(empty.skill)}${isAutoOn(run) ? ', which the auto sends' : ''}` : 'close the mission when nothing is to be coded'}`
@@ -3627,7 +3692,10 @@ const DELIVERED_BY_COO = 'Livrée par le COO'
 /**
  * La ligne du tableau de bord d'une mission livrée par le COO, sans bouton : ce qui se choisit chez le COO, seulement
  * quand la vue Coordination le propose (« ✓ Archiver » pour une mission qui attend son archivage ; une rétro n'a pas
- * de rétro) ; la date seule sinon (un groupe reparti depuis le push, une étape de livraison à faire).
+ * de rétro) ; la date seule sinon (un groupe reparti depuis le push, une étape de livraison à faire). Elle ne voit pas
+ * la mission que montre la discussion du COO, que la vue ne propose pas à « ✓ Archiver » (`ArchiveScope.shown`) : dans
+ * cette discussion-là, la ligne de cette mission parle encore d'archivage, qui ne se fait qu'une fois la mission plus
+ * montrée.
  */
 export const deliveredByCooLine = (at: number, run: Run): string => {
   const day = `${DELIVERED_BY_COO} le ${new Date(at).toLocaleDateString('fr-FR')}`
@@ -3857,16 +3925,21 @@ const TEST_RE =
 const CHECK_RE =
   /\b(?:tsc|vue-tsc|mypy|pyright|eslint|biome\s+(?:check|lint)|ruff\s+check|cargo\s+(?:check|clippy)|go\s+vet|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:lint|check|typecheck|type-check|types))\b/i
 
-/** Un segment d'une ligne de commande et le séparateur qui le suit (`&&`, `||`, `;`, `|` ; vide en fin). */
+/** Un segment d'une ligne de commande et le séparateur qui le suit (`&&`, `||`, `;`, `|`, `&`, un saut de ligne ; vide en fin). */
 type Segment = { text: string; next: string }
 
-/** Un heredoc ouvert : `<<EOF`, `<<-EOF`, `<<'EOF'`, `<< "EOF"` (pas la chaîne `<<<`). */
-const HEREDOC = /^<<(-?)[ \t]*(['"]?)([A-Za-z_][\w.-]*)\2/
+/** Un heredoc ouvert : `<<EOF`, `<<-EOF`, `<<'EOF'`, `<< "EOF"`, `<<\EOF` (pas la chaîne `<<<`). */
+const HEREDOC = /^<<(-?)[ \t]*(?:\\([A-Za-z_][\w.-]*)|(['"]?)([A-Za-z_][\w.-]*)\3)/
 
 /**
  * Découpe une commande shell aux séparateurs, sans couper à l'intérieur des guillemets. Le corps
  * d'un heredoc est du texte, pas des commandes : il est sauté, sinon une apostrophe de prose
- * ouvrait une fausse chaîne qui avalait la suite de la commande (le `claude --bg` d'après).
+ * ouvrait une fausse chaîne qui avalait la suite de la commande (le `claude --bg` d'après). Hors des
+ * guillemets, un `#` en début de mot ouvre un commentaire, sauté jusqu'à la fin de sa ligne (dans bash
+ * comme dans PowerShell) : ce que le shell ne lance pas n'est pas un segment. La barre inverse hors des
+ * guillemets n'échappe rien ici : la commande peut être celle de l'outil PowerShell, où elle est un signe
+ * de chemin (`C:\proj\`) ; un `#` derrière un blanc qu'elle précède (`a\ #`) n'ouvre donc pas de
+ * commentaire, bash le lisant comme du texte.
  */
 export const splitCommand = (command: string): Segment[] => {
   const segments: Segment[] = []
@@ -3895,7 +3968,7 @@ export const splitCommand = (command: string): Segment[] => {
     if (!quote && ch === '<' && command[i + 1] === '<' && command[i + 2] !== '<') {
       const doc = HEREDOC.exec(command.slice(i))
       if (doc) {
-        heredocs.push({ word: doc[3]!, isIndented: doc[1] === '-' })
+        heredocs.push({ word: (doc[2] ?? doc[4])!, isIndented: doc[1] === '-' })
         current += doc[0]
         i += doc[0].length - 1
         continue
@@ -3907,13 +3980,18 @@ export const splitCommand = (command: string): Segment[] => {
       else if (ch === quote) quote = ''
       continue
     }
+    if (ch === '#' && (current === '' || (/\s$/.test(current) && !/\\\s$/.test(current)))) {
+      const end = command.indexOf('\n', i)
+      i = (end < 0 ? command.length : end) - 1
+      continue
+    }
     if (ch === '"' || ch === "'") {
       quote = ch
       current += ch
       continue
     }
     const two = command.slice(i, i + 2)
-    const sep = two === '&&' || two === '||' ? two : ch === '&' ? ';' : ch === ';' || ch === '|' || ch === '\n' ? ch : ''
+    const sep = two === '&&' || two === '||' ? two : ch === ';' || ch === '|' || ch === '&' || ch === '\n' ? ch : ''
     if (sep) {
       segments.push({ text: current.trim(), next: sep })
       current = ''
@@ -3930,13 +4008,17 @@ export const splitCommand = (command: string): Segment[] => {
 const LEAD = /^(?:\(\s*|(?:[A-Za-z_]\w*=\S*|sudo|time|env)\s+|(?:npx|pnpx|bunx|pnpm\s+(?:exec|dlx)|yarn\s+dlx|uv\s+run|poetry\s+run|(?:\S*[\\/])?python(?:3(?:\.\d+)?)?(?:\.exe)?\s+-m)\s+)*/i
 const head = (segment: string): string => segment.replace(LEAD, '')
 
-/** `PY=.venv/bin/python; $PY -m pytest` : la variable posée plus tôt dans la commande est remplacée. */
+/**
+ * `PY=.venv/bin/python; $PY -m pytest` : la variable posée plus tôt dans la commande est remplacée. Pas celle que
+ * pose un élément de tube (`S=x | $S`) ou une commande d'arrière-plan (`S=x & $S`) : le shell la pose dans un
+ * sous-shell, et la suite ne la voit pas. Une variable posée sous condition (`… || PY=python3`) reste reprise.
+ */
 const withVariables = (segments: Segment[]): Segment[] => {
   const vars = new Map<string, string>()
   return segments.map(seg => {
     const text = seg.text.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (all, name: string) => vars.get(name) ?? all)
     const set = /^([A-Za-z_]\w*)=("[^"]*"|'[^']*'|\S+)$/.exec(text)
-    if (set) vars.set(set[1]!, set[2]!.replace(/^["']|["']$/g, ''))
+    if (set && seg.next !== '|' && seg.next !== '&') vars.set(set[1]!, set[2]!.replace(/^["']|["']$/g, ''))
     return { ...seg, text }
   })
 }
@@ -3954,22 +4036,53 @@ const BG_START = /^claude(?:\.exe)?\s(?:[\s\S]*\s)?--(?:bg|background)\b/i
 const BG_OUT = /^\s*backgrounded\s+\S+\s+([0-9a-f]{6,})\s+\S+\s+(.+?)\s*$/gim
 
 /**
- * Les sessions de fond lancées par `claude --bg` (le CLI, qui n'a pas `start_session`) : l'id et
- * le titre que la commande affiche, pour relier chaque worker à son groupe.
+ * Les signes qui rendent le découpage d'une commande incertain pour la commande du script : guillemet, barre
+ * inverse, accent grave, `$`, `#`, parenthèse, accolade, heredoc. Une commande qui en porte un ne compte aucun
+ * lancement par le script. Son `claude --bg` éventuel reste compté, et toutes les lignes « backgrounded » de la
+ * sortie se lisent alors (`backgroundLaunches`), celle du script comprise ; sans lui, la sortie n'est pas lue et
+ * la session du script se note par le relais.
  */
-export const backgroundLaunches = (command: string, out: string): { id: string; title: string }[] => {
-  if (!isBackgroundLaunch(command)) return []
+const UNSURE_SPLIT = /['"\\`$#(){}]|<</
+
+/**
+ * Un segment est la commande du script de lancement : `node`, une espace, puis le chemin posé par le mod, au signe
+ * près (ni guillemets, ni barres inverses, ni autre casse), seul ou suivi d'une espace et de ses arguments. Le
+ * segment se lit tel qu'écrit : ni variable remplacée, ni préfixe retiré (`env`, `sudo`, `X=1`, `python -m`, une
+ * parenthèse), qui changeraient ce que le shell lance. Sans chemin posé en forme (`launchScriptPath`), aucune
+ * commande n'est celle du script.
+ */
+const isScriptLaunch = (text: string, script: string | null): boolean => script !== null && (text === `node ${script}` || text.startsWith(`node ${script} `))
+
+/**
+ * Les sessions de fond lancées par `claude --bg` (le CLI, qui n'a pas `start_session`) ou par le script de
+ * lancement, qui rend la sortie de `claude --bg` telle quelle : l'id et le titre que la commande affiche, pour relier
+ * chaque worker à son groupe. `script` : le chemin du script de lancement, celui que le mod a posé par défaut.
+ */
+export const backgroundLaunches = (command: string, out: string, script: string | null = launchScript.path): { id: string; title: string }[] => {
+  if (!isBackgroundLaunch(command, script)) return []
   return [...out.matchAll(BG_OUT)].map(m => ({ id: m[1]!, title: m[2]! }))
 }
 
 /**
- * La commande lance une session de fond (`claude --bg`), quelle que soit sa sortie : sans ligne « backgrounded »
- * dans celle-ci (filtrée, redirigée, lancement raté), le mod le dit (`unnotedLaunchNotice` de link.ts).
+ * La commande lance une session de fond (`claude --bg`, ou la commande du script de lancement au chemin posé),
+ * quelle que soit sa sortie : sans ligne « backgrounded » dans celle-ci (filtrée, redirigée, lancement raté ou
+ * refusé par le script), le mod le dit (`unnotedLaunchNotice` de link.ts).
  */
-export const isBackgroundLaunch = (command: string): boolean => backgroundLaunchCount(command) > 0
+export const isBackgroundLaunch = (command: string, script: string | null = launchScript.path): boolean => backgroundLaunchCount(command, script) > 0
 
-/** Le nombre de lancements `claude --bg` d'une commande : une sortie qui porte moins de lignes « backgrounded » en a perdu. */
-export const backgroundLaunchCount = (command: string): number => withVariables(splitCommand(command)).filter(seg => BG_START.test(head(seg.text))).length
+/**
+ * Le nombre de lancements d'une commande, segment par segment : `claude --bg` (variables remplacées, préfixes
+ * retirés, comme avant), et `node <chemin posé du script de lancement> …` (`isScriptLaunch` ; un autre chemin qui
+ * finit par le même nom de fichier ne compte pas), ce dernier dans une commande sans signe de `UNSURE_SPLIT`
+ * seulement, où les segments sont sûrement ceux que le shell lance. Une sortie qui porte moins de lignes
+ * « backgrounded » en a perdu.
+ */
+export const backgroundLaunchCount = (command: string, script: string | null = launchScript.path): number => {
+  const posed = launchScriptPath(script)
+  const segments = splitCommand(command)
+  const direct = withVariables(segments).filter(seg => BG_START.test(head(seg.text))).length
+  return direct + (posed !== null && !UNSURE_SPLIT.test(command) ? segments.filter(seg => isScriptLaunch(seg.text, posed)).length : 0)
+}
 
 /**
  * Ce qu'une commande dit pour le relais d'un worker : un commit (son message, vide sans
@@ -5072,7 +5185,7 @@ export const autoActionOf = (run: Run, opts: SuggestOpts = {}, outside?: Readonl
   // Jamais /implement à un lot vide : après un tri sans ticket, l'auto l'avait envoyé, et le lot n'avait rien à faire.
   // Une Implémentation facultative suivie d'une phase due que l'auto lance (le compte rendu d'une chasse au bug sans
   // correctif) : l'auto envoie celle-ci, comme il y arrivait avant par un lot vide.
-  const empty = emptyLotNext(run, skill)
+  const empty = emptyLotNext(run, skill, opts)
   if (empty !== null && empty.kind !== 'skip') return null
   const sent = empty?.kind === 'skip' ? empty.skill : skill
   const at = run.phases.findIndex((p, i) => i > run.cursor && p.status === 'pending' && (p.skill === sent || p.alts.includes(sent)))
@@ -5085,9 +5198,11 @@ export const autoActionOf = (run: Run, opts: SuggestOpts = {}, outside?: Readonl
  * la phase due qui la suit et que l'auto lance (le compte rendu d'une chasse au bug sans correctif), quand elle est
  * facultative ; `close`, rien à envoyer et la mission peut se clore (un tri sans correction : plus rien de dû) ;
  * `pause`, une Implémentation due (un départ /to-tickets ou /to-spec dont les tickets vivent ailleurs), que la pause
- * nomme. Null : pas ce cas (un ticket existe, ou la suite n'est pas l'Implémentation).
+ * nomme. Null : pas ce cas (un ticket existe, ou la suite n'est pas l'Implémentation). Une mission « Pistes de rétro »
+ * qui n'a plus rien à découper (`isNothingLeftToCut`) : `close`, sa carte ne proposant plus l'Implémentation.
  */
-const emptyLotNext = (run: Run, next: string | null): { kind: 'skip'; skill: string } | { kind: 'close' } | { kind: 'pause' } | null => {
+const emptyLotNext = (run: Run, next: string | null, opts: SuggestOpts): { kind: 'skip'; skill: string } | { kind: 'close' } | { kind: 'pause' } | null => {
+  if (isNothingLeftToCut(run, opts)) return { kind: 'close' }
   if (next !== 'implement' || run.tickets.length > 0) return null
   const at = run.phases.findIndex((p, i) => i > run.cursor && p.status === 'pending' && p.skill === 'implement')
   const impl = at >= 0 ? run.phases[at]! : undefined
@@ -5526,7 +5641,7 @@ export const autoDecision = (run: Run, opts: SuggestOpts, inFlight: boolean, out
   if (action && !isHeld && !isMarked(run, action.key)) return { kind: 'send', action, relaunch: grouped.relaunch }
   // L'Implémentation que l'auto n'envoie pas sans ticket : rien ne part, et la fin du tour le dit au journal.
   const isOver = (phase.status === 'done' || isGroupLotOver(run, opts.security)) && run.status === 'active'
-  const isEmptyLot = action === null && isOver && emptyLotNext(run, nextCommandSkill(run, opts, outside))?.kind === 'close'
+  const isEmptyLot = action === null && isOver && emptyLotNext(run, nextCommandSkill(run, opts, outside), opts)?.kind === 'close'
   const held = isEmptyLot ? { note: AUTO_EMPTY_LOT_NOTE } : reportWaits?.closings ? { note: reportWaits.closings } : {}
   const isAway = inFlight || isHeldElsewhere || (run.groups ?? []).some(isAwayGroup)
   const open = readWaiting(run)
@@ -5550,7 +5665,7 @@ const nextOutsideAuto = (run: Run, opts: SuggestOpts, held?: ReadonlyMap<string,
   if ((currentPhase(run).status !== 'done' && !isGroupLotOver(run, opts.security)) || run.status !== 'active') return null
   const skill = nextCommandSkill(run, opts, held)
   // Une Implémentation due sans aucun ticket : l'auto ne l'envoie pas, la pause la nomme.
-  if (emptyLotNext(run, skill)?.kind === 'pause') return skill
+  if (emptyLotNext(run, skill, opts)?.kind === 'pause') return skill
   if (skill === null || AUTO_PHASES.has(skill) || DELIVERY.has(skill) || skill === 'retro') return null
   return run.phases.slice(run.cursor + 1).some(p => p.status === 'pending' && (p.skill === skill || p.alts.includes(skill))) ? skill : null
 }
@@ -6550,9 +6665,9 @@ export const autoQuestionsNotice = (title: string, count: number | string): stri
 
 /**
  * Le texte fixé de la notification « à rouvrir » du réveil de jour : le Claude qui réveille l'envoie (`PushNotification`) quand son message de réveil ne peut pas partir. Le titre neutralisé
- * comme dans les autres notifications ; rien d'autre ne sort.
+ * puis coupé à 80 signes, comme dans « elle t'attend » (la neutralisation peut l'allonger) ; rien d'autre ne sort.
  */
-export const reopenNotice = (title: string): string => `Mission ${neutralInPrompt(title)} : à rouvrir`
+export const reopenNotice = (title: string): string => `Mission ${clip(neutralInPrompt(title), 80)} : à rouvrir`
 
 /** Le texte fixé de la notification d'une pause de l'auto. */
 export const autoPauseNotice = (title: string, why: string): string => `Mission ${neutralInPrompt(title)} : auto en pause (${why})`
@@ -6905,6 +7020,20 @@ const keepClaim = (kept: Run, a: Run | undefined, b: Run | undefined): Run => {
 }
 
 /**
+ * La mission `run`, active ici dans `local`, est reprise ailleurs d'après sa copie relue `other` : celle-ci est active
+ * avec un titulaire, et soit d'une autre discussion et plus récente, soit de cette discussion avec une prise la plus
+ * récente (`keepClaim`) d'un autre processus que `local.boot`. Une prise relue hors forme ne compte pas. La règle de
+ * la fusion (`mergeBoards`), relue aussi par la fin de la discussion (`parkActive`).
+ */
+export const isTakenOver = (local: Board, run: Run, other: Run | undefined): boolean => {
+  if (other === undefined || other.status !== 'active' || other.owner === undefined) return false
+  if (other.owner !== local.session && other.updatedAt > run.updatedAt) return true
+  if (other.owner !== local.session || local.boot === undefined) return false
+  const claim = soundClaim(keepClaim(run, run, other).claim)
+  return claim !== undefined && claim.boot !== local.boot
+}
+
+/**
  * Une copie relue en cours tenue ailleurs : par une autre discussion, ou par un autre processus de celle-ci (sa prise,
  * `Run.claim`, d'un autre démarrage : relancée au terminal pendant que l'app la garde).
  */
@@ -6965,14 +7094,7 @@ export const mergeBoards = (local: Board, stored: Board, ownTraces?: OwnTraces |
       // grand `boot` (`Run.claim` : relancée ailleurs, au terminal pendant que l'app la garde), la lui retire : le
       // dernier processus qui l'a prise la tient ; deux qui l'ont prise à la même milliseconde gardent, une fois les
       // deux prises relues, celle du même processus.
-      const claim = keepClaim(run, run, other).claim
-      const isOtherProcess =
-        other !== undefined && other.status === 'active' && other.owner === local.session && local.boot !== undefined && soundClaim(claim) !== undefined && soundClaim(claim)!.boot !== local.boot
-      const isTakenOver =
-        other !== undefined &&
-        other.status === 'active' &&
-        other.owner !== undefined &&
-        ((other.owner !== local.session && other.updatedAt > run.updatedAt) || isOtherProcess)
+      const isTaken = isTakenOver(local, run, other)
       // Close comme livrée ailleurs depuis (le mod du COO, sur une mission ouverte nulle part) : la copie relue, plus
       // récente, l'emporte, et Version et Push ne se proposent plus ici (invariant des missions livrées). Une
       // livraison rouverte ici depuis reste plus récente. Une copie relue aussi archivée ne retire une mission en cours
@@ -6990,7 +7112,7 @@ export const mergeBoards = (local: Board, stored: Board, ownTraces?: OwnTraces |
       // mission. Une copie d'ici en cours ou en pause garde la main : une mission au travail n'est jamais archivée
       // sous elle ; une copie relue archivée mais en cours (un clic resté d'un affichage ancien) ne la retire pas.
       const isArchivedElsewhere = other !== undefined && other.archivedAt !== undefined && other.status !== 'active' && run.archivedAt === undefined && run.status === 'done' && other.updatedAt > run.updatedAt
-      if (isTakenOver || isDeliveredElsewhere || isArchivedElsewhere) {
+      if (other !== undefined && (isTaken || isDeliveredElsewhere || isArchivedElsewhere)) {
         activeId = null
         byId.set(run.id, keepHandoff(keepClaim(keepRun(other, run, own, false), run, other), run))
       } else byId.set(run.id, keepHandoff(keepClaim(keepRun(run, other, own), run, other), other))
@@ -7028,9 +7150,20 @@ export const mergeBoards = (local: Board, stored: Board, ownTraces?: OwnTraces |
  * son auto s'éteint, et sa mission reste active à son nom (choix de Mathis du 09/11/2026 : une mission ne vit
  * que dans sa discussion) ; la discussion relancée sous son id la retrouve (`detachOnLoad`), une autre ne la
  * prend que par la reprise de secours confirmée. Une mission dont toutes les phases requises sont faites se clôt.
+ * `o.stored`, la copie du fichier des missions relue juste avant la fin : quand la mission y est reprise ailleurs (une
+ * autre discussion, ou un autre processus de cette discussion dont la prise est la plus récente, `isTakenOver`), cette
+ * fin ne la touche pas : elle quitte seulement cette discussion (`activeId` à null), ni extinction, ni nouvelle date de
+ * pause, ni clôture, et la copie relue par la sauvegarde l'emporte (plus récente). Dans le doute (pas de copie
+ * relue, la mission absente de la copie, une prise relue hors forme), l'auto s'éteint comme avant.
  */
-export const parkActive = (board: Board, now: number): Outcome => {
-  if (!activeRun(board)) return null
+export const parkActive = (board: Board, now: number, o: { stored?: Board | null } = {}): Outcome => {
+  const here = activeRun(board)
+  if (!here) return null
+  const seen = o.stored?.runs.find(r => r.id === here.id)
+  // Reprise ailleurs : la mission quitte seulement cette discussion (`activeId`), sans rien d'autre ; la sauvegarde
+  // qui suit relit le fichier, et la copie la plus récente l'emporte (une mise de côté ou une clôture écrite là-bas
+  // entre les deux lectures reste).
+  if (o.stored && isTakenOver(board, here, seen)) return { board: { ...board, activeId: null }, fx: noFx() }
   const b = clone(board)
   const run = activeRun(b)!
   // La discussion qui porte la mission se ferme : son auto s'éteint ; un /clear n'arrive pas ici. Déjà en pause
@@ -7571,11 +7704,13 @@ export const archiveMarkOf = (run: Run): ArchivePath | undefined => {
 /**
  * Le chemin de « ▣ Archiver » du panneau : `clic`, sauf dans la discussion où la mission est née ou qui la tient
  * (`bornIn` ou `owner` est cette discussion : la personne y travaille, comme pour `/flow reset`), où rien ne se marque ;
- * une discussion dont l'id ne se lit pas ne marque rien non plus (dans le doute, rien ne se fermera d'office).
+ * une discussion dont l'id ne se lit pas, ou n'a pas la forme d'un id de session (`isSessionId` : un UUID de transcript ou un
+ * id `local_…` de l'app ; l'id de repli tiré au hasard quand le moteur n'en donne pas ne l'a pas), ne marque rien non
+ * plus (dans le doute, rien ne se fermera d'office).
  */
 export const paneArchiveMark = (board: Board, run: Run): ArchivePath | undefined => {
   const here: unknown = board.session
-  if (typeof here !== 'string' || here === '') return undefined
+  if (!isSessionId(here)) return undefined
   return run.bornIn === here || run.owner === here ? undefined : 'clic'
 }
 
@@ -7648,6 +7783,12 @@ export type ArchiveScope = {
   held: ReadonlySet<string>
   /** Les missions d'une livraison encore ouverte (son rangement compris) : livrées ou non, pas de « ✓ Archiver ». */
   open?: ReadonlySet<string>
+  /**
+   * La mission que montre la discussion du COO (son `activeId`, absent ou null sans mission montrée) : livrée ou close
+   * sans livraison, pas de « ✓ Archiver » (`archiveAwaiting` refuse toujours de l'archiver). Posée de même à
+   * l'affichage et au clic, pour que l'empreinte soit la même.
+   */
+  shown?: string | null
 }
 
 const NO_SCOPE: ArchiveScope = { carded: new Set(), held: new Set() }
@@ -7672,10 +7813,11 @@ export const isClosedAwaitingArchive = (run: Run, runs: readonly Run[], scope: A
 
 /**
  * Une mission qu'un bouton « ✓ Archiver » peut archiver : livrée (`isAwaitingArchive`) hors d'une livraison encore
- * ouverte, son rangement compris (`scope.open`), ou close sans livraison (`isClosedAwaitingArchive`).
+ * ouverte, son rangement compris (`scope.open`), ou close sans livraison (`isClosedAwaitingArchive`) ; jamais la
+ * mission que montre la discussion du COO (`scope.shown`), livrée ou close sans livraison.
  */
 export const isArchivable = (run: Run, runs: readonly Run[], scope: ArchiveScope = NO_SCOPE): boolean =>
-  (isAwaitingArchive(run) && scope.open?.has(run.id) !== true) || isClosedAwaitingArchive(run, runs, scope)
+  run.id !== scope.shown && ((isAwaitingArchive(run) && scope.open?.has(run.id) !== true) || isClosedAwaitingArchive(run, runs, scope))
 
 /**
  * L'empreinte de la liste des missions qui attendent « ✓ Archiver » (`isArchivable`, leurs ids, triés) : un bouton
@@ -8601,8 +8743,9 @@ export const isWakeable = (run: Run, now: number): boolean => {
  * l'unité encore là et faite, sans worker en vol ni rendu sans être clos (un groupe fait et clos, ou gardé par le
  * manager ; le lot d'une mission toujours sans groupes, tous ses tickets faits). Plus étroit qu'`isAwaitedOver` : un
  * groupe retiré du plan, un lot remplacé par un premier plan de groupes ou une mission effacée n'ont rien fini.
+ * Relue aussi avant de retenter un réveil dû (`wakeWaiting` de `register.tsx`).
  */
-const isUnitFinished = (board: Board, runId: string, unit: string): boolean => {
+export const isUnitFinished = (board: Board, runId: string, unit: string): boolean => {
   const run = board.runs.find(r => r.id === runId)
   if (!run) return false
   if (run.archivedAt !== undefined || run.status === 'done') return true
@@ -8646,6 +8789,74 @@ export const wakeTargets = (
     if (was.size === 0) continue
     const still = named(after)
     for (const group of was) if (!still.has(group) && finished.includes(group)) out.push({ run: b.id, group })
+  }
+  return out
+}
+
+/**
+ * La mission `runId` est retenue sur ce board par au moins une unité de la mission `writer` : une retenue du fichier
+ * des missions (`outsideHolds`) ou du plan (`planHolds`), moins les paires forcées. Le second réveil de jour s'y
+ * décide, avant et après une écriture, et sa marque anti-doublon y tombe.
+ */
+export const isHeldByRun = (board: Board, runId: string, writer: string, waits: readonly PlanWait[] = [], forces: readonly ForcedPair[] = []): boolean =>
+  [...outsideHolds(board, runId, forces), ...planHolds(board, runId, waits, forces)].some(h => h.run === writer)
+
+/**
+ * Le second réveil de jour : les missions réveillables (`isWakeable`, sur le board d'après), autres que `writer`,
+ * présentes avant, qu'au moins une unité de `writer` retenait avant l'écriture et qu'aucune ne retient plus après
+ * (mêmes attentes du plan et mêmes forçages des deux côtés : un forçage ne fait jamais tomber une retenue entre les
+ * deux). Sans `withFinished`, une mission que l'écriture réveille déjà par le « terminé » (`wakeTargets`) n'y est
+ * pas : la levée sans unité finie seulement (tickets d'un groupe faits avant la fermeture de son worker, envoi annulé,
+ * ticket rouvert, groupe retiré du plan, mission effacée). Avec, aussi celles-là : la discussion du COO
+ * (`cooLiftsOf`), qui n'envoie jamais « terminé ». Pure, comme `wakeTargets`.
+ */
+export const liftTargets = (
+  before: Board,
+  after: Board,
+  writer: string,
+  now: number,
+  waitsOf: (run: string) => readonly PlanWait[] = () => [],
+  forcesOf: (run: string) => readonly ForcedPair[] = () => [],
+  opts: { withFinished?: boolean } = {},
+): string[] => {
+  if (!before.runs.some(r => r.id === writer)) return []
+  const out: string[] = []
+  let woken: Set<string> | null = null
+  for (const b of after.runs) {
+    if (b.id === writer || !isWakeable(b, now) || !before.runs.some(r => r.id === b.id)) continue
+    const waits = waitsOf(b.id)
+    const forces = forcesOf(b.id)
+    if (!isHeldByRun(before, b.id, writer, waits, forces) || isHeldByRun(after, b.id, writer, waits, forces)) continue
+    if (opts.withFinished !== true) {
+      woken ??= new Set(wakeTargets(before, after, writer, now, waitsOf, forcesOf).map(t => t.run))
+      if (woken.has(b.id)) continue
+    }
+    out.push(b.id)
+  }
+  return out
+}
+
+/**
+ * Le réveil par le COO : après une écriture d'une discussion qui ne tient aucune mission, pour chaque mission présente
+ * avant, close ou archivée sur le board d'après et changée par l'écriture (livraison marquée, archivage, clôture), ou
+ * close ou archivée avant et supprimée par l'écriture, les
+ * missions qu'elle retenait avant et plus après (`liftTargets` avec les unités finies : le COO n'envoie jamais
+ * « terminé »). Une paire par (mission qui levait, mission réveillée) ; l'appelant n'envoie qu'un réveil par mission.
+ */
+export const cooLiftsOf = (
+  before: Board,
+  after: Board,
+  now: number,
+  waitsOf: (run: string) => readonly PlanWait[] = () => [],
+  forcesOf: (run: string) => readonly ForcedPair[] = () => [],
+): { writer: string; run: string }[] => {
+  const out: { writer: string; run: string }[] = []
+  for (const a of before.runs) {
+    const done = after.runs.find(r => r.id === a.id)
+    // Close ou archivée par l'écriture, ou déjà close ou archivée puis supprimée par elle.
+    const isGone = !done && (a.status === 'done' || a.archivedAt !== undefined)
+    if (!isGone && (!done || (done.status !== 'done' && done.archivedAt === undefined) || JSON.stringify(done) === JSON.stringify(a))) continue
+    for (const run of liftTargets(before, after, a.id, now, waitsOf, forcesOf, { withFinished: true })) out.push({ writer: a.id, run })
   }
   return out
 }

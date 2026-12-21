@@ -51,7 +51,8 @@ test('une case cochée : le bloc ne gagne qu’une ligne, juste après celle des
   }
   const line = autonomyLine({ ...OFF, experience: true })!
   expect(line).toContain("ticked for this project (the « Réglages » page of the COO's Coordination view): « Choix d'expérience ».")
-  expect(line).toContain('do not ask it; consult the advisor')
+  expect(line).toContain("do not ask it; write your decision, ask the consultant's opinion; take your recommended answer;")
+  expect(line).not.toContain('advisor')
   expect(line).toContain('take your recommended answer')
   expect(line).toContain('the question and its options in full, as « acceptée par réglage (<box>) »')
   expect(line).toContain('declare it before coding it, its "what" beginning with « Réglage : <box> : » (boxes joined by « + », a space on each side, for a question of several kinds')

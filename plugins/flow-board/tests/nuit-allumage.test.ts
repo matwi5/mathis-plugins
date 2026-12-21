@@ -2,7 +2,7 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 
-import { NIGHT_MS, parseNight, parseNightLog } from '../hooks/night.ts'
+import { NIGHT_MS, nightValidity, parseNight, parseNightLog } from '../hooks/night.ts'
 import { PANE, PLUGIN, TOOL, openCoo, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
 
 // La surveillance de nuit : allumage par « 🌙 Surveillance de nuit » puis « Confirmer », ou par
@@ -161,12 +161,95 @@ test('le /clear de la discussion du COO l’arrête', { timeoutMs: 30000 }, asyn
   expect(night(w)).toMatchObject({ state: 'off', last: { why: 'clear' } })
 })
 
-test('la fin de la discussion du COO l’arrête, avant de libérer le siège', { timeoutMs: 30000 }, async ($, on) => {
+test('un silence de plus de 10 minutes du titulaire (fichier illisible, processus suspendu) : au retour, la veille du siège arrête la surveillance, et le siège reste ici', { timeoutMs: 60000 }, async ($, on) => {
+  const { clock, w } = await openSeat($, on)
+  await lightByClick($, clock)
+  expect(night(w)).toMatchObject({ state: 'read' })
+  // Le titulaire ne peut plus se montrer pendant 40 minutes : le siège n'est plus rafraîchi.
+  w.disk.unreadable = true
+  await clock.advance(40 * 60_000)
+  w.disk.unreadable = false
+  await settle(clock, 6)
+  expect(night(w)).toMatchObject({ state: 'off', last: { why: 'gap' } })
+  // Le siège n'a jamais été libre : il est toujours à cette discussion, rafraîchi.
+  expect(stored(w).coo).toMatchObject({ by: 'session-A' })
+  expect(stored(w).coo?.releasedAt).toBeUndefined()
+})
+test('après un silence de plus de 10 minutes, une sauvegarde qui passe avant la veille du siège ne le rafraîchit pas : la surveillance ne revit pas', { timeoutMs: 60000 }, async ($, on) => {
+  const { clock, w } = await openSeat($, on)
+  await lightByClick($, clock)
+  w.disk.unreadable = true
+  await clock.advance(40 * 60_000)
+  w.disk.unreadable = false
+  // Une écriture croisée a recouvert le siège d'une prise plus ancienne : la relecture le réécrit aussitôt (une sauvegarde),
+  // avant la veille du siège ; cette sauvegarde ne le montre pas tant que la nuit n'est pas arrêtée.
+  writeBoard(w, b => ({ ...b, coo: { by: 'session-Z', at: 1, seenAt: 1 } }))
+  await settle(clock, 6)
+  expect(night(w)).toMatchObject({ state: 'off', last: { why: 'gap' } })
+})
+test('un arrêt de la nuit qui ne s’écrit pas à la fin de la discussion du COO est gardé, et refait à sa relance avant de rafraîchir le siège', { timeoutMs: 30000 }, async ($, on) => {
+  const { clock, w } = await openSeat($, on)
+  await lightByClick($, clock)
+  const takenAt = stored(w).coo!.at
+  w.probe.refuseWrite = path => path.endsWith('.nuit.json')
+  w.probe.refuseStore = key => key.startsWith('coo-night:')
+  await $.session.end({ reason: 'other' } as any)
+  expect(night(w)).toMatchObject({ state: 'read' })
+  expect(w.mem['coo-night-stop-due:session-A']).toBe(true)
+  // Seconde barrière : une prise neuve au même id, la surveillance (allumée sous l'ancienne prise) ne vaut plus nulle part.
+  expect(stored(w).coo).toMatchObject({ by: 'session-A' })
+  expect(stored(w).coo!.at).toBeGreaterThan(takenAt)
+  expect(nightValidity(night(w) as any, stored(w).coo, clock.now())).toMatchObject({ ok: false, why: 'seat-retaken' })
+  const atEnd = stored(w).coo!.seenAt
+  // Relancée alors que l'écriture rate encore : le siège ne se rafraîchit par aucun chemin (veille, sauvegarde,
+  // chargement de /flow-board:coo), et la vue ne montre plus la surveillance.
+  await start($)
+  await settle(clock, 6)
+  await openCoo($, clock)
+  await settle(clock, 6)
+  expect(stored(w).coo!.seenAt).toBe(atEnd)
+  expect(w.mem['coo-night-stop-due:session-A']).toBe(true)
+  expect(await press($, 'coo-night-stop')).toBeUndefined()
+  w.probe.refuseWrite = undefined
+  w.probe.refuseStore = undefined
+  await settle(clock, 6)
+  expect(night(w)).toMatchObject({ state: 'off', last: { why: 'closed' } })
+  expect(w.mem['coo-night-stop-due:session-A']).toBe(false)
+  expect(stored(w).coo).toMatchObject({ by: 'session-A' })
+})
+test('après un silence, une surveillance qui ne se relit pas garde le siège muet : il ne se rafraîchit qu’une fois la nuit arrêtée', { timeoutMs: 60000 }, async ($, on) => {
+  const { clock, w } = await openSeat($, on)
+  await lightByClick($, clock)
+  w.disk.unreadable = true
+  await clock.advance(40 * 60_000)
+  w.disk.unreadable = false
+  const before = stored(w).coo!.seenAt
+  w.probe.refuseRead = key => key.endsWith('.nuit.json') || key.startsWith('coo-night:')
+  await settle(clock, 6)
+  expect(stored(w).coo!.seenAt).toBe(before)
+  w.probe.refuseRead = undefined
+  await settle(clock, 6)
+  expect(night(w)).toMatchObject({ state: 'off', last: { why: 'gap' } })
+  expect(stored(w).coo!.seenAt).toBeGreaterThan(before)
+})
+
+test('après un silence, un chargement de /flow-board:coo avant la veille du siège ne le rafraîchit pas : la nuit s’arrête', { timeoutMs: 60000 }, async ($, on) => {
+  const { clock, w } = await openSeat($, on)
+  await lightByClick($, clock)
+  w.disk.unreadable = true
+  await clock.advance(40 * 60_000)
+  w.disk.unreadable = false
+  await openCoo($, clock)
+  await settle(clock, 6)
+  expect(night(w)).toMatchObject({ state: 'off', last: { why: 'gap' } })
+})
+
+test('la fin de la discussion du COO l’arrête, et garde le siège', { timeoutMs: 30000 }, async ($, on) => {
   const { clock, w } = await openSeat($, on)
   await lightByClick($, clock)
   await $.session.end({ reason: 'prompt_input_exit' } as any)
   expect(night(w)).toMatchObject({ state: 'off', last: { why: 'closed' } })
-  expect(stored(w).coo?.releasedAt).toBeDefined()
+  expect(stored(w).coo?.releasedAt).toBeUndefined()
 })
 
 test('la perte du siège : la surveillance ne vaut plus, et l’ancien titulaire n’écrit plus rien', { timeoutMs: 30000 }, async ($, on) => {

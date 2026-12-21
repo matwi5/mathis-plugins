@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { closingProcedure, closingScript, isKeptForReport, isScriptPath, mergeMovedText, mergeScriptPath } from '../hooks/closing.ts'
 import { applyReport, closingText, emptyBoard, newRun, openQuestions } from '../hooks/model.ts'
+import { TEXT_MAX } from '../hooks/basics.ts'
 import type { Board, Run } from '../types'
 
 // La réponse de l'outil pour un groupe clos cite la commande du script de vérification et les gestes à faire
@@ -17,12 +18,17 @@ const SCRIPT = '/opt/poste/.claude/plugins/cache/m/flow-board/1.0.0/scripts/ferm
  * 2 800 quand le point 0 a dit qu'une question ouverte du compte rendu reste au manager, posée à part, sans retenir
  * seule la fermeture (la fermeture complète, `claude rm` compris, retenue par la personne), puis à 2 900 quand le
  * point 1 a donné, sous --avec-rm, le délai qui couvre l'attente du repos de la session, puis à 3 600 quand il a dit
- * l'exception d'une session figée (claude stop sur l'accord de la personne seule, une question bloquante en auto, sa forme entière) : le
- * texte reste trois fois plus court.
+ * l'exception d'une session figée (claude stop sur l'accord de la personne seule, une question bloquante en auto, sa forme entière),
+ * puis à 4 000 quand il a dit celle des fichiers ignorés acceptés par leur nom (leur suppression sur l'accord de la
+ * personne seule, une question bloquante en auto, sa forme entière) : le texte reste presque trois fois plus court.
  */
-const SHORT_MAX = 3_600
-/** Celui d'une session de l'app, qui ajoute le geste d'archivage et son accord (relevé de 2 600 à 3 000, puis à 3 200, de même). */
-const SHORT_APP_MAX = 3_200
+const SHORT_MAX = 4_000
+/**
+ * Celui d'une session de l'app, qui ajoute le geste d'archivage et son accord (relevé de 2 600 à 3 000, puis à 3 200,
+ * puis à 3 700 pour les fichiers acceptés, de même, puis à 3 800 quand le titre à archiver a dit aussi l'ancien titre,
+ * à « > », d'une session lancée avant le titre à « · »).
+ */
+const SHORT_APP_MAX = 3_800
 
 const run = (): Run => ({ ...newRun('implement', 1_000, 'Boutique'), id: 'm1' }) as Run
 const group = { kind: 'group', id: 'A', name: 'Code' } as const
@@ -181,4 +187,37 @@ test('la question bloquante d’une session figée, telle que la consigne la dic
   expect(openQuestions(reused.board.runs[0]!)).toEqual([])
   const second = applyReport(answered.board, call(2), 1_006)
   expect(openQuestions(second.board.runs[0]!).map(q => q.id)).toEqual(['fige-A-2'])
+})
+
+// L'appel que dicte la question des fichiers ignorés acceptés par leur nom, rejoué contre le modèle, avec ou sans
+// --avec-rm : la question bloquante sur le groupe s'ouvre, ne se double pas, se retire, et se repose sous l'id suivant.
+test('la question bloquante des fichiers ignorés à accepter par leur nom, telle que la consigne la dicte, s’enregistre, ne se double pas, se retire, et se repose sous l’id suivant', () => {
+  for (const hasReport of [true, false]) {
+    const procedure = withScript(SCRIPT, () => closingProcedure({ run: run(), target: group, isRepo: true, session: 'abc12345', hasReport }))
+    expect(procedure).toContain('sur ARRÊT dont la « suite » pose la question des fichiers ignorés : seulement sur mon accord ; en mode auto, question bloquante')
+    expect(procedure).toContain('(<n> : 1, puis un de plus, un id répondu ne se repose pas ; ')
+    expect(procedure).toContain('pas de question, "stopped" avec eux), sans "stopped" avant ma réponse ; ')
+    const form = /\{"waiting": \[\{"id": "accepte-.*?\}\]\}/.exec(procedure)?.[0]
+    expect(form).toBeDefined()
+    const call = (n: number) => JSON.parse(form!.replaceAll('<n>', String(n))) as { waiting: { id: string; group: string; text: string }[] }
+    // Le texte, seul montré au tableau de bord, nomme le worktree et chaque fichier : l'accord se donne par leur nom.
+    const filled = (n: number) => call(n).waiting.map(q => ({ ...q, text: q.text.replace('<nom>', 'groupe-boutique-A').replace('<fichiers>', '.env, config/local.env') }))
+    expect(filled(1)[0]).toEqual({ id: 'accepte-A-1', group: 'A', text: 'Groupe A, 1e fois : supprimer sans retour, avec le worktree groupe-boutique-A, .env, config/local.env ?' })
+    // Le plafond dit est celui qui coupe un texte de question au tableau de bord (closing.ts ne peut l'importer : cycle).
+    expect(procedure).toContain(`<nom>, <fichiers> : ceux de la « suite », tous ; texte de plus de ${TEXT_MAX} signes : pas de question`)
+    const run0: Run = { ...newRun('implement', 1_000, 'Boutique'), owner: 'sa' } as Run
+    const board: Board = { ...emptyBoard('', 'p'), session: 'sa', deleted: [], runs: [run0], activeId: run0.id }
+    const lot = applyReport(board, { tickets: [{ id: 't1', name: 'Un' }, { id: 't2', name: 'Deux' }], groups: [{ id: 'A', name: 'Code', tickets: ['t1'] }, { id: 'B', name: 'Doc', tickets: ['t2'] }] }, 1_001).board
+    const asked = applyReport(lot, call(1), 1_002)
+    expect(openQuestions(asked.board.runs[0]!).map(q => q.id)).toEqual(['accepte-A-1'])
+    expect(asked.board.runs[0]!.waiting!.find(q => q.id === 'accepte-A-1')).toMatchObject({ blocks: { kind: 'group', id: 'A' } })
+    const again = applyReport(asked.board, call(1), 1_003)
+    expect(openQuestions(again.board.runs[0]!).map(q => q.id)).toEqual(['accepte-A-1'])
+    const answered = applyReport(again.board, { waiting: [{ id: 'accepte-A-1', answered: true }] }, 1_004)
+    expect(openQuestions(answered.board.runs[0]!)).toEqual([])
+    const reused = applyReport(answered.board, call(1), 1_005)
+    expect(openQuestions(reused.board.runs[0]!)).toEqual([])
+    const second = applyReport(answered.board, call(2), 1_006)
+    expect(openQuestions(second.board.runs[0]!).map(q => q.id)).toEqual(['accepte-A-2'])
+  }
 })

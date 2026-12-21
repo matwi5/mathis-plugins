@@ -4,6 +4,8 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { isRetroCardRemovable } from '../hooks/coo.ts'
 import { archiveAwaiting, archiveMarkOf, awaitingArchivePrint, closeDelivered, closeIdleRun, deliveredByCooLine, emptyBoard, isArchivable, isAwaitingArchive, newRun } from '../hooks/model.ts'
+import type { Delivery } from '../hooks/delivery.ts'
+import { deliveryHeldIds } from '../hooks/missions-coo.ts'
 import { retroCardId } from '../hooks/retro-coo.ts'
 import type { Board, Run } from '../types'
 import { PANE, PLUGIN, coordFile, openCoo, settle, start, stored, world, writeBoard } from './monde-coordination.ts'
@@ -42,6 +44,46 @@ const delivered = (title: string): Run => {
 }
 const boardOf = (runs: Run[]): Board => ({ ...emptyBoard('', 'p'), runs, activeId: null, session: 'coo' })
 const scopeOf = (carded: string[], held: string[] = []) => ({ carded: new Set(carded), held: new Set(held) })
+
+/** Le rapport validé que la dernière livraison a emporté. */
+const REPORT_AT = T0 - 10 * MIN
+/**
+ * Une mission close du parcours implement partie dans la dernière livraison avec son rapport validé à `REPORT_AT` ;
+ * `relaunched` : l'Implémentation refaite et finie depuis, le compte rendu laissé de côté (le rapport n'est plus validé),
+ * puis la mission close de nouveau sans livraison ; sa phase « Version et push » est restée à faire.
+ */
+const shippedClosed = (title: string, relaunched: boolean): Run => {
+  const run = newRun('implement', T0 - 30 * MIN, title)
+  const impl = { ...run.phases[0]!, status: 'done' as const, finishedAt: relaunched ? T0 - 5 * MIN : T0 - 15 * MIN }
+  const report = { ...run.phases[0]!, skill: 'compte-rendu', status: relaunched ? ('skipped' as const) : ('done' as const), startedAt: T0 - 12 * MIN, finishedAt: REPORT_AT, steps: [], items: [] }
+  // Sa phase « Version et push » restée à faire : sans elle, la mission se lirait close comme livrée (`isCloseDone`).
+  const v = newRun('project:version', run.startedAt, 'v').phases[0]!
+  const version = { ...v, status: 'pending' as const, startedAt: undefined, steps: v.steps.map(s => ({ id: s.id, status: 'pending' as const })) }
+  return { ...run, phases: [impl, report, version], cursor: 1, status: 'done', reportValidatedAt: REPORT_AT, finishedAt: T0 - 4 * MIN, updatedAt: T0 - 4 * MIN } as Run
+}
+/** Une livraison finie et poussée de ces missions, avec le rapport qu'elle a emporté. */
+const pushedDelivery = (runs: Run[]) => ({ v: 1 as const, id: 'd1', missions: runs.map(r => ({ id: r.id, title: r.title, validatedAt: REPORT_AT })), steps: [{ key: 'version' as const, status: 'done' as const, detail: '0.80.0' }, { key: 'push' as const, status: 'done' as const, detail: 'main' }, { key: 'project' as const, status: 'done' as const }], startedAt: T0 - 9 * MIN, finishedAt: T0 - 8 * MIN })
+/** La même, encore ouverte : le push en cours. */
+const openDelivery = (runs: Run[]) => ({ ...pushedDelivery(runs), steps: [{ key: 'version' as const, status: 'done' as const, detail: '0.80.0' }, { key: 'push' as const, status: 'running' as const }, { key: 'project' as const, status: 'todo' as const }], finishedAt: undefined })
+
+test('deliveryHeldIds : une mission relancée depuis le rapport livré n’est plus retenue par la livraison poussée ; la livraison ouverte la retient', () => {
+  const relaunched = shippedClosed('Relancée', true)
+  const same = shippedClosed('Pas relancée', false)
+  // Livraison poussée, mission relancée : pas retenue.
+  expect(deliveryHeldIds(pushedDelivery([relaunched]) as Delivery, [relaunched])).toEqual([])
+  // Livraison ouverte avec la même mission : retenue.
+  expect(deliveryHeldIds(openDelivery([relaunched]) as unknown as Delivery, [relaunched])).toEqual([relaunched.id])
+  // Livraison poussée, sans travail relancé, pas close comme livrée : retenue.
+  expect(deliveryHeldIds(pushedDelivery([same]) as Delivery, [same])).toEqual([same.id])
+  // Close comme livrée : pas retenue.
+  const paused = { ...same, status: 'paused' as const }
+  const shipped = closeDelivered(boardOf([paused]), paused.id, T0 - 3 * MIN, { version: '0.80.0', push: 'main' })!.board.runs[0]!
+  expect(deliveryHeldIds(pushedDelivery([shipped]) as Delivery, [shipped])).toEqual([])
+  // Absente du board : pas retenue.
+  expect(deliveryHeldIds(pushedDelivery([same]) as Delivery, [])).toEqual([])
+  // Sans livraison : rien.
+  expect(deliveryHeldIds(null, [same])).toEqual([])
+})
 /** Les boutons « ✓ Archiver » montrés (cartes de rétro et lignes), sans « ✓ Tout archiver ». */
 const archiveButtons = async (view: any): Promise<string[]> =>
   ((await findAllAny(view, { type: 'Button' })) as any[]).map(b => String(b.key ?? '')).filter(k => (k.startsWith('coo-card-archive-') || k.startsWith('coo-archive-')) && k !== 'coo-archive-all')
@@ -87,6 +129,8 @@ test('une mission livrée garde exactement ses conditions d’aujourd’hui, car
   expect(deliveredByCooLine(T0, closed('Close'))).not.toMatch(/Coordination/)
   // Sauf pendant sa livraison encore ouverte (son rangement compris) : pas de « ✓ Archiver ».
   expect(isArchivable(d, [d], { ...scopeOf([d.id]), open: new Set([d.id]) })).toBe(false)
+  // Ni quand la discussion du COO la montre : son clic serait toujours refusé.
+  expect(isArchivable(d, [d], { ...scopeOf([d.id]), shown: d.id })).toBe(false)
 })
 
 test('archiveAwaiting : la mission close sans livraison s’archive avec sa marque, seulement sur sa carte prête et la liste montrée inchangée', () => {
@@ -254,4 +298,38 @@ test('monde · une mission du parcours implement close par le COO hors livraison
   await view.unmount()
   await settle(clock, 2)
   expect(archiveMarkOf(stored(w).runs.find(r => r.id === idle.id)!)).toBe('clic')
+})
+
+test('monde · une mission relancée depuis la dernière livraison poussée, close de nouveau sans livraison, a « ✓ Archiver » et le clic l’archive avec « clic »', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on)
+  const m = shippedClosed('Mission relancée', true)
+  w.mem['coo-delivery:'] = pushedDelivery([m])
+  writeBoard(w, b => ({ ...b, runs: [m] }))
+  await start($)
+  await openCoo($, clock)
+  await settle(clock, 6)
+  const view = await $.ui.mount(pane('a'))
+  expect(await archiveButtons(view)).toEqual([`coo-card-archive-${retroCardId(m.id)}`])
+  await pressAny(view, { key: `coo-card-archive-${retroCardId(m.id)}` })
+  await view.unmount()
+  await settle(clock, 2)
+  const after = stored(w).runs.find(r => r.id === m.id)!
+  expect(after.archivedAt).toBeDefined()
+  expect(archiveMarkOf(after)).toBe('clic')
+})
+
+test('monde · l’état de la livraison illisible : la mission relancée n’a pas « ✓ Archiver »', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on)
+  const m = shippedClosed('Mission relancée', true)
+  w.mem['coo-delivery:'] = pushedDelivery([m])
+  w.probe.refuseRead = key => key === 'coo-delivery:'
+  writeBoard(w, b => ({ ...b, runs: [m] }))
+  await start($)
+  await openCoo($, clock)
+  await settle(clock, 6)
+  const view = await $.ui.mount(pane('a'))
+  expect(await archiveButtons(view)).toEqual([])
+  await view.unmount()
 })

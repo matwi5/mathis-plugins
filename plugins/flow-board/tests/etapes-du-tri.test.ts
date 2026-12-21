@@ -148,8 +148,10 @@ test('la consigne rendue au chargement de /triage porte les consignes de cadrage
   expect(hintOf('verify', 'recommend')).toContain('verify each entry in the code before recommending anything')
   // L'étape « Conséquences sensibles » des cadrages.
   expect(hintOf('sensitive', 'partition')).toContain('list what the change, or a removal, leaves behind in a sensitive area')
-  // L'advisor avant de montrer tri.md, puis la question à boutons du partage.
-  expect(hintOf('partition', 'apply')).toContain('consult the advisor (advisor tool), not a reviewer subagent, before showing it')
+  // L'avis du consultant avant de montrer tri.md, puis la question à boutons du partage.
+  expect(hintOf('partition', 'apply')).toContain("ask the consultant's opinion (the `agents:consultant` specialist")
+  expect(hintOf('partition', 'apply')).toContain('not a code review, before showing it')
+  expect(hintOf('partition', 'apply')).toContain('its description is « Consultant · tri »; if its launch fails twice, reread it yourself in this discussion and say so, word for word: « Consultant indisponible : relu par moi-même. »')
   // Sur un vrai tracker, le déroulé du skill reste : recommander puis attendre, sans partage.
   expect(hintOf('recommend', 'grill')).toContain('on a real tracker, recommend and wait for direction, as the skill says')
   expect(hintOf('partition', 'apply')).toContain('on a real tracker, nothing here')

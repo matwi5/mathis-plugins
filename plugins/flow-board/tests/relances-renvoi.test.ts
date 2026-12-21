@@ -774,7 +774,7 @@ test('Une rétro découpée, sa Rétro finie : un groupe à l’id hors forme me
  * Un groupe revenu avec un ticket qui bute après trois approches : le manager le remet « à faire » et pose, dans le
  * même appel que le retour, la question de relance sur ce groupe (procédure d'un worker de groupe, section 11).
  */
-const STUCK = 'Le ticket a1 bute après trois approches, la dernière guidée par l’advisor. Pour le relancer : « ↗ Fable » (recommandé) ou « ↗ xhigh » sur le groupe A.'
+const STUCK = 'Le ticket a1 bute après trois approches, la dernière sur l’avis du consultant. Pour le relancer : « ↗ Fable » (recommandé) ou « ↗ xhigh » sur le groupe A.'
 const stuckGroup = async ($: any, on: any, o: { isAsked?: boolean } = {}) => {
   const run = await implementing($, on)
   expect(run.texts.length).toBe(1)

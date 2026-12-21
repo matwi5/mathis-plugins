@@ -146,6 +146,11 @@ function short(s: unknown) {
   return typeof s === "string" ? s.slice(0, 60) : s;
 }
 
+/** La fin d'un texte reçu (ses 200 derniers signes) et sa longueur : le corps d'un message d'une autre session, que `short` coupe. */
+function tail(s: unknown) {
+  return typeof s === "string" ? { fin: s.slice(-200), longueur: s.length } : {};
+}
+
 // Les essais du COO, réglés par l'environnement (`scripts/sonde.py --env`) : `SONDE_CONTEXTE` ajoute une
 // note au contexte de chaque message (le modèle la lit-il au tour même ?), `SONDE_EFFORT` réécrit
 // l'effort de chaque requête du fil principal (`turn.step`). Lus une fois par processus.
@@ -233,7 +238,7 @@ async function logUsage($: any, ev: string) {
 
 export const register = (on: any) => {
   on("prompt.submit", async ($: any, e: any, next: any) => {
-    await log($, "prompt.submit", { origin: e.origin, turnId: e.turnId, command: e.command, isMeta: e.isMeta, text: short(e.text), context: e.context?.length });
+    await log($, "prompt.submit", { origin: e.origin, turnId: e.turnId, command: e.command, isMeta: e.isMeta, text: short(e.text), ...tail(e.text), context: e.context?.length });
     // Essai 1 : une note ajoutée au contexte d'un message (pas d'une commande), que le modèle doit lire.
     const { contexte, signes, lettre } = await essaisOf($);
     const note = signes ? noteDeTaille(signes, lettre) : contexte ? `Note de la sonde : le mot du jour est « ${contexte} ».` : null;
@@ -312,7 +317,7 @@ export const register = (on: any) => {
   });
   // Essai 3 : le message d'une autre discussion, tel qu'il arrive.
   on("session.receive", async ($: any, e: any, next: any) => {
-    await log($, "session.receive", { origin: e.origin, agentId: e.agentId, text: short(e.text) });
+    await log($, "session.receive", { origin: e.origin, agentId: e.agentId, text: short(e.text), ...tail(e.text) });
     return next(e);
   });
   on("agent.spawn", async ($: any, e: any, next: any) => {

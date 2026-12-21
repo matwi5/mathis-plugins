@@ -96,6 +96,61 @@ test('le clic lance /project:version, puis chaque étape seulement sur la réuss
   expect(w.runs).toEqual(['project:version', 'project:push', 'project:push'])
 })
 
+/** L'état gardé de la livraison, et l'état d'une de ses étapes. */
+const stepOf = (w: World, key: string) => ((w.mem['coo-delivery:'] as any)?.steps ?? []).find((s: any) => s.key === key)
+
+test('une commande d’étape refusée par le moteur : l’étape est échouée, rien n’est dit lancé ; « ↻ Réessayer » la relance une fois', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on)
+  await atDelivery($, clock, w, [validated(T0)])
+  w.probe.refuseCommand = command => command === 'project:version'
+  await press($, 'coo-deliver')
+  await settle(clock, 2)
+  expect(w.runs).toEqual([])
+  expect(stepOf(w, 'version')?.status).toBe('failed')
+  expect(w.toasts).not.toContain('◆ Livraison : /project:version lancé.')
+  const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  expect(await texts(pane)).toMatch(/arrêtée à \/project:version/)
+  expect(await pane.find({ key: 'coo-deliver-retry' })).toBeDefined()
+  await pane.unmount()
+  // Rien ne repart de lui-même.
+  await settle(clock, 10)
+  expect(w.runs).toEqual([])
+  // Le refus levé, « ↻ Réessayer » la lance une fois.
+  w.probe.refuseCommand = undefined
+  await press($, 'coo-deliver-retry')
+  await settle(clock, 2)
+  expect(w.runs).toEqual(['project:version'])
+  expect(w.toasts).toContain('◆ Livraison : /project:version lancé.')
+})
+
+test('le message de l’étape du projet refusé par le moteur : l’étape est échouée, rien ne repart ; « ↻ Réessayer » l’envoie une fois', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on)
+  await atDelivery($, clock, w, [validated(T0)])
+  await press($, 'coo-deliver')
+  await report($, 'version', true, 'flow-board 0.80.0')
+  await settle(clock, 6)
+  // Le moteur refuse le message avant la relecture qui lance l'étape du projet.
+  w.submit.drop = true
+  await report($, 'push', true, 'main → origin/main')
+  await settle(clock, 6)
+  const sent = (p: string) => /Livraison lancée chez le COO/.test(p)
+  expect(stepOf(w, 'project')?.status).toBe('failed')
+  expect(w.toasts).not.toContain('◆ Livraison : étapes du CLAUDE.md lancé.')
+  expect(w.prompts.filter(sent)).toEqual([])
+  // Les relectures suivantes ne relancent rien.
+  const state = JSON.stringify(w.mem['coo-delivery:'])
+  await settle(clock, 10)
+  expect(JSON.stringify(w.mem['coo-delivery:'])).toBe(state)
+  expect(w.prompts.filter(sent)).toEqual([])
+  // Le refus levé, « ↻ Réessayer » envoie le message une fois.
+  w.submit.drop = false
+  await press($, 'coo-deliver-retry')
+  await settle(clock, 2)
+  expect(w.prompts.filter(sent)).toHaveLength(1)
+  expect(stepOf(w, 'project')?.status).toBe('running')
+})
 test('une seule livraison à la fois : un second clic ne lance rien', { timeoutMs: 20000 }, async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)

@@ -801,7 +801,9 @@ export type Run = {
    * Le chemin de l'archivage, posé dans la même écriture que `archivedAt` et effacé avec lui : `clic` pour
    * « ✓ Archiver », « ✓ Tout archiver (n) » et « ▣ Archiver » cliqué ailleurs que dans la discussion de la mission,
    * `retro` pour la fin d'une rétro lancée par sa carte (la mission étudiée et la rétro, `archiveRetroEnd`) ;
-   * absent pour `/flow reset` et « ▣ Archiver » dans la discussion même. Sa date égale `archivedAt` : une marque d'un autre archivage, ou hors forme, se lit comme
+   * absent pour `/flow reset`, « ▣ Archiver » dans la discussion même, « ▣ Archiver » depuis une discussion dont l'id
+   * n'a pas la forme d'un id de session (`isSessionId` : l'id de repli tiré au hasard quand le moteur n'en donne pas) et
+   * « ▣ Archiver » quand le fichier des missions ne se relit pas au clic. Sa date égale `archivedAt` : une marque d'un autre archivage, ou hors forme, se lit comme
    * absente (`archiveMarkOf`), et une marque absente ne vaut jamais accord pour fermer une discussion.
    */
   archivedBy?: { by: ArchivePath; at: number }

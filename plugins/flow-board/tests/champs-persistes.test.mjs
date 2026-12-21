@@ -167,7 +167,8 @@ const NOT_FUSIONS = {
   isHeldElsewhere: 'dit si la copie relue est en cours dans une autre discussion ou un autre processus, pour décider si une copie archivée ici lui cède (isResumedElsewhere) ; pas une fusion de champ (testé par marque-archivage.test.ts)',
   activityBeforeArchive: 'relit la dernière activité d’une copie archivée avant son archivage, pour décider si une copie en cours ailleurs la reprend (isResumedElsewhere) ; pas une fusion de champ (testé par marque-archivage.test.ts)',
   prune: 'plafonne les listes du board fusionné après coup, sans choisir entre deux copies',
-  soundClaim: 'relit en forme la prise que keepClaim vient de fusionner, pour décider si un autre processus de la même discussion tient la mission (isOtherProcess, comme isTakenOver) ; pas une fusion de champ (testé par mission-discussion.test.ts)',
+  isTakenOver: 'décide si la copie relue, active ailleurs (une autre discussion plus récente, ou un autre processus de la même discussion à la prise la plus récente), retire la mission active d’ici ; pas une fusion de champ (relue aussi par parkActive, testé par reprise-relance.test.ts et mission-discussion.test.ts)',
+  soundClaim: 'relit en forme la prise que keepClaim vient de fusionner, pour décider si un autre processus de la même discussion tient la mission (isTakenOver) ; pas une fusion de champ (testé par mission-discussion.test.ts)',
 }
 
 /** Les fonctions de fusion d'un champ, lues dans le source : les appels de `keepRun` et de `mergeBoards`, hors `NOT_FUSIONS`. */

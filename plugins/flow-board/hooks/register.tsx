@@ -70,6 +70,8 @@ import {
   clearWaitsUser,
   nextLaunchFor,
   setWaitsUser,
+  markEndWaiting,
+  type EndMark,
   soundWaitsUser,
   forceHold,
   isLotUnderway,
@@ -160,6 +162,8 @@ import {
   retakenPaused,
   autoTurnedOffOnLoad,
   relaunchPauseNotice,
+  isTakenOver,
+  isRunComplete,
   type RelaunchVerdict,
   isAutoResumed,
   isStuckResumable,
@@ -224,6 +228,7 @@ import {
   isRepeatedReview,
   isRelay,
   workerStopText,
+  WORKER_RESUME_STOP_TEXT,
   parseMainRef,
   updateDelegateMain,
   isMainRefNewer,
@@ -290,7 +295,7 @@ import {
 import type { LinkedLaunch } from '../types'
 import { isSameProject, linkedSessions, type JobInfo, type LinkedSession } from './linked.ts'
 import { laneFromTranscript } from './transcript.ts'
-import { OLD_SEPARATORS, POSTPONED_STATE, archiveConsent, asciiJson, mergeMovedText, seenClosings, forgetClosings, closingRepo, isSessionId, plainArgs, closedHint, closingProcedure, shownRelayPath, groupWorktreeTemplate, hasSendName, sendRefusalFr, isGroupId, isSafeBranch, isSafeId, missionSessionsArchiveText, unmarkedAskText, neutralInPrompt, neutralLine, neutralRelayed, linkedPrefix, linkedTitles, shellQuote, type ReopenText, lateBranchCleanup, lateCleanupKeys, reportValidated } from './closing.ts'
+import { launchScriptPath, legacyHead, oldTitles, withOldTitles, POSTPONED_STATE, isTitleSearchable, archiveConsent, asciiJson, mergeMovedText, seenClosings, forgetClosings, closingRepo, isSessionId, plainArgs, closedHint, closingProcedure, shownRelayPath, groupWorktreeTemplate, hasSendName, sendRefusalFr, isGroupId, isSafeBranch, isSafeId, missionSessionsArchiveText, unmarkedAskText, neutralInPrompt, neutralLine, neutralRelayed, linkedPrefix, linkedTitles, shellQuote, type ReopenText, lateBranchCleanup, lateCleanupKeys, reportValidated } from './closing.ts'
 import {
   COMPACT_FIRST_TOAST,
   COO_COMPACT_TOKENS,
@@ -316,21 +321,22 @@ import { applyTraces } from './erase.ts'
 import { applyOrphanCards, applyPistesFinish, backCardTaken, finishedLinesOf, isCardInLaunch, orphanCardHolds, orphanCardPlans, orphanLinesOf, pistesFinishCandidates, pistesMissionEnd, finishPlanHolds, planPistesFinish, type PistesFinishResult } from './pistes-fin.ts'
 import { deliveredClosePending, holdsPick, retroClosesDue, pickedOf, picksPrint, retroCommandArgs, retroRequestRefusal, retroTarget, retroTranscripts, isRetroRequestStale, isRetroResumeUseful, retroResumeUntil, type RetroRequestRefusal } from './retro-coo.ts'
 import { NEW_MAX, contradictionQuestion, contradictionQuestionId, markSeen, newDecisionsOf, seriesOf, type NewDecision, relayMessage } from './oppositions.ts'
-import { DELIVERY_COMMAND, DELIVERY_FR, DELIVERY_KEYS, TIDY_STEP, abandonDelivery, deliveryWaits, failedStep, finishUntidied, isDelivered, isDeliveryOpen, isShipped, newDelivery, nextStep, reportStep, retryStep, runningStep, startStep, type Delivery, type DeliveryKey } from './delivery.ts'
+import { DELIVERY_COMMAND, DELIVERY_FR, DELIVERY_KEYS, TIDY_STEP, abandonDelivery, deliveryWaits, failSentStep, failedStep, type StepLaunch, finishUntidied, isDelivered, isDeliveryOpen, isShipped, newDelivery, nextStep, reportStep, retryStep, runningStep, startStep, type Delivery, type DeliveryKey } from './delivery.ts'
 import { REPORT_CHANGED, REPORT_PAUSED, cooStatement, roadmapEntriesOf, sameRoadmapTitle, cutStateWhere, failedPlaceWrite, wherePlaceRefusal, isModQuestion, nightViewsOf, isRetroCardRemovable, readyRetroOf, isOpenMission, isSha, retroWaitlistText, pistesWaitingOf, outsideCommitCounts, parseLoggedCommits, statementText, watchedGroups, watchedKey, type LoggedCommit, type OutsideCommits, type CooDecisions, type CooRetroPicks, type CooDelivery, type CooReport, type CooRoadmap, type CooSetAside, type CooStatement, type CooWaitlist } from './coo.ts'
 import type { CooDo, CooShow } from './coo-view.tsx'
-import { INTENT_SENT, PROPOSE_ASK, PROPOSE_SENT, intentAskFor, intentKey, liftAllAsks, noteTurnEnded, noteTurnStarting, sendMarkedAsk, turnStarting } from './coo-asks.ts'
-import { RETRO_START, LAUNCH_GRACE_MS, LAUNCH_TTL_MS, CLOCK_SKEW_MS, isOrdinaryCard, isPistesCard, pistesCard, soundRunLaunch, LAUNCH_CLAIM_SETTLE_MS, LAUNCH_STALE, LAUNCH_STARTS, cardStateOf, consumeRefusal, liveLaunchOf, otherCarrierOf, runOfCard, sameFolder, isLaunchId, isRecordStale, launchKey, newLaunchId, autoOnKey, autoOnRefusal, soundAutoOnRecord, type AutoOnRecord, parseCard, runOfLaunch, soundRecord, type LaunchCard, type LaunchMode, type LaunchRecord, type LaunchStart, retroOf, withEntries, entriesToCheck, entriesRefusal, entriesCitedElsewhere, LAUNCH_ASK_START, launchText } from './launch.ts'
+import { ASK_MISSED, INTENT_SENT, PISTES_ADVICE_ASK, PISTES_ADVICE_SENT, PROPOSE_ASK, PROPOSE_SENT, intentAskFor, intentKey, liftAllAsks, noteTurnEnded, noteTurnStarting, sendMarkedAsk, turnStarting } from './coo-asks.ts'
+import { RETRO_START, appSessionOf, LAUNCH_GRACE_MS, LAUNCH_TTL_MS, CLOCK_SKEW_MS, isOrdinaryCard, isPistesCard, pistesCard, soundRunLaunch, LAUNCH_CLAIM_SETTLE_MS, LAUNCH_STALE, LAUNCH_STARTS, cardStateOf, consumeRefusal, liveLaunchOf, otherCarrierOf, runOfCard, sameFolder, isLaunchId, isRecordStale, launchKey, newLaunchId, autoOnKey, autoOnRefusal, soundAutoOnRecord, type AutoOnRecord, parseCard, runOfLaunch, soundRecord, type LaunchCard, type LaunchMode, type LaunchRecord, type LaunchStart, retroOf, withEntries, entriesToCheck, entriesRefusal, entriesCitedElsewhere, LAUNCH_ASK_START, launchText } from './launch.ts'
 import { claimName, isCardTitle, isUnnamed, markNamed } from './named-mark.ts'
 import { cardWriteWhy, cardWriteWhyEn, orderWriteWhyEn, parseCardsOrder } from './cards-list.ts'
-import { cardsCtx, cardsHere, cardsOrNull, isOldCopied, offerDueRetros, surveyCards, offerRetros, orphanCardsOf, readCards, readCardsAt, writeCards } from './cards-store.ts'
+import { cardsCtx, cardsHere, cardsOrNull, isOldCopied, offerDueRetros, surveyCards, offerRetros, orphanCardsOf, readCards, readCardsAt, writeCards, noteLaunchApp, isAppDoubted } from './cards-store.ts'
 import { assignNumbers, emptyNumberTable, freshNumberTable, keepsNumbers, numbersView, type CooNumbers, type NumberRead } from './numbers.ts'
-import { COO_AUTHOR, applyBoxedOps, releaseCardPistes, validatePistes, type Piste, type PisteMoveState, type PistePick, emptyWaitlist, keepsPistes, viaTicketOf, chainsOf, missingSeen, newPisteOpId, opMark, parsePisteChange, pisteMoves, pistesOf, type TicketLink, releasableMarks, seenAfter, soundPisteOp, withoutApplied, missionChangeRefusal, missionDropsSaid, type BoxedOp, type PisteAuthor, type PisteMove, type PisteOp, type PisteOutcome, type Waitlist, type WaitlistRead, WAITLIST_REPO_FILE, WAITLIST_REPO_ROOT, holdsWaitlist, type WaitlistWhere } from './pistes.ts'
+import { PLUGIN_CALL_MAX, type PluginPiste, type PluginPistesFile, type PluginRefusal, type PluginSeat, applyPluginPistes, forgetPluginPistes, lastSentPluginPistes, markPluginSent, pendingPluginPistes, pluginDepositOps, pluginPendingHere, pluginPendingText, pluginPickOf, pluginPistesNow, pluginProjectName, pluginPromptBatch, pluginPromptBlock, prunePluginBox, retroPluginState, splitPluginChanges, trustedPluginPistes, writePluginBox } from './pistes-plugins.ts'
+import { COO_AUTHOR, applyBoxedOps, releaseCardPistes, validatePistes, type Piste, type PisteMoveState, type PistePick, emptyWaitlist, keepsPistes, viaTicketOf, chainsOf, missingSeen, newPisteOpId, opMark, parsePisteChange, pisteMoves, pistesOf, type TicketLink, releasableMarks, seenAfter, soundPisteOp, withoutApplied, missionChangeRefusal, missionDropsSaid, isNothingLeftOfCard, isNothingLeftAfterDrops, type BoxedOp, type PisteAuthor, type PisteMove, type PisteOp, type PisteOutcome, type Waitlist, type WaitlistRead, WAITLIST_REPO_FILE, WAITLIST_REPO_ROOT, holdsWaitlist, type WaitlistWhere } from './pistes.ts'
 import { pistesBriefText } from './pistes-brief.ts'
-import { attachLaunch, factsRelayOf, isWakeable, managerReachOf, reopenNotice, wakeTargets, isEndedPause, type ManagerReach, RETRO_REFUSED_TEXT, noteRetroRefused, noteAutoHold, untitledStepRefusal, FABLE_WORKER_TEXT, isFableMark, isRetroRun, autoMarksOf, isDelegable, liveWaits, loseLaunch, openQuestions, planHolds, projectUnits, questionPrint, unitsNamedInArgs, unitsOverlap, type ProjectUnit } from './model.ts'
+import { attachLaunch, DAY_LIFTED_TEXT, DAY_WOKEN_TEXT, factsRelayOf, cooLiftsOf, isHeldByRun, isUnitFinished, isWakeable, liftTargets, managerReachOf, reopenNotice, wakeTargets, isEndedPause, type ManagerReach, RETRO_REFUSED_TEXT, noteRetroRefused, noteAutoHold, untitledStepRefusal, FABLE_WORKER_TEXT, isFableMark, isRetroRun, autoMarksOf, isDelegable, liveWaits, loseLaunch, openQuestions, planHolds, projectUnits, questionPrint, unitsNamedInArgs, unitsOverlap, type ProjectUnit } from './model.ts'
 import { hasWaitCycle, projectPlan, waitsKey, type PlanWait, type ProjectPlan } from './plan-projet.ts'
 import { RELAY_PENDING_MS, WAVE_TTL_MS, isOneLine, PICK_MAX, type CoordCompatible, type CoordContradiction, entryRun, isDecisionsPath, isPlanEntry, isPlanUnreadFor, isPrint, isQuestionRef, isReportPrint, isSeries, isCutDated, pendingCutsFor, pendingRelaysFor, pendingWavesFor, pendingInstructsFor, isInstructReceived, isInstructSent, instructOpenSince, instructOriginClash, soundInstructed, planWaitsOf, type CoordInstruct, type CoordAnswer, type CoordGesture, type CoordRelay, type CoordValidate } from './coordination.ts'
-import type { CooPlan, CooWave } from './coo.ts'
+import type { CooPlan, CooPluginPistes, CooWave } from './coo.ts'
 import { dueTasks, freshOf, gleanAnswer, gleanVerdicts, isGleanDue, recordedOf, taskText, tidyUpOf, toCopyOf, type Due, type GleanDue, type HeadFresh, type RangementState, type TidyUp } from './rangement.ts'
 import { armStepper, compactionStarted, decisionKey, deliveryWaiting, disarmStepper, dueLeft, isCompacting, isPromptPending, jalonsProven, judged, promptEntered, sendCancelled, sendResult, stepAt, stepDue, stepLabel, stepMissing, stepperNow, stepTaskOf, stepVerdict, stopStepper, turnEnded, type StepPick } from './pas-a-pas.ts'
 import { headedNow, headSnapshot, holdSeat, judgeHead, liftPostponed, postponedNow, postponeMission, postponeSessions, tidyUpShown, type HeadSnapshot } from './rangement-memoire.ts'
@@ -342,15 +348,20 @@ import type { RunLaunch } from '../types'
 import { parseRoadmap, partialSeen, unionSeen, watchRoadmap, type Roadmap, type RoadmapSeen } from './roadmap.ts'
 import { type SecurityReview } from './security-setting.ts'
 import { autonomyCasesNow, autonomyClick, autonomyView, dropAutonomyAsk } from './autonomy-store.ts'
-import { AUTO_GROUP_EFFORT, COO_EFFORT, FABLE_MODEL, FABLE_OFF_WORKER_EFFORT, FABLE_WORKER_EFFORT, EFFORT_LEVELS, GROUP_EFFORT, OPUS_CLI_ALIAS, OPUS_LAUNCH_FR, SONNET_LAUNCH_FR, effortSent, groupLaunchNote, isFableModelId, leadEffort, quotaText, sentNote, withOpusBack, workerTicketEffort, type ImposedEffort, type LeadEffort } from './effort.ts'
+import { autoLeadNow, defaultModeClick, defaultModeNow } from './default-mode-store.ts'
+import type { DefaultModeState } from './default-mode-setting.ts'
+import { closeDropAsk, dropAskOf, isDropClick, pisteDropClick } from './pistes-ecart.ts'
+import { adviceRun, dropAdviceAsk, isAdviceOp, keepAdviceAsk, parseAdviceOp, type AdviceChange } from './pistes-avis.ts'
+import { approveLaunch, launchCommand, noteLaunchScript, peekMissions } from './approbation.ts'
+import { AUTO_GROUP_EFFORT, COO_EFFORT, FABLE_MODEL, FABLE_OFF_WORKER_EFFORT, FABLE_WORKER_EFFORT, EFFORT_LEVELS, GROUP_EFFORT, OPUS_CLI_ALIAS, OPUS_LAUNCH_FR, SONNET_LAUNCH_FR, effortSent, groupLaunchNote, groupLaunchSetting, isFableModelId, leadEffort, quotaText, sentNote, withOpusBack, workerTicketEffort, type ImposedEffort, type LeadEffort } from './effort.ts'
 import { DISCUSSION_STATES, sameLabel, soundEntry, takenFor, takenLabels, unreadTakenFor, type CoordTaken, type DiscussionState } from './coordination.ts'
-import { UNMARKED_ANSWERS, UNMARKED_MAX, discussionsToClose, type ToClose, type UnmarkedAnswer } from './discussions.ts'
+import { UNMARKED_ANSWERS, UNMARKED_MAX, discussionsToClose, type AppOf, type ToClose, type UnmarkedAnswer } from './discussions.ts'
 import { TOOL_DESCRIPTION, TOOL_SCHEMA, unparsedCallText } from './tool-schema.ts'
 import { partialTitles, planTitles, TITLES_MAX, untitledIds, type RoadmapTitles } from './titles.ts'
 import { SET_ASIDE_SOURCE_MAX, SET_ASIDE_TEXT_MAX, SET_ASIDE_UNWRITTEN, copiedIn, copiesOf, roadmapText, newSetAsideId, soundSetAside, withoutCopied, type SetAside } from './a-reprendre.ts'
-import { CLOSE_KIND, COORD_MAX, COORD_UNREAD, DAY_WAKE_TEXT, WAKE_TEXT, wakeTarget, copiedDecls, gleanedRuns, isReleasedMark, isEntryGone, keepsEntries, liveEntries, forcesFor, markClosesDone, newEntryId, pendingFor, pendingNightFor, refOf, withoutGone, type CoordEntry, type CoordNight, type CoordRetro } from './coordination.ts'
+import { CLOSE_KIND, COORD_MAX, COORD_UNREAD, DAY_LIFT_TEXT, DAY_WAKE_TEXT, WAKE_TEXT, wakeTarget, copiedDecls, gleanedRuns, isReleasedMark, isEntryGone, keepsEntries, liveEntries, forcesFor, markClosesDone, newEntryId, pendingFor, pendingNightFor, refOf, withoutGone, type CoordEntry, type CoordNight, type CoordRetro } from './coordination.ts'
 import { NIGHT_DEAD_MS, NIGHT_MS, NIGHT_WAKE_TEXT, nightCutsWritten, nightLogOf, reopenCommand, retroResumeCommand, type NightReopen, nightLogEntries, isNightWakeDue, withNightWake, type NightWakes, isSeatGap, isPersonOrigin, isTypedOrigin, newNightId, newNightWatch, nightBlocks, nightBlocksPrint, nightOff, nightValidity, parseNightLog, type NightBlock, type NightMissionView, type NightLogLine, type NightRead, type NightStop, type NightWatch } from './night.ts'
-import { SEAT_REFRESH_MS, SEAT_UNREAD, isSeatBehind, mergeSeat, refreshSeat, releaseSeat, seatState, soundSeat, takeSeat } from './seat.ts'
+import { SEAT_REFRESH_MS, SEAT_UNREAD, isOwnReleasedSeat, isSeatBehind, mergeSeat, refreshSeat, seatState, soundSeat, takeSeat } from './seat.ts'
 import { agentsOfRun, applyRebuilt, carriedRunAt, clipLane, historyEntries, runFileId, runRegistry, runWindow, unionRebuilt, withRun, type HistoryEntry } from './history.ts'
 import { minOf, shortArg, toolFamily } from './timeline.ts'
 import { pricesFromCcusage, type UnitPrices } from './cost.ts'
@@ -362,17 +373,18 @@ import { type Deposit, depositTarget, managerReportSession, reportTooLongText, w
 import { alreadyAlerted, groupQuestions, keepSilenceTrace, silenceKey, silenceNote, silentWorkers, soundSilenceTrace } from './silence.ts'
 import { autoBriefInTurn, autoOnNotice, AUTO_BRIEF_HEAD, autoBriefText, tickedBoxes } from './auto-consignes.ts'
 import { autonomyChangeNotice, markAutonomySaid } from './autonomy-notice.ts'
-import { TOOL, projectName, SECURITY_METHOD_FILE, READING_METHOD_FILE, securityMethod, readingMethod, SENSITIVE_AREAS_FR, linkedSecurityReview, decidedList, LINKED_GROUP_REVIEW, isFramingSubSkill, framingSubSkillNote, REVIEW_NOTES, coachingNote, ticketList, launchHow, BACKGROUND, itemList, splitRequest, adviceText, type LaunchParts, isLaunchReceived, isShortLaunch, shortLaunchHow, SHORT_LAUNCH_FOLLOW, lotAdviceText } from './decoupage.ts'
-import type { LotProcedure } from './decoupage.ts'
+import { TOOL, projectName, SECURITY_METHOD_FILE, READING_METHOD_FILE, securityMethod, readingMethod, SENSITIVE_AREAS_FR, linkedSecurityReview, decidedList, LINKED_GROUP_REVIEW, isFramingSubSkill, framingSubSkillNote, REVIEW_NOTES, coachingNote, ticketList, launchHow, DIRECT_LAUNCH_TOAST, BACKGROUND, itemList, splitRequest, adviceText, type LaunchParts, isLaunchReceived, isShortLaunch, shortLaunchHow, SHORT_LAUNCH_FOLLOW, lotAdviceText } from './decoupage.ts'
+import type { GroupWay, LotProcedure } from './decoupage.ts'
 import { roadmapAsk, roadmapMoveAsk } from './roadmap-asks.ts'
-import { PANE, SELF, PANE_TITLE, GIT_BOARD, START_SESSION, STATIC_FLOW, CANCELLED, isMarkedFor, FABLE_MARK_NOT_SET, storeKey, sessionRoot, sessionId, freshHereId, claudeHome, PROCEDURE_FILE, EFFORT_FILE, procedurePath, effortPath, noteReferences, manifestVersion, installedVersion, unknownFieldsText, sharedPath, readShared, sharedCopy, writeShared, legacyRead, isOwnBoard, migrated, migrationKey, readSharedTwice, sameRoot, MAIN_UNREAD, missionRoot, saveStored, delegateKey, quietly } from './socle-session.ts'
+import { PANE, SELF, PANE_TITLE, GIT_BOARD, START_SESSION, STATIC_FLOW, CANCELLED, isMarkedFor, FABLE_MARK_NOT_SET, storeKey, sessionRoot, sessionId, freshHereId, claudeHome, PROCEDURE_FILE, EFFORT_FILE, procedurePath, effortPath, noteReferences, manifestVersion, installedVersion, unknownFieldsText, sharedPath, readShared, sharedCopy, writeShared, legacyRead, isOwnBoard, migrated, migrationKey, sameRoot, MAIN_UNREAD, missionRoot, saveStored, delegateKey, quietly } from './socle-session.ts'
 import { runSlug, relayDirOpt, reportPath, mainRefPath, mainRefKey, readReportPath, readManagerReportPath, DEPOSIT_BUSY_MS, mainRefWritten, mainRefFailures, mainRefKnown, MAIN_REF_TRIES, MAIN_REF_WRITE_MS, readMainRef, decidedPath, writeDecidedFile, seenReports, relayEntryPath, relayEntryKey, readJsonFile, readRelay, readOwnEntry, writeOwnEntry, pullRelay, carried, notifyAll, relayReadNow } from './relais-choix.ts'
 import type { MainRefOutcome, RelayOutcome } from './relais-choix.ts'
+import { mainRepoRun, readRootRun } from './mission-principale.ts'
 import { COO_SKILL, NIGHT_SKILL, seatContext, RETAKE_ARG, SEAT_SETTLE_MS, cooHereKey, cooHereChecked, markNamedOnLoad, keepCooHere, coordinationName, roadmapStatePath, roadmapStoreKey, mainRepoRoot, loadSecuritySetting, securityToggle, fileExists, roadmapAsides, submitCooAsk, coordinationPath, coordinationStoreKey, READ_FAILED, readCoordination, numbersPath, numbersStoreKey, readNumbers, putNumbers, numbersKept, readNight, nightQueued, putNight, logNight, readNightLogText, readNightResults, writeNightResult, shownNightRefusal, NIGHT_ACTS_ASKED, reopenedHere, appRefusedHere, NIGHT_APP_MORNING, NIGHT_RUNNING, isReopenLogged, isRunningLogged, runningHere, nightLogLinesOf, NIGHT_STOP_FR, deadSinceOf, NIGHT_STOP_TOAST, hhmmOf, isDeliveryWaiting, isCloseApplied, archiveOpenOf, isCloseOver, readApplied, noteApplied, modSends, modSubmit, otherMissionFiles, inFlightFor, readDelivery } from './siege-coo.ts'
 import type { SeatWrite, RoadmapState, CoordState, NightStopOut, CoordWrite, CoordSeen } from './siege-coo.ts'
-import { WAITED_KEY, waitedHere, retroItems, PLAN_UNREAD, unitName, holdLine, LIFTED_TRIES, readBox, writeBox, readAllBoxes, waitlistPath, waitlistStoreKey, waitlistRepoPath, waitlistWherePath, waitlistWhereKey, saveWaitlistWhere, loadWaitlistSeen, saveWaitlistSeen, readWaitlistAt, readPisteBox, writePisteBox, readAllPisteBoxes, formerWaitlist, waitlistAside, keepWaitlistAside, WAITLIST_STALE_MS, PISTE_PRUNE_MS, pisteMarksSeenAt, pistesWarned, pistesToWarn, pistesRefusedMoves, readLotLinks, namedTicketsText, takePistesWarnings, pisteOutcomeText, neutralQuoted, dayWoken, dayWakeNotes, takeDayWakeNotes, closable, unmarkedNamed, sessionIdsOf, planStamp, projectFileExists, unnoteApplied, missionReportPath, missionReportKey, withReportLock, MISSION_REPORT_MAX, reportRoundOf, isAtReportHere, validatedRoundOf, keptPrint, readMissionReport, reportsNow, openReports, toggleReport, watchReports, reportRedoFill, instructsRelayed, instructTraceDue, instructKey, instructMessage, withDeliveryLock, writeDelivery, isDeliveringHere, isPushed, PREVIEW_MAX, OUTSIDE_MAX, cooReportedOf, seatKeyOf, deliveredResultOf, decisionsSeenKey, decisionsFailed, NOTHING_TO_ASK, readDecisionsSeen, EARLIER_MAX, EARLIER_TEXT_MAX, isContradictionAnswered, sameSide, opposedSide, coordWriteWhy, retroTicks, pistesTicks, refusedText, pistesFinishedKey, onFinishedLines, finishedLinesNow, retroSkillPath, ARCHIVE_LIST_CHANGED, unaskedText, retroBoxesOf, retroCloses, launchingNow, removingNow, newCardId, launchRecords, pruneLaunches, launchIdsIn, LAUNCH_FILL_WAIT_MS, RETRO_QUEUE_LOST_MS, releaseRetroClaim, RETRO_BUSY_FR, retroTakenSaid, retroTakenText, RETRO_CLAIM_WAIT_MS, retroFallbackSaid, retroDraftSaid, retroFallbackText, LAUNCH_EXPIRED, askMattPath } from './missions-coo.ts'
+import { WAITED_KEY, waitedHere, retroItems, PLAN_UNREAD, unitName, holdLine, LIFTED_TRIES, readBox, writeBox, readAllBoxes, waitlistPath, waitlistStoreKey, waitlistRepoPath, waitlistWherePath, waitlistWhereKey, saveWaitlistWhere, loadWaitlistSeen, saveWaitlistSeen, readWaitlistAt, readPisteBox, writePisteBox, readAllPisteBoxes, formerWaitlist, waitlistAside, keepWaitlistAside, WAITLIST_STALE_MS, PISTE_PRUNE_MS, pisteMarksSeenAt, pistesWarned, pistesCut, pistesToWarn, pistesRefusedMoves, readLotLinks, namedTicketsText, takePistesWarnings, pisteOutcomeText, neutralQuoted, dayWoken, dayWakeHeard, dayWakesDue, dayLifted, dayLiftKey, savedHolds, type DayWake, type DayWakeNote, pushDayWakeNote, takeDayWakeNoteList, takeDayWakeNotes, closable, unmarkedNamed, sessionIdsOf, planStamp, projectFileExists, unnoteApplied, missionReportPath, missionReportKey, withReportLock, MISSION_REPORT_MAX, reportRoundOf, isAtReportHere, validatedRoundOf, keptPrint, readMissionReport, reportsNow, openReports, toggleReport, watchReports, reportRedoFill, instructsRelayed, instructTraceDue, instructKey, instructMessage, withDeliveryLock, writeDelivery, isDeliveringHere, isPushed, deliveryHeldIds, PREVIEW_MAX, OUTSIDE_MAX, cooReportedOf, seatKeyOf, deliveredResultOf, decisionsSeenKey, decisionsFailed, NOTHING_TO_ASK, readDecisionsSeen, EARLIER_MAX, EARLIER_TEXT_MAX, isContradictionAnswered, sameSide, opposedSide, coordWriteWhy, retroTicks, pistesTicks, refusedText, pistesFinishedKey, onFinishedLines, finishedLinesNow, retroSkillPath, ARCHIVE_LIST_CHANGED, unaskedText, retroBoxesOf, retroCloses, launchingNow, removingNow, newCardId, launchRecords, pruneLaunches, launchIdsIn, LAUNCH_FILL_WAIT_MS, RETRO_QUEUE_LOST_MS, releaseRetroClaim, RETRO_BUSY_FR, retroTakenSaid, retroTakenText, RETRO_CLAIM_WAIT_MS, retroFallbackSaid, retroDraftSaid, retroFallbackText, LAUNCH_EXPIRED, askMattPath } from './missions-coo.ts'
 import type { WaitlistAt, WaitlistNow, WaitlistClickCtx, WaitlistClick, KeptReport, DeliveryGesture, ArchiveOut } from './missions-coo.ts'
-import { MOD_SOURCE, hasModSource, measureRepo, commandFor, fillCommand, askFastForward, endsWithQuestion, showSuggestion, retroTail, withTail, FABLE_OFF_TOAST, FABLE_RESUME_TEXT, FABLE_RESUME_REFUSED_TOAST, notifiedSilences, SENT_MARK, isSameShown, isSessionModel, isFableStuckHere, sessionEffort, quotaWindows, FOLLOW, atEnd, FIXED_LATER, FIXED_LATER_AUTO, LINKED_NO_GIT_GROUP_POINT, isUnsafe, unsafeToast, writeBriefs, withNotedGroups, resentWorktrees, resentFindings, unsafeGroupToast, BELOW_XHIGH, AUTO_FINDINGS_FR, securityReviewText, lotAt, BUG_EFFORT, itemsRequest, fillRequest, recoverLinked, copyWithToast, REOPEN_TOAST_MS, isCodeFile, runGit, samePath, worktreeOfFile, measureIn, checkRemote, scheduleCheck, morningDue, loadArchiveConsent, runArchiveConsent, toggleArchiveConsent } from './gestes-ui.ts'
+import { MOD_SOURCE, hasModSource, measureRepo, commandFor, fillCommand, askFastForward, endsWithQuestion, showSuggestion, retroTail, withTail, FABLE_OFF_TOAST, FABLE_RESUME_TEXT, FABLE_RESUME_REFUSED_TOAST, notifiedSilences, SENT_MARK, isSameShown, isSessionModel, isFableStuckHere, sessionEffort, quotaWindows, FOLLOW, atEnd, FIXED_LATER, FIXED_LATER_AUTO, LINKED_NO_GIT_GROUP_POINT, isUnsafe, unsafeToast, writeBriefs, withNotedGroups, resentWorktrees, resentFindings, unsafeGroupToast, AUTO_FINDINGS_FR, securityReviewText, lotAt, BUG_EFFORT, itemsRequest, fillRequest, recoverLinked, copyWithToast, REOPEN_TOAST_MS, isCodeFile, runGit, samePath, worktreeOfFile, measureIn, checkRemote, scheduleCheck, morningDue, loadArchiveConsent, runArchiveConsent, toggleArchiveConsent } from './gestes-ui.ts'
 import type { Unsafe } from './gestes-ui.ts'
 
 const boardAtom = atom({ plugin: 'flow-board', key: 'board' } as const, null)
@@ -520,37 +532,19 @@ const loadStored = async ($: any, root: string): Promise<{ value: unknown; isUnr
 }
 
 /**
- * Une mission absente du board d'ici (racine `here`), lue dans celui du dépôt principal : une session
- * lancée dans un worktree a sa propre racine, donc son propre fichier. Lecture seule (pas de
- * versement de l'ancien stockage) ; rien quand la session n'est pas dans un worktree. `isFileOnly` : un fichier
- * commun qui ne se lit pas (écriture en cours, lecture refusée) ne se remplace pas par la copie de `$.store`, peut-être
- * périmée : rien n'est rendu (la relecture d'un worker, `managerReachOf`, la dit alors illisible).
- */
-const mainRepoRun = async ($: any, runId: string, here: string, isFileOnly = false): Promise<Run | undefined> => {
-  if (runId === '') return undefined
-  let root = ''
-  await quietly(async () => {
-    root = String((await $.session.repo())?.root ?? '')
-  })
-  if (root === '' || normRoot(root).toLowerCase() === normRoot(here).toLowerCase()) return undefined
-  const shared = isFileOnly ? await readSharedTwice($, root) : await readShared($, root)
-  if (!shared.ok && isFileOnly && sharedPath($, root) !== null) return undefined
-  const stored = shared.ok ? shared.value : await legacyGet($, root)
-  return isBoard(stored) ? stored.runs.find(r => r.id === runId) : undefined
-}
-
-/**
  * La mission que relit un worker pour dire la référence de son manager (`managerReachOf`), à chaque appel : dans le
- * fichier commun de sa racine, relu à l'instant, sinon dans celui du dépôt principal (`mainRepoRun`). Un fichier commun
- * qui ne se lit pas, même relu une fois, ne se remplace jamais par une copie peut-être périmée (`$.store`, le board en
- * mémoire) : rien n'est rendu, et la réponse dit la mission illisible. Sans fichier commun (mode `$.store`), le board en
- * mémoire de cette discussion. Lecture seule.
+ * fichier commun de sa racine, relu à l'instant, sinon dans celui du dépôt principal (`mainRepoRun`, mission-principale.ts).
+ * Un fichier commun qui ne se lit pas, même relu une fois, ne se remplace jamais par une copie peut-être périmée
+ * (`$.store`, le board en mémoire) : rien n'est rendu, et la réponse dit la mission illisible. Sans fichier commun (mode
+ * `$.store`, ou fichier absent confirmé, ici comme dans le dépôt principal), la copie de `$.store` ou le board en mémoire
+ * de cette discussion ; le fichier d'ici absent sans confirmation : sa copie ne se lit pas, le dépôt principal oui.
+ * Lecture seule.
  */
 const reachRunOf = async ($: any, board: Board, runId: string): Promise<Run | undefined> => {
-  if (sharedPath($, board.root) === null) return board.runs.find(r => r.id === runId) ?? (await mainRepoRun($, runId, board.root, true))
-  const here = await readSharedTwice($, board.root)
-  if (!here.ok) return undefined
-  return (isBoard(here.value) ? here.value.runs.find(r => r.id === runId) : undefined) ?? (await mainRepoRun($, runId, board.root, true))
+  if (sharedPath($, board.root) === null) return board.runs.find(r => r.id === runId) ?? (await mainRepoRun($, runId, board.root))
+  const here = await readRootRun($, runId, board.root)
+  if (here.kind === 'unread') return undefined
+  return (here.kind === 'read' ? here.run : undefined) ?? (await mainRepoRun($, runId, board.root))
 }
 
 /** Le titre d'une mission absente du board d'ici, lu dans celui du dépôt principal (`mainRepoRun`). */
@@ -670,6 +664,13 @@ let workerRefFor = ''
  * et toute compaction les effacent, et la demande entière revient.
  */
 let launchOffered: LaunchParts | null = null
+
+/**
+ * La dernière demande de lancement d'un groupe a pris `claude --bg` directement, le chemin du script de lancement ou
+ * celui d'un brief ne s'écrivant pas tel quel dans une commande : le toast du clic le redit (un second toast cacherait
+ * le premier). Posé par `delegationText` à chaque demande.
+ */
+let isDirectLaunch = false
 let launchReceived: LaunchParts | null = null
 
 /** `pull` qui rend faux quand il lève : le fichier des missions ne s'est pas relu. */
@@ -744,16 +745,19 @@ let relayQueue: Promise<unknown> = Promise.resolve()
  * l'entrée de cette session dans le relais, son fichier à elle (un fichier par worker), puis l'entrée est
  * relue. Invariant : un signal est gardé, ou l'outil répond qu'il ne l'a pas gardé et
  * pourquoi ; aucune écriture ne touche l'entrée d'une autre session, ni ne réécrit un contenu illisible.
- * Un ticket qui passe « doing » réarme le rappel de `workerStartNotice`.
+ * Un ticket qui passe « doing » réarme le rappel de `workerStartNotice`. `isStillDue` : relu dans la file, après la
+ * date du signal prise et juste avant l'écriture de l'entrée ; faux, rien ne s'écrit (la note d'arrêt d'un worker qui
+ * s'est remis au travail entre-temps). Un tour ouvert après cette relecture commence donc à la date de la note ou
+ * après elle, et sa fin réussie la remplace par « worker reparti », quel que soit l'ordre des deux signaux dans la file.
  */
-const relaySignal = ($: any, event: RelayEvent): Promise<RelayOutcome> => {
+const relaySignal = ($: any, event: RelayEvent, isStillDue?: () => Promise<boolean>): Promise<RelayOutcome> => {
   if (event.kind === 'tickets' && event.changes.some(c => c.status === 'doing')) workerStartReminded = null
-  const done = relayQueue.then(() => relaySignalNow($, event))
+  const done = relayQueue.then(() => relaySignalNow($, event, isStillDue))
   relayQueue = done.catch(() => undefined)
   return done
 }
 
-const relaySignalNow = async ($: any, event: RelayEvent): Promise<RelayOutcome> => {
+const relaySignalNow = async ($: any, event: RelayEvent, isStillDue?: () => Promise<boolean>): Promise<RelayOutcome> => {
   const board: Board | null = await read($, boardAtom)
   const runId = board?.delegate?.run
   if (!runId) return { isKept: false, why: 'this session works for no mission: no "delegate" call is recorded here' }
@@ -779,6 +783,7 @@ const relaySignalNow = async ($: any, event: RelayEvent): Promise<RelayOutcome> 
   const entry = applyRelayEntry(own.entry, runId, session, sent, now)
   // Rien de neuf (le même compte rendu, un choix déjà gardé) : il est déjà au relais.
   if (!entry) return { isKept: true, ...repeated }
+  if (isStillDue && !(await isStillDue())) return { isKept: false, why: 'no longer due' }
   const where = await writeOwnEntry($, { v: 1, run: runId, session, entry })
   if (!where) return { isKept: false, why: 'the relay could not be written, neither its file nor the store', ...repeated }
   // Relue là où elle vient de s'écrire : un disque qui n'a rien gardé se dit.
@@ -1016,10 +1021,16 @@ const ensureBoard = async ($: any, isWorker = false, attempt = 0): Promise<Board
   })
   // Lue sans erreur et vide, avant tout écart (mission finie, délégation ancienne) : sinon un appel suivant pourrait remarquer une délégation perdue.
   const isKeyEmpty = isKeyRead && (kept === null || kept === undefined)
-  // Dans un worktree, la mission déléguée vit dans le board du dépôt principal : fini là-bas, la délégation ne revient pas.
+  // Dans un worktree, la mission déléguée vit dans le board du dépôt principal : lue finie là-bas, la délégation ne revient
+  // pas ; un fichier commun illisible ne décide rien, elle revient (jamais la copie de `$.store` quand ce fichier existe).
   const keptRun = kept !== null && typeof kept === 'object' ? (kept as { run?: unknown }).run : undefined
   if (typeof keptRun === 'string' && !loaded.runs.some(r => r.id === keptRun) && (await mainRepoRun($, keptRun, loaded.root))?.status === 'done') kept = null
-  const board = restoreDelegate(loaded, kept, await $.clock.now())
+  // Un stockage illisible (`isUnread`) : la mission qu'il dit finie ne retire pas la délégation ; lu, une mission finie
+  // se confirme dans le fichier relu (`readRootRun`) : chargée d'une copie de `$.store` sur une absence non confirmée,
+  // elle ne la retire pas non plus.
+  const isDoneHere = typeof keptRun === 'string' && loaded.runs.some(r => r.id === keptRun && r.status === 'done')
+  const fresh = !isUnread && isDoneHere && typeof keptRun === 'string' ? await readRootRun($, keptRun, loaded.root) : null
+  const board = restoreDelegate(loaded, kept, await $.clock.now(), isUnread || (fresh !== null && !(fresh.kind === 'read' && fresh.run?.status === 'done')))
   if (!(await $.state.set(BOARD_REF, board, { ifVersion: version })).isSet) {
     // L'état a bougé pendant le chargement (un commit, une autre bascule) : on repart de lui.
     // Toujours en mouvement après 3 essais : rien plutôt que le board d'une autre racine.
@@ -1071,10 +1082,28 @@ const readStored = async ($: any, root: string): Promise<{ board: Board | null; 
 }
 
 /**
- * Le stockage est partagé par toutes les discussions du projet : on y fusionne sa copie au lieu
- * de l'écraser, et la discussion récupère au passage les missions des autres.
+ * La copie du fichier des missions relue (la fin de la discussion, avant de garer sa mission), sans rien y écrire sauf
+ * le versement unique de l'ancien `$.store` encore dû (`loadStored`) ;
+ * null quand rien n'est en mémoire, que le fichier ne s'est pas lu ou que la lecture lève : dans le doute, rien de relu.
  */
-const saveOnce = async ($: any): Promise<boolean> => {
+const rereadStored = async ($: any): Promise<Board | null> => {
+  try {
+    const { value } = await $.state.get(BOARD_REF)
+    if (!value) return null
+    const seen = await readStored($, value.root)
+    return seen.isUnread ? null : seen.board
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Le stockage est partagé par toutes les discussions du projet : on y fusionne sa copie au lieu
+ * de l'écraser, et la discussion récupère au passage les missions des autres. `mark` : la pause de la relance que la fin
+ * de la discussion dira, jugée sur la copie fusionnée qui s'écrit (`markEndWaiting`) ; `said.isSaid` dit si son signal
+ * « t'attend » est écrit dans le fichier.
+ */
+const saveOnce = async ($: any, mark: EndMark | null = null, said: { isSaid: boolean } = { isSaid: false }): Promise<boolean> => {
   saveTimer = null
   const { value, version } = await $.state.get(BOARD_REF)
   if (!value) return false
@@ -1087,11 +1116,18 @@ const saveOnce = async ($: any): Promise<boolean> => {
   const local = clampFuture(value, now)
   // Pour chaque mission dont l'auto est allumé d'ici (`isAutoLitBy`), seules les traces écrites ici retirent une marque ou une question.
   const fused = stored ? mergeBoards(local, stored, await ownTracesFor($, value)) : local
-  const kept = isUnread ? (stopAutoUnread(fused, now, await hereId($)) ?? fused) : fused
-  // Le titulaire du siège du COO se montre à chaque écriture, sur le siège relu à l'instant (jamais sur un fichier illisible).
-  const shown = isUnread || kept.cooHere === undefined ? null : refreshSeat(kept.coo, await hereId($), now)
+  const unmarked = isUnread ? (stopAutoUnread(fused, now, await hereId($)) ?? fused) : fused
+  const marked = mark !== null && !isUnread ? markEndWaiting(unmarked, mark, now) : null
+  const kept = marked ?? unmarked
+  // Le titulaire du siège du COO se montre à chaque écriture, sur le siège relu à l'instant (jamais sur un fichier illisible),
+  // sauf après un silence de plus de 10 minutes (`isSeatGap`) : seule la veille du siège le rafraîchit alors, une fois sa
+  // surveillance de nuit arrêtée (sans péremption du siège, une sauvegarde la réanimerait sinon).
+  const shown = isUnread || kept.cooHere === undefined || isSeatGap(kept.coo, now) || nightHold ? null : refreshSeat(kept.coo, await hereId($), now)
   const merged = shown ? { ...kept, coo: shown } : kept
   const isDurable = await saveStored($, value.root, merged)
+  if (isDurable) noteSavedHolds(merged, now)
+  // Dite seulement une fois écrite dans le fichier, sur la copie qu'il garde.
+  said.isSaid = marked !== null && isDurable
   await writeDecidedFile($, merged)
   // Si l'état a bougé entre-temps, la prochaine sauvegarde refusionnera, et notifiera alors.
   const isSet = merged === value || (await $.state.set(BOARD_REF, merged, { ifVersion: version })).isSet
@@ -1105,10 +1141,10 @@ const saveOnce = async ($: any): Promise<boolean> => {
  * l'auto (lue avant elle) n'écrit plus le fichier après la sienne, ce qui l'en retirerait.
  */
 let saveChain: Promise<unknown> = Promise.resolve()
-const saveNow = ($: any): Promise<boolean> => {
+const saveNow = ($: any, mark: EndMark | null = null, said: { isSaid: boolean } = { isSaid: false }): Promise<boolean> => {
   const next = saveChain.then(
-    () => saveOnce($),
-    () => saveOnce($),
+    () => saveOnce($, mark, said),
+    () => saveOnce($, mark, said),
   )
   saveChain = next.catch(() => undefined)
   return next
@@ -1117,19 +1153,29 @@ const saveNow = ($: any): Promise<boolean> => {
 /**
  * Lit ce que les autres discussions ont enregistré, sans rien écrire dans le stockage (sauf une
  * sauvegarde programmée quand une trace de suppression y est tombée à la lecture) ; rejoué si
- * l'état a bougé entre la lecture et l'écriture. Faux quand le stockage ne se lit pas : l'auto s'éteint
- * alors ici (la relecture avant un envoi de l'auto n'envoie rien).
+ * l'état a bougé entre la lecture et l'écriture. Faux quand le stockage ne se lit pas (l'auto s'éteint
+ * alors ici ; la relecture avant un envoi de l'auto n'envoie rien), ou après cinq conflits de version de l'état du
+ * mod. L'enveloppe booléenne de `pullState`.
  */
-const pull = async ($: any): Promise<boolean> => {
+const pull = async ($: any): Promise<boolean> => (await pullState($)) === 'read'
+
+/**
+ * La relecture de `pull`, avec son issue : `read` (relu), `unread` (pas de board en mémoire, ou un fichier qui ne
+ * s'est pas lu à un essai au moins) ou `conflict` (cinq conflits de version de l'état du mod, le fichier lu chaque
+ * fois, rien d'écrit). Seule la tentative de reprise à la relance distingue le conflit, qui la fait réessayer.
+ */
+const pullState = async ($: any): Promise<'read' | 'unread' | 'conflict'> => {
+  let sawUnread = false
   for (let attempt = 0; attempt < 5; attempt++) {
     const { value, version } = await $.state.get(BOARD_REF)
-    if (!value) return false
+    if (!value) return 'unread'
     const { board: stored, isUnread, isTrimmed } = await readStored($, value.root)
+    if (isUnread) sawUnread = true
     // Une trace de suppression tombée à la lecture : le fichier se réécrit sans elle, sinon une lecture
     // plus tardive, l'horloge rattrapant sa date, l'appliquerait.
     if (isTrimmed) scheduleSave($)
     // Rien de relu et une lecture ratée : l'auto s'éteint quand même ici, comme à la sauvegarde.
-    if (!stored && !isUnread) return true
+    if (!stored && !isUnread) return 'read'
     // Relu d'un stockage de secours, peut-être périmé, quand le fichier ne se lit pas : l'auto s'éteint.
     const now = await $.clock.now()
     const fused = stored ? mergeBoards(clampFuture(value, now), stored, await ownTracesFor($, value)) : value
@@ -1137,13 +1183,13 @@ const pull = async ($: any): Promise<boolean> => {
     // Le siège du COO tenu ici manque au fichier (une écriture croisée l'a recouvert d'une prise plus
     // ancienne) : il s'y réécrit tout de suite, sinon l'ancien titulaire se croirait encore au siège.
     if (!isUnread && stored && merged.cooHere !== undefined && seatState(merged.coo, await hereId($), now) === 'mine' && isSeatBehind(stored.coo, merged.coo)) await saveNow($)
-    if (JSON.stringify(merged) === JSON.stringify(value)) return !isUnread
+    if (JSON.stringify(merged) === JSON.stringify(value)) return isUnread ? 'unread' : 'read'
     if ((await $.state.set(BOARD_REF, merged, { ifVersion: version })).isSet) {
       await afterAuto($, value, merged, true)
-      return !isUnread
+      return isUnread ? 'unread' : 'read'
     }
   }
-  return false
+  return sawUnread ? 'unread' : 'conflict'
 }
 const scheduleSave = ($: any) => {
   saveTimer?.cancel()
@@ -1181,7 +1227,7 @@ export async function commit($: any, change: (board: Board) => Outcome): Promise
 /**
  * Écrit le siège du COO, relu juste avant dans le fichier des missions, jamais depuis la mémoire :
  * rien quand le fichier ne se lit pas (`unread`), ni quand le siège n'est plus à cette discussion
- * (rafraîchissement, libération) ou qu'une autre le tient (prise sans « Reprendre ici »). Rend l'état
+ * (rafraîchissement) ou qu'une autre le tient (prise sans « Reprendre ici »). Rend l'état
  * du siège vu d'ici après l'écriture.
  */
 export const writeSeat = async ($: any, kind: SeatWrite): Promise<{ isWritten: boolean; state: 'mine' | 'other' | 'free' | 'unread' }> => {
@@ -1190,21 +1236,32 @@ export const writeSeat = async ($: any, kind: SeatWrite): Promise<{ isWritten: b
   const { board: stored, isUnread } = await readStored($, board.root)
   if (isUnread) return { isWritten: false, state: 'unread' }
   const now = await $.clock.now()
-  // Une fin de discussion relit l'id du moment, celui d'avant un éventuel /clear compris.
-  const here = kind === 'release' ? await freshHereId($) : await hereId($)
+  const here = await hereId($)
   const local: Board | null = await read($, boardAtom)
   const current = mergeSeat(local?.coo, stored?.coo)
   const state = seatState(current, here, now)
+  // `own` : la reprise d'un siège libéré au nom d'ici par une version d'avant, revérifiée sur le siège relu à l'instant
+  // (jamais un siège libre libéré au nom d'une autre discussion). Un siège déjà ici, muet plus de 10 minutes ou dont
+  // l'arrêt de la nuit reste dû (`nightHold`), ne se rafraîchit que par la veille, une fois la nuit arrêtée.
+  // `renew` : une prise neuve au même id (nouvelle date de prise), quand l'arrêt de la nuit n'a pas pu s'écrire à la fin de
+  // la discussion : la surveillance, allumée sous l'ancienne prise, ne vaut alors plus nulle part (`seat-retaken`).
+  const isShowHeld = kind !== 'refresh' && (isSeatGap(current, now) || nightHold)
   const next =
-    kind === 'refresh'
-      ? refreshSeat(current, here, now)
-      : kind === 'release'
-        ? releaseSeat(current, here, now)
-        : state === 'mine'
-          ? refreshSeat(current, here, now)
-          : kind === 'retake' || state === 'free'
-            ? takeSeat(here, now)
-            : null
+    kind === 'renew'
+      ? state === 'mine'
+        ? takeSeat(here, now)
+        : null
+      : kind === 'refresh' || state === 'mine'
+      ? isShowHeld
+        ? (soundSeat(current) ?? null)
+        : refreshSeat(current, here, now)
+      : kind === 'own'
+        ? isOwnReleasedSeat(current, here)
+          ? takeSeat(here, now)
+          : null
+        : kind === 'retake' || state === 'free'
+          ? takeSeat(here, now)
+          : null
   // Une prise refusée (siège tenu ailleurs) note quand même la demande d'ici : le bandeau propose « ↻ Reprendre ici ».
   if (!next) {
     if (kind === 'take') {
@@ -1213,8 +1270,8 @@ export const writeSeat = async ($: any, kind: SeatWrite): Promise<{ isWritten: b
     }
     return { isWritten: false, state }
   }
-  await commit($, b => ({ board: { ...b, coo: mergeSeat(mergeSeat(b.coo, current), next), ...(kind === 'release' ? {} : { cooHere: here }) }, fx: noFx() }))
-  if (kind !== 'release') await keepCooHere($, here)
+  await commit($, b => ({ board: { ...b, coo: mergeSeat(mergeSeat(b.coo, current), next), cooHere: here }, fx: noFx() }))
+  await keepCooHere($, here)
   const isSaved = await saveNow($)
   const after: Board | null = await read($, boardAtom)
   const seen = seatState(after?.coo, here, await $.clock.now())
@@ -1229,11 +1286,13 @@ let seatWasMine = false
  * Toutes les 5 s, après la relecture du fichier (`isRead` : elle a réussi) : le titulaire se montre au
  * moins toutes les 5 minutes ; une discussion qui vient de perdre le siège le dit une fois et n'écrit plus
  * rien comme COO. Après un redémarrage, une discussion qui tient encore le siège (même id,
- * `--continue`) le retrouve. Le titulaire y relit aussi la feuille de route et la table des numéros courts, où il
+ * `--continue`) le retrouve : sa fin ne l'a pas libéré ; libéré à son nom par une version d'avant du mod, elle le
+ * reprend (`retakeOwnSeat`). Le titulaire y relit aussi la feuille de route et la table des numéros courts, où il
  * attribue ce qui manque ; hors du siège, la table gardée en mémoire s'oublie.
  */
 const watchSeat = async ($: any, isRead: boolean) => {
   await restoreCooHere($)
+  if (isRead) await retakeOwnSeat($)
   if (isRead) await quietly(() => markNamedOnLoad($))
   const board: Board | null = await read($, boardAtom)
   if (!board || board.delegate) {
@@ -1249,8 +1308,9 @@ const watchSeat = async ($: any, isRead: boolean) => {
     seatWasMine = true
     const seat = soundSeat(board.coo)
     // Muet plus de 10 minutes (plantage puis reprise, mise en veille) : sa surveillance de nuit ne reprend pas avec le siège rafraîchi.
-    // Un arrêt qui n'a pas pu s'écrire laisse le siège sans rafraîchissement : il se réessaie, et le siège finit libre plutôt que la surveillance réanimée.
-    const isGapHeld = isRead && seat !== undefined && isSeatGap(seat, now) && (await stopNight($, 'gap').catch(() => 'failed' as const)) === 'failed'
+    // Un arrêt qui n'a pas pu s'écrire laisse le siège sans rafraîchissement : il se réessaie, et le siège reste muet (toujours ici),
+    // ce qui garde la surveillance refusée (`seat-stale` de `nightValidity`) plutôt que réanimée.
+    const isGapHeld = (isRead && (await isNightStopDue($, here))) || (isRead && seat !== undefined && isSeatGap(seat, now) && !isNightStopDone(await stopNight($, 'gap').catch(() => 'failed' as const)))
     if (isRead && seat && !isGapHeld && now - seat.seenAt >= SEAT_REFRESH_MS) await writeSeat($, 'refresh')
     // La feuille de route relue toutes les 5 s par le titulaire (siège relu après son rafraîchissement) : une disparition paraît dans la vue.
     const fresh: Board | null = isRead ? await read($, boardAtom) : null
@@ -1277,6 +1337,8 @@ const watchSeat = async ($: any, isRead: boolean) => {
   // Sans le siège, une confirmation de « Changer l'endroit » ou d'une case d'autonomie ne reste jamais en attente.
   whereAsk = false
   dropAutonomyAsk()
+  closeDropAsk()
+  dropAdviceAsk()
   // Une mission ouverte ici alors que le siège est ailleurs : la discussion ne demande plus le siège.
   if (board.cooHere !== undefined && activeRun(board)) await leaveCooHere($)
   if (!seatWasMine) return
@@ -1286,6 +1348,56 @@ const watchSeat = async ($: any, isRead: boolean) => {
 }
 
 let isRetakeArmed = false
+
+/**
+ * Relancée sous son id, une discussion qui a demandé le siège le reprend quand une version d'avant du mod l'a
+ * libéré à son nom à sa fin (`isOwnReleasedSeat`) : une prise neuve (`writeSeat`, qui relit le fichier et ne prend
+ * jamais un siège tenu par une autre), dont la nouvelle date de prise laisse éteinte la surveillance de nuit d'avant.
+ */
+const retakeOwnSeat = async ($: any) => {
+  const board: Board | null = await read($, boardAtom)
+  if (!board || board.delegate || activeRun(board) || board.cooHere === undefined) return
+  if (!isOwnReleasedSeat(board.coo, await hereId($))) return
+  await writeSeat($, 'own')
+}
+
+/** La clé gardée par discussion d'un arrêt de sa surveillance de nuit qui n'a pas pu s'écrire à sa fin : refait à sa relance. */
+const nightStopDueKey = (session: string): string => `coo-night-stop-due:${session}`
+
+/** Les discussions dont l'arrêt de nuit dû à leur fin a déjà été relu, dans ce processus. */
+const nightStopChecked = new Set<string>()
+
+/**
+ * L'arrêt de la surveillance de nuit que la fin de cette discussion n'a pas pu écrire reste dû : tant qu'il l'est, rien ne
+ * rafraîchit le siège (ni la veille, ni une sauvegarde, ni un chargement de `/flow-board:coo`), et la vue comme le réveil
+ * la tiennent pour éteinte ; la surveillance reste refusée par le silence du siège plutôt que réanimée.
+ */
+let nightHold = false
+
+/** Un arrêt de la nuit fait : elle est éteinte (`stopped`), ou aucune surveillance d'ici n'était allumée (`none`). Illisible ou raté : dû. */
+const isNightStopDone = (out: string): boolean => out === 'stopped' || out === 'none'
+
+/**
+ * Relancée sous son id, la discussion du COO relit l'arrêt de nuit dû à sa fin (`$.store`) et le refait avant tout
+ * rafraîchissement de son siège : vrai tant qu'il reste dû, ou que la clé ne se relit pas.
+ */
+const isNightStopDue = async ($: any, here: string): Promise<boolean> => {
+  if (!nightStopChecked.has(here)) {
+    let due: unknown
+    try {
+      due = await $.store.get(nightStopDueKey(here))
+    } catch {
+      return true
+    }
+    nightStopChecked.add(here)
+    if (due === true) nightHold = true
+  }
+  if (!nightHold) return false
+  if (!isNightStopDone(await stopNight($, 'closed').catch(() => 'failed' as const))) return true
+  nightHold = false
+  await quietly(() => $.store.set(nightStopDueKey(here), false))
+  return false
+}
 
 
 /** Après un redémarrage, une discussion qui avait demandé le siège le retrouve : elle saura dire qu'elle l'a perdu. */
@@ -1534,10 +1646,36 @@ const seatRefusal = async ($: any): Promise<string | null> => {
   return isRead && board && seatState(board.coo, await hereId($), await $.clock.now()) === 'mine' ? null : `◆ ${isRead ? 'Cette discussion ne tient plus le siège du COO : rien n’est fait.' : SEAT_UNREAD}`
 }
 
-/** Un geste de la vue Coordination, par le seul titulaire du siège, relu juste avant ; seulement quand Claude est au repos. */
+/**
+ * Un geste de la vue Coordination, par le seul titulaire du siège, relu juste avant ; seulement quand Claude est au repos.
+ * Les trois clics de la question « Écarter cette piste ? » passent d'abord à `pisteDropClick` ; tout autre clic la referme.
+ */
 const cooDo = async ($: any, d: CooDo) => {
+  // La question « Écarter cette piste ? » : ses trois clics passent par son module ; tout autre clic la referme, même refusé ensuite.
+  if (isDropClick(d.kind))
+    return pisteDropClick($, d as Extract<CooDo, { kind: typeof d.kind }>, {
+      isTurnOpen: () => isTurnOpen,
+      seatRefusal: () => seatRefusal($),
+      mayWrite: async () => (await seatForWrite($)).ok,
+      shownPistes: () => cooWaitlistOf()?.pistes,
+      writeList: click => applyWaitlist($, click),
+      // La preuve de l'écriture relit la liste sans exiger le siège : perdu juste après l'écriture, il ne la fait pas dire ratée.
+      rereadList: async () => {
+        const board = await ensureBoard($)
+        const got = board ? await readWaitlist($, board.root) : null
+        return got?.state === 'read' ? got.list : null
+      },
+      ticks: pistesTicks,
+    })
+  // Redessinée tout de suite : un clic refusé ensuite (tour, siège) ne redessine pas.
+  const wasAsking = dropAskOf() !== null
+  closeDropAsk()
+  if (wasAsking) $.ui.invalidate('ui.render')
   // Les cases d'autonomie : décocher vaut pendant un tour, cocher non ; un clic qui ouvre ou écrit relit le siège (autonomy-store.ts).
   if (d.kind === 'autonomy-ask' || d.kind === 'autonomy-confirm' || d.kind === 'autonomy-off' || d.kind === 'autonomy-cancel') return autonomyClick($, d, () => isTurnOpen, () => seatRefusal($), async () => (await seatForWrite($)).ok)
+  // Le mode par défaut des missions : un clic vaut pendant un tour, et demande le siège, relu au clic puis juste avant
+  // chaque écriture (default-mode-store.ts).
+  if (d.kind === 'default-mode-auto' || d.kind === 'default-mode-manual') return defaultModeClick($, d.kind === 'default-mode-auto' ? 'auto' : 'manual', () => seatRefusal($), async () => (await seatForWrite($)).ok)
   // La bascule de la revue de sécurité n'écrit que son réglage : ni tour fermé ni siège requis.
   if (d.kind === 'security') {
     await securityToggle($, d.to)
@@ -1630,8 +1768,10 @@ const cooDo = async ($: any, d: CooDo) => {
     return
   }
   if (d.kind === 'deliver' || d.kind === 'deliver-step' || d.kind === 'deliver-drop') {
-    const toast = d.kind === 'deliver' ? await requestDelivery($, d.key) : d.kind === 'deliver-drop' ? await dropDelivery($) : await deliveryGesture($, d.gesture)
-    if (toast !== '') $.ui.toast(toast)
+    const out = d.kind === 'deliver' ? await requestDelivery($, d.key) : d.kind === 'deliver-drop' ? await dropDelivery($) : await deliveryGesture($, d.gesture)
+    // Une étape à lancer : l'envoi part une fois le verrou rendu, sans que le clic l'attende ; il dit lui-même son issue.
+    if (typeof out !== 'string') sendStep($, out)
+    else if (out !== '') $.ui.toast(out)
     $.ui.invalidate('ui.render')
     return
   }
@@ -1658,6 +1798,7 @@ const cooDo = async ($: any, d: CooDo) => {
   // La liste des cartes illisible : un clic sur une carte ou un découpage ne fait rien, et le dit (C3, C8).
   if ((d.kind === 'launch' || d.kind === 'card-start' || d.kind === 'card-remove' || d.kind === 'pistes-cut' || d.kind === 'propose') && !(await cardsOrNull($))) return void $.ui.toast('◆ Rien n’est fait : la liste des cartes ne se lit pas.')
   if (d.kind === 'propose') return void $.ui.toast(await sendSeatedAsk($, 'propose', PROPOSE_ASK, PROPOSE_SENT))
+  if (d.kind === 'pistes-advice') return void $.ui.toast(await sendAdviceAsk($))
   if (d.kind === 'launch') {
     $.ui.toast(await launchCard($, d.card, d.mode, d.at))
     $.ui.invalidate('ui.render')
@@ -1695,6 +1836,12 @@ const cooDo = async ($: any, d: CooDo) => {
   }
   if (d.kind === 'pistes-cut') {
     $.ui.toast(await cutPistes($, d.print))
+    $.ui.invalidate('ui.render')
+    return
+  }
+  if (d.kind === 'plugin-pistes') {
+    const said = await sendPluginPistes($, board.root)
+    if (said !== null) $.ui.toast(said)
     $.ui.invalidate('ui.render')
     return
   }
@@ -1827,7 +1974,7 @@ const cooOpening = async ($: any): Promise<string> => {
   isRetakeArmed = false
   const out = await writeSeat($, isRetake ? 'retake' : 'take')
   if (out.state === 'unread') return `COO seat: ${SEAT_UNREAD} Tell the user so, in these words, and act as COO only once the seat is taken.`
-  if (out.state === 'other') return 'COO seat: held by another live discussion of this project, nothing was taken. Do not act as COO here. Tell the user that « ↻ Reprendre ici » in the band takes the seat (the other discussion then stops writing as COO).'
+  if (out.state === 'other') return 'COO seat: held by another discussion of this project, nothing was taken. Do not act as COO here. Tell the user that « ↻ Reprendre ici » in the band takes the seat (the other discussion then stops writing as COO).'
   if (out.state !== 'mine') return 'COO seat: it could not be taken (the dashboard changed meanwhile). Do not act as COO here; tell the user to run /flow-board:coo again.'
   // Une prise d'une autre discussion presque en même temps : relue deux fois un peu après (le temps que
   // l'autre relise et réécrive sa prise), la plus récente l'emporte.
@@ -1859,6 +2006,127 @@ const erasedRunsOf = async ($: any, boards: readonly (Board | null | undefined)[
   })
   for (const b of boards) for (const t of b?.deleted ?? []) out.add(t.id)
   return out
+}
+
+/**
+ * Le siège relu pour l'écrivain des pistes pour mathis-plugins (`applyPluginPistes`) : l'auteur d'une opération est
+ * prouvé quand sa boîte à part est celle de la discussion qui porte la rétro qui la signe (son `owner` ou son `bornIn`),
+ * d'après les deux copies du fichier des missions ; une rétro effacée et absente des deux ne reviendra pas.
+ */
+const pluginSeatOf = async ($: any): Promise<PluginSeat> => {
+  const seat = await seatForWrite($)
+  if (!seat.ok) return { ok: false }
+  const runs = [...seat.local.runs, ...(seat.stored?.runs ?? [])]
+  const erased = await erasedRunsOf($, [seat.local, seat.stored])
+  return { ok: true, isAuthorOf: (by, session) => runs.some(r => r.id === by && isRetroRun(r) && (r.owner === session || r.bornIn === session)), isGone: by => erased.has(by) && !runs.some(r => r.id === by) }
+}
+
+/** L'écrivain des pistes pour mathis-plugins de ce projet, avec le siège relu à chaque appel. */
+const applyPluginPistesHere = ($: any, root: string, click?: (file: PluginPistesFile, now: number) => PluginPistesFile) => applyPluginPistes($, root, () => pluginSeatOf($), click)
+
+/** Au plus autant de refus et d'opérations retenues des pistes pour mathis-plugins dits au relevé du COO, les derniers. */
+const PLUGIN_REFUSED_LINES = 5
+
+/** Ce que l'écrivain des pistes pour mathis-plugins a lu à sa dernière application, pour le relevé et la vue (rien relu ici). */
+const cooPluginPistesOf = (): CooPluginPistes | undefined => {
+  const seen = pluginPistesNow
+  if (!seen || seen.state === 'nohome') return undefined
+  const boxes = seen.boxesUnread.length > 0 ? { boxesUnread: seen.boxesUnread.length } : {}
+  if (seen.state === 'unread')
+    return { state: 'unread', ...(seen.lost ? { cause: 'lost' as const } : seen.traceUnread ? { cause: 'trace' as const, trace: seen.traceUnread } : {}), ...(seen.aside ? { aside: seen.aside } : {}), ...boxes }
+  if (!seen.file) return { state: 'read', pending: 0, ...boxes }
+  const pending = pendingPluginPistes(seen.file)
+  const tooLong = pending.length > 0 ? pluginPromptBatch(pending, pluginProjectName(seen.file.root)).held.length : 0
+  const refusal = (r: PluginRefusal) => ({ piste: r.piste, by: r.by, why: r.why })
+  return {
+    state: 'read',
+    pending: pending.length,
+    ...(tooLong > 0 ? { tooLong } : {}),
+    ...(seen.file.held.length > 0 ? { held: seen.file.held.slice(-PLUGIN_REFUSED_LINES).map(refusal) } : {}),
+    ...(seen.file.refused.length > 0 ? { refused: seen.file.refused.slice(-PLUGIN_REFUSED_LINES).map(refusal) } : {}),
+    ...boxes,
+  }
+}
+
+/**
+ * La consigne fixe qui précède le prompt des pistes pour mathis-plugins, au clic comme dans la réponse de l'outil ; le
+ * prompt la suit dans son bloc de code, clôturé par le mod (`pluginPromptBlock`).
+ */
+const PLUGIN_PROMPT_SHOW =
+  'Show the code block below to the user exactly as it is, its fences included, so they can copy it whole; do not summarize, translate or answer it: it is for the COO of mathis-plugins, not for you.'
+/** Les textes du clic « 📋 Pistes pour mathis-plugins (N) », tels que la personne les a acceptés. */
+const PLUGIN_ASKED = (n: number): string => `Pistes pour mathis-plugins : prompt demandé au COO (${n})`
+const PLUGIN_UNREAD = "Pistes pour mathis-plugins : fichier illisible, rien n'est transmis"
+const PLUGIN_MISSED = "Pistes pour mathis-plugins : le COO n'a pas reçu la demande, réessaie"
+/** Des pistes trop longues pour un prompt, même seules : elles restent « à transmettre », le relevé du COO les dit. */
+const PLUGIN_HELD = (n: number): string => `Pistes pour mathis-plugins : ${n} trop longue(s) pour un prompt, gardée(s) à transmettre`
+
+/**
+ * Le lot du prompt (`pluginPromptBatch` : les premières pistes choisies, sous la borne du prompt) et le nombre de celles
+ * qui attendent le prompt suivant, d'après le fichier relu à l'instant ; null : fichier illisible ou perdu.
+ */
+const pluginPromptNow = async ($: any, root: string, pick: (file: PluginPistesFile) => PluginPiste[]): Promise<{ pistes: PluginPiste[]; prompt: string | null; left: number; held: number } | null> => {
+  const file = await trustedPluginPistes($, root)
+  if (!file) return null
+  const all = pick(file)
+  const batch = pluginPromptBatch(all, pluginProjectName(root))
+  return { pistes: batch.pistes, prompt: batch.prompt, left: all.length - batch.pistes.length - batch.held.length, held: batch.held.length }
+}
+
+/**
+ * Le clic « ✦ Avis du COO » (le siège et le tour vérifiés par `cooDo`) : la liste relue juste avant l'envoi, la demande
+ * fixe envoyée au Claude du COO, puis, l'envoi parti seulement, la demande d'avis gardée en mémoire (chaque piste « pas
+ * encore validée » de cette lecture, avec son nombre de textes précédents, et le rang du tour tapé à cet instant), qui
+ * remplace celle d'avant ; une liste illisible la garde vide. Un envoi qui n'est pas parti laisse celle d'avant.
+ */
+const sendAdviceAsk = async ($: any): Promise<string> => {
+  const seat = await seatForWrite($)
+  const got = seat.ok ? await readWaitlist($, seat.local.root) : null
+  const said = await sendSeatedAsk($, 'pistes-advice', PISTES_ADVICE_ASK, PISTES_ADVICE_SENT)
+  if (said === PISTES_ADVICE_SENT) keepAdviceAsk(got?.state === 'read' ? pistesOf(got.list) : [], typedTurnNo)
+  return said
+}
+
+/**
+ * Le clic « 📋 Pistes pour mathis-plugins (N) » (le siège et le tour vérifiés par `cooDo`) : le fichier relu à l'instant,
+ * le prompt de ses pistes à transmettre envoyé au Claude du COO derrière une consigne fixe, puis, l'envoi entré seulement,
+ * ces pistes, et elles seules, passées à « transmise » par l'écrivain (une piste modifiée depuis le prompt reste à
+ * transmettre). Rend le texte à montrer ; des pistes trop longues pour tout prompt, le dire (aussi après un envoi) ;
+ * aucune piste à transmettre : rien.
+ */
+const sendPluginPistes = async ($: any, root: string): Promise<string | null> => {
+  const now = await pluginPromptNow($, root, pendingPluginPistes)
+  if (!now) return PLUGIN_UNREAD
+  if (!now.prompt) return now.held > 0 ? PLUGIN_HELD(now.held) : null
+  const said = await sendSeatedAsk($, 'plugin-pistes', `${PLUGIN_PROMPT_SHOW}\n\n${pluginPromptBlock(now.prompt)}`, PLUGIN_ASKED(now.pistes.length))
+  if (said === ASK_MISSED) return PLUGIN_MISSED
+  if (said !== PLUGIN_ASKED(now.pistes.length)) return said
+  const picks = now.pistes.map(pluginPickOf)
+  await quietly(() => applyPluginPistesHere($, root, (file, at) => markPluginSent(file, picks, at).file))
+  return now.held > 0 ? `${said} ; ${PLUGIN_HELD(now.held).replace('Pistes pour mathis-plugins : ', '')}` : said
+}
+
+/**
+ * La clé `coordinate.pluginPistes` du COO qui tient le siège : « prompt », le prompt du clic par le même chemin (ses
+ * pistes passent à « transmise », la réponse le porte) ; « last », le prompt du dernier lot transmis, recomposé de ses
+ * pistes, sans rien changer.
+ */
+const pluginPistesCall = async ($: any, what: unknown, isAgent: boolean): Promise<string> => {
+  if (what !== 'prompt' && what !== 'last') return 'Refused: "pluginPistes" is "prompt" (the prompt of the pistes for mathis-plugins waiting to be handed over) or "last" (the prompt of the last batch handed over, again).'
+  if (isAgent) return 'Refused: "pluginPistes" is sent only by the COO discussion itself, never by a specialist; nothing was handed over.'
+  const board = await ensureBoard($)
+  if (!board || !(await seatForWrite($)).ok) return 'Refused: this discussion does not hold the COO seat, or the missions file could not be read; nothing was handed over.'
+  const now = await pluginPromptNow($, board.root, what === 'last' ? lastSentPluginPistes : pendingPluginPistes)
+  if (!now) return 'The file of the pistes for mathis-plugins could not be read (or is of another project): nothing was handed over.'
+  if (!now.prompt) return what === 'last' ? 'No batch of pistes for mathis-plugins was handed over yet: there is no last prompt.' : now.held > 0 ? `No prompt: the ${now.held} piste(s) for mathis-plugins waiting are each too long for a prompt once neutralized; they stay « à transmettre »; tell the user.` : 'No piste for mathis-plugins waits to be handed over.'
+  if (what === 'last') return `${PLUGIN_PROMPT_SHOW}\n\n${pluginPromptBlock(now.prompt)}`
+  const picks = now.pistes.map(pluginPickOf)
+  const out = await applyPluginPistesHere($, board.root, (file, at) => markPluginSent(file, picks, at).file).catch(() => null)
+  const kept = out?.status === 'written' ? '' : ' Their state could not be written: they stay « à transmettre », and the button still shows them.'
+  // Le prompt suivant ne vient qu'une fois celui-ci écrit « transmis » : sinon, le même revient.
+  const more = now.left > 0 && out?.status === 'written' ? ` ${now.left} more piste(s) for mathis-plugins wait beyond this prompt: once the user has it, send {"coordinate": {"pluginPistes": "prompt"}} again, alone in its call, for the next one.` : ''
+  const held = now.held > 0 ? ` ${now.held} piste(s) for mathis-plugins are too long for any prompt once neutralized: they stay « à transmettre »; tell the user.` : ''
+  return `${PLUGIN_PROMPT_SHOW}${kept}${more}${held}\n\n${pluginPromptBlock(now.prompt)}`
 }
 
 let coordNow: CoordState | null = null
@@ -2361,12 +2629,21 @@ const applyNightOne = async ($: any, e: CoordNight): Promise<'retry' | 'done'> =
     if (!holds.some(h => pairs.some(a => a.run === h.run && a.group === h.group))) return settle('refused', 'retenue déjà levée')
   }
   // Revérifiée juste avant l'envoi : une surveillance arrêtée pendant la préparation n'envoie rien.
-  const isStillOn = async (): Promise<boolean | null> => {
+  const isStillOnNow = async (): Promise<boolean | null> => {
     const again: Board | null = await read($, boardAtom)
     const read2 = await readNight($, root)
     // Une lecture ratée ne dit rien : rien ne part, rien ne se note, la relecture suivante réessaie.
     if (again === null || read2.state === 'unread') return null
     return nightValidity(read2, again.coo, await $.clock.now(), e.watch).ok
+  }
+  // Une relecture qui lève vaut une lecture ratée (null) : sans cela, l'exception passerait par l'annulation des liens de
+  // `launchCooGroups`, qui note l'entrée, et le geste serait consommé au lieu d'être réessayé.
+  const isStillOn = async (): Promise<boolean | null> => {
+    try {
+      return await isStillOnNow()
+    } catch {
+      return null
+    }
   }
   const out = await launchCooGroups($, run.id, [e.group], () => noteApplied($, run.id, e.id), extra, { root, run: run.id, entry: e }, isStillOn)
   if (out === 'retry') return 'retry'
@@ -2534,7 +2811,7 @@ let personStopDue = false
 
 /** La surveillance que montrent la vue et le bandeau : allumée et encore valide d'après le siège d'ici. */
 const nightShown = (board: Board, now: number): { until: number } | undefined => {
-  if (nightNow?.state !== 'read' || personStopDue) return undefined
+  if (nightNow?.state !== 'read' || personStopDue || nightHold) return undefined
   return nightValidity(nightNow, board.coo, now).ok ? { until: nightNow.watch.until } : undefined
 }
 
@@ -2621,12 +2898,15 @@ const watchCoordination = async ($: any, board: Board, isTick = false) => {
     // La liste relue pendant le siège ne sert plus : rien ne se fonde sur une copie figée (vue, coches, relevé).
     waitlistNow = null
     waitlistWhereNow = null
+    forgetPluginPistes()
     return
   }
   // Les missions qui attendent la personne : une notification par attente, que le fichier de coordination se lise ou non.
   await quietly(() => notifyWaiting($, board))
   // La liste d'attente des rétros ne dépend pas du fichier de coordination : appliquée même quand il ne se lit pas.
   await quietly(() => applyWaitlist($))
+  // Les pistes pour mathis-plugins, dans leur fichier à part, par leur seul écrivain (la liste d'attente n'y touche pas).
+  await quietly(() => applyPluginPistesHere($, board.root))
   // L'ancien état des cartes de cette discussion copié dans la liste avant toute pose de carte du relevé (D2).
   const isCopied = isTick && (await surveyCards($).catch(() => 'failed')) === 'ok'
   // Les pistes des missions « Pistes de rétro » finies : après les boîtes, sur la liste qu'elles viennent d'écrire.
@@ -2738,7 +3018,8 @@ const catchUpCloses = async ($: any, board: Board) => {
 /**
  * Les missions qu'une clôture demandée (une entrée `close` du fichier de coordination pas encore faite) ou la livraison
  * visent encore (`ArchiveScope.held`) : la livraison ouverte, ou la dernière poussée dont la clôture comme livrée n'est
- * pas encore écrite (`isDeliveryOver` faux). « ✓ Archiver » ne les archive pas sans livraison : archivée, une mission
+ * pas encore écrite (`isDeliveryOver` faux), sauf une mission relancée depuis le rapport livré, que cette livraison ne
+ * vise plus (`deliveryHeldIds`). « ✓ Archiver » ne les archive pas sans livraison : archivée, une mission
  * n'est plus close comme livrée (le rattrapage et `closeIdle` la sautent). `isFresh` : le fichier de coordination relu
  * à l'instant (au clic), sinon la dernière lecture du relevé (l'affichage ; une entrée écrite depuis fait différer
  * l'empreinte, et le clic n'archive rien). La mission que montre la discussion du COO y est aussi (jamais archivée par
@@ -2761,11 +3042,7 @@ const archiveHeldOf = async ($: any, board: Board, isFresh = false): Promise<Set
   const closes = liveEntries(entries, () => false).flatMap(e => (e.kind === 'close' && e.doneAt === undefined ? [e.run] : []))
   // La mission que montre la discussion du COO : `archiveAwaiting` ne l'archive jamais, la vue ne la montre donc pas.
   const shown = board.activeId ? [board.activeId] : []
-  const delivering = (d?.missions ?? []).flatMap(m => {
-    const run = board.runs.find(r => r.id === m.id)
-    return d !== null && (isDeliveryOpen(d) || (isPushed(d) && run !== undefined && !isDeliveryOver(run))) ? [m.id] : []
-  })
-  return new Set([...closes, ...delivering, ...shown])
+  return new Set([...closes, ...deliveryHeldIds(d, board.runs), ...shown])
 }
 
 /**
@@ -2922,8 +3199,8 @@ let isApplyingWave = false
  * note l'entrée appliquée, avant l'envoi. Rend `retry` (rien n'est fait ni noté : la relecture suivante
  * réessaie), `none` (aucun ne part plus, ou un texte refusé : noté), `sent` (parti), `stopped` (un geste de nuit
  * dont la surveillance ne vaut plus juste avant l'envoi, `isStillOn` : noté, rien ne part) ou `{ dropped }` (noté,
- * mais le moteur n'a pas fait entrer le texte : les liens de ces groupes sont annulés). `night` : le geste de nuit
- * d'où il part, que l'app Desktop peut refuser (`refusedLaunch`).
+ * mais le moteur n'a pas fait entrer le texte, ou la préparation a levé une exception : les liens que cet appel a posés
+ * sont annulés ; ceux qu'une annulation n'a pas défaits, dans `stuck`). `night` : le geste de nuit d'où il part, que l'app Desktop peut refuser (`refusedLaunch`).
  */
 const launchCooGroups = async (
   $: any,
@@ -2933,7 +3210,7 @@ const launchCooGroups = async (
   extra: readonly ForcedPair[] = [],
   night?: NonNullable<typeof autoLaunch>['night'],
   isStillOn?: () => Promise<boolean | null>,
-): Promise<'retry' | 'none' | 'sent' | 'stopped' | { dropped: string[] }> => {
+): Promise<'retry' | 'none' | 'sent' | 'stopped' | { dropped: string[]; stuck?: StuckLinks; unread?: string[] }> => {
   // Le plan illisible ici : rien ne part, sans un mot (personne n'a cliqué ici ; la carte « Ensuite » le dit déjà),
   // et la relecture suivante réessaie.
   if (isPlanUnreadHere(await read($, boardAtom))) return 'retry'
@@ -2956,41 +3233,63 @@ const launchCooGroups = async (
   }
   const now = await $.clock.now()
   const ids = ready.map(g => g.group.id)
-  // Une autre mission devenue active avant la note n'est pas touchée : rien n'est lié, et la relecture suivante réessaie.
-  const noted = await linkGroups($, runId, ids, now)
-  if (!noted) return 'retry'
-  // Un groupe lié entre-temps (l'auto, « ↗ Worker ») ferait deux sessions : seuls partent les groupes que ce lien a posés,
-  // tous ; sinon les liens posés ici s'annulent, et la relecture suivante recalcule sans lui.
-  const linkedNow = (noted.groups ?? []).filter(g => ids.includes(g.id) && g.linked?.at === now).map(g => g.id)
-  if (linkedNow.length !== ids.length) {
-    for (const id of linkedNow) await cancelNotedLink($, runId, id, now)
-    return 'retry'
-  }
-  // Le texte d'après la mission écrite par la note de l'envoi : le gabarit et les noms du brief sont ceux que la fermeture cherchera.
-  const text = await delegationText($, noted, withNotedGroups(ready, noted, now), await writeDecidedFile($, await read($, boardAtom)), undefined, await isAutoHere($, await read($, boardAtom)))
-  if (isUnsafe(text)) {
-    for (const id of ids) await cancelNotedLink($, runId, id, now)
+  // L'entrée notée appliquée une seule fois, même quand une exception suit `mark`.
+  let isMarked = false
+  const markOnce = async () => {
+    if (isMarked) return
+    isMarked = true
     await mark()
-    return 'none'
   }
-  // Un message de la personne arrivé pendant la préparation : rien ne part derrière lui, les liens s'annulent, et la
-  // relecture suivante réessaie.
-  if (isTurnOpen) {
-    for (const id of ids) await cancelNotedLink($, runId, id, now)
-    return 'retry'
+  let text: string | undefined
+  // Une exception de la préparation (une lecture d'état, un appel du moteur), pose des liens comprise : les liens que
+  // cet appel a posés (sa date `now`, un lien d'un autre envoi reste) s'annulent, l'entrée est notée appliquée, une
+  // fois, et rien ne part : la vague le dit par son toast, le geste de nuit par son résultat.
+  try {
+    // Une autre mission devenue active avant la note n'est pas touchée : rien n'est lié, et la relecture suivante réessaie.
+    const noted = await linkGroups($, runId, ids, now)
+    if (!noted) return 'retry'
+    // Un groupe lié entre-temps (l'auto, « ↗ Worker ») ferait deux sessions : seuls partent les groupes que ce lien a posés,
+    // tous ; sinon les liens posés ici s'annulent, et la relecture suivante recalcule sans lui.
+    const linkedNow = (noted.groups ?? []).filter(g => ids.includes(g.id) && g.linked?.at === now).map(g => g.id)
+    if (linkedNow.length !== ids.length) {
+      // Chaque annulation sous `quietly` : un chemin « réessayé » ne tombe jamais dans le `catch`, qui note l'entrée.
+      for (const id of linkedNow) await quietly(() => cancelNotedLink($, runId, id, now))
+      return 'retry'
+    }
+    // Le texte d'après la mission écrite par la note de l'envoi : le gabarit et les noms du brief sont ceux que la fermeture cherchera.
+    const built = await delegationText($, noted, withNotedGroups(ready, noted, now), await writeDecidedFile($, await read($, boardAtom)), undefined, await isAutoHere($, await read($, boardAtom)))
+    if (isUnsafe(built)) {
+      for (const id of ids) await quietly(() => cancelNotedLink($, runId, id, now))
+      await markOnce()
+      return 'none'
+    }
+    text = built
+    // Un message de la personne arrivé pendant la préparation : rien ne part derrière lui, les liens s'annulent, et la
+    // relecture suivante réessaie.
+    if (isTurnOpen) {
+      for (const id of ids) await quietly(() => cancelNotedLink($, runId, id, now))
+      return 'retry'
+    }
+    // Un geste de nuit dont la surveillance s'est arrêtée pendant la préparation : rien ne part, les liens s'annulent ;
+    // une lecture ratée, ou un message de la personne arrivé pendant cette relecture : rien ne part, réessayé.
+    const still = isStillOn ? await isStillOn() : true
+    if (still !== true || isTurnOpen) {
+      for (const id of ids) await quietly(() => cancelNotedLink($, runId, id, now))
+      if (still !== false) return 'retry'
+      await markOnce()
+      return 'stopped'
+    }
+    // Notée appliquée et le lien écrit avant l'envoi : une relecture qui repasse pendant l'envoi ne la rejoue pas.
+    await markOnce()
+    await saveNow($)
+  } catch {
+    // Chaque annulation à part : l'échec de l'une n'empêche pas les autres.
+    for (const id of ids) await quietly(() => cancelNotedLink($, runId, id, now))
+    if (text !== undefined && autoLaunch?.text === text) autoLaunch = null
+    await quietly(markOnce)
+    return droppedOf(await stuckLinksOf($, runId, ids, now), ids)
   }
-  // Un geste de nuit dont la surveillance s'est arrêtée pendant la préparation : rien ne part, les liens s'annulent ;
-  // une lecture ratée, ou un message de la personne arrivé pendant cette relecture : rien ne part, réessayé.
-  const still = isStillOn ? await isStillOn() : true
-  if (still !== true || isTurnOpen) {
-    for (const id of ids) await cancelNotedLink($, runId, id, now)
-    if (still !== false) return 'retry'
-    await mark()
-    return 'stopped'
-  }
-  // Notée appliquée et le lien écrit avant l'envoi : une relecture qui repasse pendant l'envoi ne la rejoue pas.
-  await mark()
-  await saveNow($)
+  if (text === undefined) return 'retry'
   let isIn = false
   // Gardée avant l'envoi, comme une vague de l'auto : l'app Desktop refuse `start_session` sur un tour envoyé au nom
   // du mod, et ce refus remet alors la même demande dans la saisie (`refusedLaunch`).
@@ -3003,9 +3302,57 @@ const launchCooGroups = async (
   })
   if (isIn) return 'sent'
   if (autoLaunch?.text === text) autoLaunch = null
-  for (const id of ids) await cancelNotedLink($, runId, id, now)
-  return { dropped: ids }
+  // Chaque annulation à part, comme après une exception : l'échec de l'une n'empêche pas les autres ni le message.
+  for (const id of ids) await quietly(() => cancelNotedLink($, runId, id, now))
+  return droppedOf(await stuckLinksOf($, runId, ids, now), ids)
 }
+
+/**
+ * Les groupes d'un lancement qui n'est pas parti, relus après ses annulations : à lancer (sans lien), ou encore liés
+ * par lui (une annulation qui n'a rien écrit) ; un groupe lié par un autre envoi n'est ni l'un ni l'autre. La mission
+ * relue illisible : ses groupes ne se disent ni à lancer ni liés (`unread`, `unreadLinksText`).
+ */
+const droppedOf = (left: StuckLinks, ids: readonly string[]): { dropped: string[]; stuck?: StuckLinks; unread?: string[] } =>
+  !left.isRead ? { dropped: [], unread: [...ids] } : { dropped: [...left.free], ...(left.stuck.length > 0 ? { stuck: left } : {}) }
+
+/**
+ * Des groupes d'un lancement qui n'est pas parti, relus : ceux restés liés par lui (`stuck`), ceux sans lien (`free`),
+ * le titre de leur mission, si elle est l'active ici, et si la relecture a réussi (`isRead` ; ratée, rien d'autre).
+ */
+type StuckLinks = { stuck: string[]; free: string[]; title: string; isActive: boolean; isRead: boolean }
+
+/**
+ * Les groupes `ids` de la mission `runId` qui portent encore le lien daté `linkedAt` après ses annulations (une
+ * annulation qui n'a rien écrit : une autre mission devenue active, ou un état qui n'a pas pu s'écrire), relus à
+ * l'instant, et ceux qui n'ont plus de lien ; une relecture ratée : `isRead` faux, aucun groupe.
+ */
+async function stuckLinksOf($: any, runId: string, ids: readonly string[], linkedAt: number): Promise<StuckLinks> {
+  let out: StuckLinks = { stuck: [], free: [], title: '', isActive: false, isRead: false }
+  await quietly(async () => {
+    const board: Board | null = await read($, boardAtom)
+    const run = board?.runs.find(r => r.id === runId)
+    if (!board || !run) return
+    const linkOf = (id: string) => run.groups?.find(g => g.id === id)?.linked
+    out = { stuck: ids.filter(id => linkOf(id)?.at === linkedAt), free: ids.filter(id => linkOf(id) === undefined), title: run.title, isActive: activeRun(board)?.id === runId, isRead: true }
+  })
+  return out
+}
+
+/** Les groupes d'un lancement qui n'est pas parti, dont la mission n'a pas pu être relue après les annulations. */
+const unreadLinksText = (ids: readonly string[]): string =>
+  ids.length === 0 ? '' : `La mission n’a pas pu être relue : ${ids.join(', ')} sont peut-être encore liés (« Annuler » ou « ↗ Worker » sur leur ligne).`
+
+/**
+ * Ce que dit un toast des groupes restés liés sans demande : « Annuler » sur leur ligne quand leur mission est l'active
+ * ici ; sinon leur mission nommée, et « Annuler » seulement une fois elle reprise (la ligne d'un même id dans la mission
+ * active est celle d'un autre envoi).
+ */
+const stuckLinksText = (s: StuckLinks): string =>
+  s.stuck.length === 0
+    ? ''
+    : s.isActive
+      ? `Rien n'est parti : ${s.stuck.join(', ')} restent liés sans demande (« Annuler » sur leur ligne).`
+      : `Rien n'est parti : ${s.stuck.join(', ')} de « ${neutralInPrompt(s.title)} » restent liés sans demande (« Annuler » une fois cette mission reprise ici).`
 
 /**
  * Une vague lancée chez le COO (« ⇉ Lancer la vague ») pour la mission portée ici : ce mod lance lui-même
@@ -3024,7 +3371,10 @@ const applyWaves = async ($: any, runId: string, entries: readonly CoordEntry[],
     for (const wave of waves) {
       const out = await launchCooGroups($, runId, wave.groups, () => noteApplied($, runId, wave.id))
       if (out === 'retry') return
-      if (typeof out === 'object') await quietly(() => $.ui.toast(`⇉ La vague du COO n’est pas partie : ${out.dropped.join(', ')} restent à lancer (« ↗ Worker » sur leur ligne).`))
+      if (typeof out === 'object') {
+        const said = [out.dropped.length > 0 ? `⇉ La vague du COO n’est pas partie : ${out.dropped.join(', ')} restent à lancer (« ↗ Worker » sur leur ligne).` : '⇉ La vague du COO n’est pas partie.', out.stuck ? stuckLinksText(out.stuck) : '', unreadLinksText(out.unread ?? [])]
+        await quietly(() => $.ui.toast(said.filter(x => x !== '').join(' ')))
+      }
     }
   } finally {
     isApplyingWave = false
@@ -3057,7 +3407,7 @@ const waitingKind = (answer: unknown, ask: string | null, board: Board | null, s
   if (rec !== null && (rec.kind === 'group' || rec.kind === 'parallel')) return 'step'
   // Sa suite est un groupe retenu, ou son lot sans groupes retenu : rien à faire avant qu'il parte, pas d'« étape suivante ».
   if (rec?.kind === 'held' || (rec === null && (run.groups ?? []).length === 0 && holds.has(LOT_KEY))) return null
-  return nextCommandSkill(run, { hasPullRequests: sync.isGitHub !== false, isVersionSet: sync.isVersionSet, security }, holds) !== null || currentPhase(run).status === 'done' ? 'step' : null
+  return nextCommandSkill(run, { hasPullRequests: sync.isGitHub !== false, isVersionSet: sync.isVersionSet, security, nothingToCut: pistesCut.nothingToCut }, holds) !== null || currentPhase(run).status === 'done' ? 'step' : null
 }
 
 /**
@@ -3777,13 +4127,16 @@ const liftNamedTickets = async ($: any, board: Board) => {
  * Une ligne qui ne rattache rien se dit au manager. Une liste ou un dossier qui ne se lit pas ne dépose rien.
  */
 const watchPistesMission = async ($: any, board: Board) => {
-  if (board.delegate) return
+  // Le fait « plus rien à découper » se refait à chaque passage, posé en une fois : il retombe dès qu'une condition cesse.
+  if (board.delegate) return void (pistesCut.nothingToCut = null)
   const run = activeRun(board)
   const launch = run ? liveLaunchOf(run) : null
-  if (!run || !launch) return
+  if (!run || !launch) return void (pistesCut.nothingToCut = null)
   const got = await readWaitlist($, board.root)
-  if (got.state !== 'read') return
+  if (got.state !== 'read') return void (pistesCut.nothingToCut = null)
   const pistes = pistesOf(got.list)
+  const isCardOfPistes = isPistesCard({ id: launch.card, start: launch.start as LaunchStart, folder: launch.folder, ...(launch.of ? { of: launch.of } : {}) })
+  pistesCut.nothingToCut = isCardOfPistes && isNothingLeftOfCard(pistes, launch.card) ? run.id : null
   if (!pistes.some(p => p.card === launch.card)) return
   const read = await readLotLinks($, board.root, launch.folder)
   if (!read) return
@@ -3874,9 +4227,56 @@ const watchPistesMission = async ($: any, board: Board) => {
  * La clé `pistes` de l'outil `flow` : le Claude du COO (le siège à cette discussion) modifie, commente ou
  * écarte des pistes de la liste ; une rétro y dépose aussi les siennes, et une mission « Pistes de rétro » ses
  * écarts (`missionChangeRefusal`, refait à l'application). Chaque changement part dans la boîte
- * de cette discussion ; chez le COO, son mod l'applique aussitôt et la réponse dit le résultat de chacun.
+ * de cette discussion ; chez le COO, son mod l'applique aussitôt et la réponse dit le résultat de chacun. Une rétro y
+ * dépose aussi ses pistes pour mathis-plugins, marquées `forPlugins` : elles vont à part (`depositPluginPistes`).
+ * Exception : les opérations de l'avis (`avis-keep`, `avis-drop`) ne passent jamais par une boîte ; lues à part, elles
+ * s'écrivent par le clic de l'écrivain de la liste (`waitlistPistesCall`). `isAgent` : l'appel vient d'un spécialiste,
+ * que les opérations de l'avis refusent.
  */
-const pistesCall = async ($: any, input: unknown): Promise<string> => {
+const pistesCall = async ($: any, input: unknown, isAgent: boolean): Promise<string> => {
+  // Les éléments marqués pour mathis-plugins vont à part (leur boîte, leur fichier) ; sans eux, le chemin d'avant tel quel.
+  // Vingt éléments par appel, toutes sortes confondues ; chaque refus garde le rang de son élément dans l'appel.
+  const list = Array.isArray(input) ? input : []
+  const { plugin, rest } = splitPluginChanges(list.slice(0, PLUGIN_CALL_MAX))
+  if (plugin.length === 0) return waitlistPistesCall($, input, undefined, isAgent)
+  const board = await ensureBoard($)
+  if (!board || board.delegate) return 'Refused: "pistes" is for the COO discussion or a retro, never a worker.'
+  const over = list.length > PLUGIN_CALL_MAX ? ` NOT recorded: changes ${PLUGIN_CALL_MAX + 1}-${list.length} (${PLUGIN_CALL_MAX} per call at most: send them again in another call).` : ''
+  const said = await depositPluginPistes($, plugin)
+  if (rest.length === 0) return `${said}${over}`
+  const others = await waitlistPistesCall($, rest.map(r => r.raw), rest.map(r => r.index), isAgent)
+  return `${said} ${others}${over}`
+}
+
+/**
+ * Le dépôt de pistes pour mathis-plugins par la clé `pistes` (éléments marqués `forPlugins`) : seulement d'une rétro
+ * qui relit la liste d'attente (le projet a un COO), jamais d'un worker, du COO ni d'une autre mission ; chaque élément
+ * contrôlé part dans la boîte à part de cette discussion, que l'écrivain du fichier applique (`applyPluginPistes`),
+ * appliqué aussitôt quand cette discussion tient le siège, sinon au relevé suivant du COO.
+ */
+const depositPluginPistes = async ($: any, items: readonly { raw: unknown; index: number }[]): Promise<string> => {
+  const board = await ensureBoard($)
+  if (!board || board.delegate) return 'Refused: "pistes" is for the COO discussion or a retro, never a worker.'
+  const run = activeRun(board)
+  if (!run || !isRetroRun(run)) return 'Refused: a piste for mathis-plugins ("forPlugins": true) is deposited only by a retro; nothing was recorded for it.'
+  if (!isWaitlistRetro(run)) return 'Refused: this retro has no COO to hand its pistes for mathis-plugins to (the project had no COO when it started): write them in full in a « Pistes pour mathis-plugins » section of your report; nothing was recorded for them.'
+  const { ops, refused } = pluginDepositOps(items, run.id, await $.clock.now(), Math.random, newPisteOpId)
+  const notKept = refused.length > 0 ? ` NOT recorded: ${refused.join('; ')}.` : ''
+  if (ops.length === 0) return `Nothing recorded for mathis-plugins.${notKept}`
+  const out = await writePluginBox($, board.root, await hereId($), before => [...before, ...ops], new Set())
+  if (out !== 'ok') return `Not recorded for mathis-plugins: ${out === 'nohome' ? 'this computer has no Claude folder for their file: write them in full in a « Pistes pour mathis-plugins » section of your report' : out === 'full' ? 'the side box of this discussion is full (the COO writes its changes first)' : out === 'unread' ? 'the side box of this discussion could not be read (it is never replaced)' : 'it could not be written'}; send it again later.${notKept}`
+  await quietly(() => applyPluginPistesHere($, board.root))
+  return `Deposited for mathis-plugins: ${ops.length} change(s) (${ops.map(o => `${o.op} ${neutralInPrompt(o.piste)}`).join(', ')}), apart from the retro waitlist; the COO's dashboard writes them in their own file, a piste already handed over refusing any change.${notKept}`
+}
+
+/**
+ * Le chemin de la liste d'attente de la clé `pistes` (sans élément marqué pour mathis-plugins) ; `ranks` : le rang de
+ * chaque élément dans l'appel d'origine quand les éléments marqués en ont été retirés, pour numéroter ses refus.
+ * Les opérations de l'avis (`avis-keep`, `avis-drop`) se lisent à part, refusées hors du COO, et ne passent jamais par
+ * une boîte : chez le COO, leurs écritures vont au clic de l'écrivain de la liste (`adviceRun`, `pistes-avis.ts`), dans
+ * la même écriture que les boîtes ; `isAgent`, un spécialiste, les fait refuser.
+ */
+const waitlistPistesCall = async ($: any, input: unknown, ranks?: readonly number[], isAgent = false): Promise<string> => {
   const board = await ensureBoard($)
   if (!board || board.delegate) return 'Refused: "pistes" is for the COO discussion or a retro, never a worker.'
   const run = activeRun(board)
@@ -3896,35 +4296,69 @@ const pistesCall = async ($: any, input: unknown): Promise<string> => {
   const refused: string[] = []
   if (list.length > 20) refused.push(`changes ${21}-${list.length} (20 per call at most: send them again in another call)`)
   const ops: PisteOp[] = []
+  const advice: AdviceChange[] = []
+  const rank = (i: number): number => (ranks?.[i] ?? i) + 1
   for (const [i, one] of list.slice(0, 20).entries()) {
+    // Une opération de l'avis : lue à part, jamais rangée avec les ordinaires ni déposée dans une boîte.
+    if (isAdviceOp(one)) {
+      const read = isCoo ? parseAdviceOp(one, rank(i)) : { rank: rank(i), why: 'the advice operations "avis-keep" and "avis-drop" are for the COO discussion only' }
+      if ('why' in read) refused.push(`change ${read.rank} (${neutralInPrompt(read.why)})`)
+      else advice.push(read)
+      continue
+    }
     const change = parsePisteChange(one)
     if ('why' in change) {
-      refused.push(`change ${i + 1} (${neutralInPrompt(change.why)})`)
+      refused.push(`change ${rank(i)} (${neutralInPrompt(change.why)})`)
       continue
     }
     const why = ofCard ? missionChangeRefusal(change, ofCard) : null
     if (why !== null) {
-      refused.push(`change ${i + 1} (${neutralInPrompt(why)})`)
+      refused.push(`change ${rank(i)} (${neutralInPrompt(why)})`)
       continue
     }
     if (isCoo && change.op === 'add') {
-      refused.push(`change ${i + 1} (the COO does not add pistes: a retro adds its own)`)
+      refused.push(`change ${rank(i)} (the COO does not add pistes: a retro adds its own)`)
       continue
     }
     if (!isCoo && change.op === 'add' && !change.piste.startsWith(run!.id + '/')) {
-      refused.push(`change ${i + 1} (a retro adds only its own pistes, ${asciiJson(run!.id + '/<item id>')})`)
+      refused.push(`change ${rank(i)} (a retro adds only its own pistes, ${asciiJson(run!.id + '/<item id>')})`)
       continue
     }
     ops.push({ id: newPisteOpId(now + i, Math.random()), by, at: now, ...change })
   }
   const notKept = refused.length > 0 ? ` NOT recorded: ${refused.join('; ')}.` : ''
-  if (ops.length === 0) return `Nothing recorded.${notKept}`
+  if (ops.length === 0 && advice.length === 0) return `Nothing recorded.${notKept}`
   const session = await hereId($)
-  const out = await writePisteBox($, board.root, session, before => [...before, ...ops], new Set())
-  if (out !== 'ok') return `Not recorded: ${out === 'full' ? 'the box of this discussion is full (its changes are applied by the COO first)' : out === 'unread' ? 'the box of this discussion could not be read (it is never replaced)' : 'it could not be written'}; send it again later.${notKept}`
-  if (ofCard) return `${missionDropsSaid(ops.map(o => o.piste))}${notKept}`
+  const out = ops.length > 0 ? await writePisteBox($, board.root, session, before => [...before, ...ops], new Set()) : 'ok'
+  const boxFailed = out !== 'ok' ? `Not recorded: ${out === 'full' ? 'the box of this discussion is full (its changes are applied by the COO first)' : out === 'unread' ? 'the box of this discussion could not be read (it is never replaced)' : 'it could not be written'}; send it again later.` : null
+  if (boxFailed !== null && advice.length === 0) return `${boxFailed}${notKept}`
+  if (ofCard) {
+    // Plus rien à découper une fois ces écarts appliqués : la règle du bouton, sur la liste relue (sans ticket seulement).
+    const got = run!.tickets.length === 0 ? await readWaitlist($, board.root) : null
+    return `${missionDropsSaid(ops.map(o => o.piste), got?.state === 'read' && isNothingLeftAfterDrops(pistesOf(got.list), l!.card, ops.map(o => o.piste)))}${notKept}`
+  }
   if (!isCoo) return `Deposited for the COO's dashboard: ${ops.length} change(s) (${ops.map(o => `${o.op} ${neutralInPrompt(o.piste)}`).join(', ')}); it applies them once each, a piste « en exécution » or « faite » refusing any change.${notKept}`
-  const outcomes = await applyWaitlist($)
+  // L'avis : ses écritures par le clic de l'écrivain, dans la même écriture que les opérations des boîtes.
+  const adv =
+    advice.length === 0
+      ? null
+      : adviceRun(advice, {
+          isAgent,
+          typedTurn: () => (typedTurn?.phase === 'started' ? typedTurn : null),
+          typedNo: () => typedTurnNo,
+          mayWrite: async () => (await seatForWrite($)).ok,
+          rereadList: async () => {
+            const got = await readWaitlist($, board.root)
+            return got.state === 'read' ? got.list : null
+          },
+          shownIds: list => new Set(pistesWaitingOf(pistesOf(list), [], null, new Map()).rows.map(r => r.id)),
+          ticks: pistesTicks,
+        })
+  const outcomes = await applyWaitlist($, adv?.click)
+  const adviceSaid = adv ? ` Advice: ${await adv.said()}.` : ''
+  if (adv) $.ui.invalidate('ui.render')
+  if (boxFailed !== null) return `${boxFailed}${adviceSaid}${notKept}`
+  if (ops.length === 0) return `${adviceSaid.trim()}${notKept}`
   // Une opération appliquée par le relevé des 5 s, entre son dépôt et cet appel : sa marque est déjà dans la liste.
   const relisted = await readWaitlist($, board.root)
   const marked = new Set(relisted.state === 'read' ? relisted.list.applied : [])
@@ -3935,12 +4369,13 @@ const pistesCall = async ($: any, input: unknown): Promise<string> => {
     const refusal = relisted.state === 'read' ? relisted.list.refused.find(r => r.op === mark) : undefined
     return refusal ? `refused: ${neutralInPrompt(refusal.why)}` : 'already handled by the dashboard (applied, or nothing to change; do not send it again)'
   }
-  return `Waitlist: ${ops.map(o => `${o.op} ${neutralInPrompt(o.piste)}: ${said(o)}`).join('; ')}.${notKept}`
+  return `Waitlist: ${ops.map(o => `${o.op} ${neutralInPrompt(o.piste)}: ${said(o)}`).join('; ')}.${adviceSaid}${notKept}`
 }
 
 /**
  * La liste d'attente donnée à une rétro quand son étape `attente` commence : relue à l'instant, ses pistes
- * ouvertes citées comme des données, et les changements de cette discussion encore dans sa boîte.
+ * ouvertes citées comme des données, et les changements de cette discussion encore dans sa boîte, puis le compte de ses
+ * pistes pour mathis-plugins encore dans sa boîte à part (pas encore écrites dans leur fichier).
  */
 const attenteText = async ($: any, board: Board, run: Run): Promise<string> => {
   const got = await readWaitlist($, board.root)
@@ -3949,7 +4384,8 @@ const attenteText = async ($: any, board: Board, run: Run): Promise<string> => {
   // Pas encore appliqués : sans marque dans la liste relue (une liste illisible n'en prouve aucun).
   const applied = new Set(got.state === 'read' ? got.list.applied : [])
   const pending = own.state === 'read' ? own.box.ops.filter(o => { const op = soundPisteOp(o); return op !== null && !applied.has(opMark(session, op.id)) }).length : 0
-  return retroWaitlistText(got.state, got.state === 'read' ? pistesOf(got.list) : [], run.id, pending)
+  const said = retroWaitlistText(got.state, got.state === 'read' ? pistesOf(got.list) : [], run.id, pending)
+  return said + pluginPendingText(await pluginPendingHere($, board.root, session))
 }
 
 /** L'adresse du réveil d'une mission, relue au moment de l'envoi : l'id de la discussion qui la porte, et la référence du manager. */
@@ -3990,48 +4426,141 @@ const wakeManager = async ($: any, runId: string): Promise<string> => {
 
 /**
  * Réveille la discussion qui tient la mission `runId` : adresse relue à l'instant et contrôlée (`wakeAddress`),
- * mission encore réveillable sur le board relu, texte fixe (`DAY_WAKE_TEXT`). Envoi refusé ou non livré : rend la
- * consigne de repli pour Claude (SendMessage, puis « à rouvrir » par PushNotification) ; livré : '' ; rien d'envoyé
- * (plus de titulaire, ou la mission relue n'est plus réveillable) : null.
+ * mission encore réveillable sur le board relu, texte fixe (`DAY_WAKE_TEXT`, ou `DAY_LIFT_TEXT` pour un second
+ * réveil, `lift`). Envoi refusé ou non livré : rend la
+ * consigne de repli pour Claude (SendMessage, puis « à rouvrir » par PushNotification), avec le titre relu ; livré :
+ * '' ; rien d'envoyé (plus de titulaire, ou la mission relue n'est plus réveillable) : null.
  */
-const wakeWaitingRun = async ($: any, runId: string): Promise<string | null> => {
+const wakeWaitingRun = async ($: any, runId: string, lift?: DayWake['lift']): Promise<DayWakeNote | '' | null> => {
+  const said = lift ? DAY_LIFT_TEXT : DAY_WAKE_TEXT
   const to = await wakeAddress($, runId)
   if (to.owner === null) return null
   const run = ((await read($, boardAtom)) as Board | null)?.runs.find(r => r.id === runId)
   if (!run || !isWakeable(run, await $.clock.now())) return null
   let reason = 'not tried'
   try {
-    const sent = await $.session.send({ to: { sessionId: to.owner }, text: DAY_WAKE_TEXT })
+    const sent = await $.session.send({ to: { sessionId: to.owner }, text: said })
     if (sent?.isDelivered === true) return ''
     reason = String(sent?.reason ?? 'refused')
   } catch {
     reason = 'the engine refused the send'
   }
-  return `The dashboard could not wake the manager of mission ${neutralQuoted(to.title)}, which waited for a group of your mission that just finished (${neutralInPrompt(clip(reason, 120))}): send with SendMessage, to ${wakeTarget(to)}, exactly this text and nothing else: « ${DAY_WAKE_TEXT} ». If no session matches either way, or the send is refused, send one PushNotification (a deferred tool: load it with ToolSearch, select:PushNotification) with exactly this text and nothing else: « ${reopenNotice(to.title)} ». Launch nothing else for that mission.`
+  const text = `The dashboard could not wake the manager of mission ${neutralQuoted(to.title)}, ${lift === 'coo' ? 'which a closed or archived mission held until now' : lift ? 'which a group of your mission held until now' : 'which waited for a group of your mission that just finished'} (${neutralInPrompt(clip(reason, 120))}): send with SendMessage, to ${wakeTarget(to)}, exactly this text and nothing else: « ${said} ». If no session matches either way, or the send is refused, send one PushNotification (a deferred tool: load it with ToolSearch, select:PushNotification) with exactly this text and nothing else: « ${reopenNotice(to.title)} ». Launch nothing else for that mission.`
+  return { text, title: to.title }
+}
+
+/**
+ * Après une sauvegarde tenue de `board` dans le fichier des missions : les missions réveillables que la mission tenue
+ * ici y retenait (`savedHolds`), pour que leur levée compte même si la copie levée s'écrit avant que `wakeWaiting` relise.
+ */
+const noteSavedHolds = (board: Board, now: number) => {
+  const writer = activeRun(board)
+  if (!writer || board.delegate) return
+  const entries = coordSeen?.state === 'read' ? coordSeen.entries : []
+  for (const b of board.runs) if (b.id !== writer.id && isWakeable(b, now) && isHeldByRun(board, b.id, writer.id, planWaitsOf(entries, b.id), coordForces(b.id))) savedHolds.add(dayLiftKey(writer.id, b.id))
 }
 
 /**
  * Après une écriture de cette discussion (`before` → `after`) : réveille les missions qui attendaient une unité que
- * cette écriture a finie dans la mission tenue ici (active ici avant l'écriture). Rien dans un worker, ni sans mission
- * tenue ici (le COO) ; une relecture ou une sauvegarde après fusion ne passe pas par ici. Une paire envoyée (livrée, ou
- * sa consigne de repli gardée) ne repart plus de ce processus.
+ * cette écriture a finie dans la mission tenue ici (active ici avant l'écriture). Rien dans un worker ; sans mission
+ * tenue ici (le COO, une mission mise de côté), jamais le « terminé » : les réveils encore dus se retentent, et la
+ * discussion qui tient le siège du COO envoie le second texte quand son écriture lève la dernière retenue d'une
+ * mission close ou archivée (`cooLiftsOf`) ; une relecture ou une
+ * sauvegarde après fusion ne passe pas par ici. Le réveil ne part qu'une fois
+ * la fin de l'unité tenue dans le fichier des missions (`saveNow` vrai) : sinon il reste dû (`dayWakesDue`), et se
+ * retente à la prochaine écriture d'ici qui tient, si son unité est encore finie sur le board d'après. Une paire envoyée
+ * (livrée, ou sa consigne de repli gardée) ne repart plus de ce processus. Le second réveil (`liftTargets`, texte
+ * `DAY_LIFT_TEXT`) suit le même chemin : dû, il tombe quand la mission réveillée est de nouveau retenue par la mission
+ * qui écrit ; sa marque (`dayLifted`) tombe quand le board d'avant ou d'après montre la mission de nouveau retenue par
+ * elle. Une mission qui reçoit le « terminé » dans cette écriture ne reçoit pas le second texte, envoyé une fois par
+ * mission et par écriture.
  */
 const wakeWaiting = async ($: any, before: Board, after: Board) => {
   if (before.delegate || after.delegate) return
   const writer = activeRun(before)
-  if (!writer) return
   const entries = coordSeen?.state === 'read' ? coordSeen.entries : []
-  const targets = wakeTargets(before, after, writer.id, await $.clock.now(), id => planWaitsOf(entries, id), id => coordForces(id))
-  if (targets.every(t => dayWoken.has(`${writer.id}/${t.group}>${t.run}`))) return
-  // La fin de l'unité écrite dans le fichier avant le réveil : la mission réveillée la relit tout de suite.
-  await saveNow($)
+  const now = await $.clock.now()
+  const waitsOf = (id: string) => planWaitsOf(entries, id)
+  const forcesOf = (id: string) => coordForces(id)
+  const isHeldAgain = (w: { writer: string; run: string }) => isHeldByRun(after, w.run, w.writer, waitsOf(w.run), forcesOf(w.run))
+  // Une mission de nouveau retenue par la mission qui l'avait libérée, sur le board d'avant (retenue par une relecture
+  // ou une écriture d'une autre discussion, sans écriture d'ici entre-temps) ou d'après : une nouvelle levée la
+  // réveillera encore.
+  for (const [key, mark] of dayLifted) if (isHeldAgain(mark) || isHeldByRun(before, mark.run, mark.writer, waitsOf(mark.run), forcesOf(mark.run))) dayLifted.delete(key)
+  const targets = writer ? wakeTargets(before, after, writer.id, now, waitsOf, forcesOf) : []
+  const fresh = new Map<string, DayWake>()
   for (const t of targets) {
-    const key = `${writer.id}/${t.group}>${t.run}`
-    if (dayWoken.has(key)) continue
-    const note = await wakeWaitingRun($, t.run)
+    const key = `${writer!.id}/${t.group}>${t.run}`
+    if (!dayWoken.has(key)) fresh.set(key, { writer: writer!.id, group: t.group, run: t.run })
+  }
+  for (const run of writer ? liftTargets(before, after, writer.id, now, waitsOf, forcesOf) : []) {
+    const key = dayLiftKey(writer!.id, run)
+    if (!dayLifted.has(key)) fresh.set(key, { writer: writer!.id, group: '', run, lift: 'writer' })
+  }
+  // Sans mission tenue ici, avant comme après (le COO) : les retenues qu'une mission close ou archivée par cette écriture
+  // levait. Le réveil ne part que d'une discussion qui tient le siège du COO, relu avant l'envoi.
+  for (const l of !writer && !activeRun(after) ? cooLiftsOf(before, after, now, waitsOf, forcesOf) : []) {
+    const key = dayLiftKey(l.writer, l.run)
+    if (!dayLifted.has(key)) fresh.set(key, { writer: l.writer, group: '', run: l.run, lift: 'coo' })
+  }
+  // Une levée neuve de la mission tenue ici ne compte que si la retenue a été dans le fichier des missions : la mission
+  // retenue ne la connaît que par lui (un lien posé puis annulé par une même tentative ratée, jamais sauvegardé, ne
+  // réveille personne). Une copie écrite par ce processus qui la portait (`savedHolds`, quel que soit l'ordre des
+  // sauvegardes), ou le fichier relu qui la montre encore ; illisible ou absent : elle compte (un réveil en double plutôt
+  // qu'un réveil manqué). Une levée du COO n'y passe pas, par choix : ses écritures se font d'ordinaire sur le fichier
+  // relu à l'instant, mais `savedHolds` ne note rien sans mission tenue et l'ordre des sauvegardes n'est pas garanti ; un
+  // réveil en double (une copie d'ici jamais sauvegardée, désarchivée puis archivée aussitôt) plutôt qu'un réveil manqué.
+  if ([...fresh].some(([key, w]) => w.lift === 'writer' && !savedHolds.has(key))) {
+    // Une relecture qui lève vaut un fichier illisible : les levées comptent.
+    const { board: saved, isUnread } = await readStored($, after.root).catch(() => ({ board: null, isUnread: true }))
+    if (!isUnread && saved) for (const [key, w] of fresh) if (w.lift === 'writer' && !savedHolds.has(key) && !isHeldByRun(saved, w.run, w.writer, waitsOf(w.run), forcesOf(w.run))) fresh.delete(key)
+  }
+  if (fresh.size === 0 && dayWakesDue.size === 0) return
+  // La fin de l'unité écrite dans le fichier avant le réveil : la mission réveillée la relit tout de suite. Une
+  // écriture qui n'a pas tenu ne réveille pas (la mission réveillée y relirait la retenue) : le réveil reste dû.
+  if (!(await saveNow($))) {
+    for (const [key, wake] of fresh) dayWakesDue.set(key, wake)
+    return
+  }
+  // Les réveils dus pris d'un coup, avant toute attente : un appel parallèle ne les reprend pas.
+  const due = [...dayWakesDue]
+  dayWakesDue.clear()
+  const alive = [...due.filter(([, w]) => (w.lift ? !isHeldAgain(w) : isUnitFinished(after, w.writer, w.group))), ...fresh]
+  // Les « terminé » d'abord : une mission qui en reçoit un dans cette écriture ne reçoit pas le second texte.
+  const pending = new Map<string, DayWake>([...alive.filter(([, w]) => !w.lift), ...alive.filter(([, w]) => w.lift)])
+  const sentTo = new Set<string>()
+  for (const [key, wake] of pending) {
+    if (wake.lift ? dayLifted.has(key) : dayWoken.has(key)) continue
+    if (wake.lift && sentTo.has(wake.run)) {
+      dayLifted.set(key, { writer: wake.writer, run: wake.run })
+      savedHolds.delete(key)
+      continue
+    }
+    // Le siège du COO relu juste avant chaque réveil du COO qui partirait : perdu, ce réveil tombe ; le fichier
+    // illisible, il reste dû.
+    if (wake.lift === 'coo') {
+      // Une relecture qui lève vaut un fichier illisible : le réveil reste dû.
+      const seat = await seatForWrite($).catch(() => ({ ok: false as const, why: 'unread' as const }))
+      if (!seat.ok) {
+        if (seat.why === 'unread') dayWakesDue.set(key, wake)
+        continue
+      }
+    }
+    let note: DayWakeNote | '' | null
+    try {
+      note = await wakeWaitingRun($, wake.run, wake.lift)
+    } catch {
+      // Une relecture qui lève : ce réveil reste dû, jamais perdu, et les suivants se tentent quand même.
+      dayWakesDue.set(key, wake)
+      continue
+    }
     if (note === null) continue
-    dayWoken.add(key)
-    if (note !== '') dayWakeNotes.push(note)
+    sentTo.add(wake.run)
+    if (wake.lift) {
+      dayLifted.set(key, { writer: wake.writer, run: wake.run })
+      savedHolds.delete(key)
+    } else dayWoken.add(key)
+    if (note !== '') pushDayWakeNote(note)
   }
 }
 
@@ -4092,7 +4621,7 @@ const orderCall = async ($: any, raw: unknown): Promise<string> => {
  * Le champ `coordinate` de l'outil `flow`, dans la discussion du COO seulement : les consignes qu'il
  * écrit. `close` : demander la clôture d'une mission, sans archivage ni marque de livraison ; une mission en
  * pause est close tout de suite par le mod du COO, une mission ouverte reçoit une entrée et un réveil. `toClose`
- * (le contrôle à l'instant des discussions à fermer), `discussionsClosed` (leur compte rendu) et `order` (l'ordre des cartes, `orderCall`) vont chacun seul. `titles` : les
+ * (le contrôle à l'instant des discussions à fermer, refusé à un spécialiste), `discussionsClosed` (leur compte rendu, de même) et `order` (l'ordre des cartes, `orderCall`) vont chacun seul. `titles` : les
  * titres des entrées « À reprendre » (`recordTitles`).
  */
 const coordinateCall = async ($: any, input: unknown, isAgent = false): Promise<string> => {
@@ -4128,12 +4657,19 @@ const coordinateCall = async ($: any, input: unknown, isAgent = false): Promise<
     // Une liste vide aussi : elle a sa réponse (« none of these », « Nothing is written »), jamais le chemin des autres clés.
     if (Object.keys(x).some(k => k !== 'toClose' && k !== 'discussionsClosed') || (x.toClose !== undefined && x.discussionsClosed !== undefined))
       return 'Refused, nothing of this call applied: send "toClose" first, alone in its call, then "discussionsClosed", alone in another call; send any other instruction in a call of its own.'
+    // Seul le fil principal du COO contrôle et trace une fermeture : un spécialiste n'a ni ids rendus, ni trace, ni remise.
+    if (isAgent) return 'Refused: "toClose" and "discussionsClosed" are sent only by the COO discussion itself, never by a specialist; nothing recorded, close nothing.'
     return x.toClose !== undefined ? await checkToClose($, toClose, isAgent) : await recordClosed($, closedDiscussions, isAgent)
   }
   // L'ordre des cartes : seul dans son appel, une écriture de la liste des cartes faite ou refusée en entier.
   if (x.order !== undefined) {
     if (Object.keys(x).some(k => k !== 'order')) return 'Refused, nothing of this call applied: send "order" alone in its call; send any other instruction in a call of its own.'
     return await orderCall($, x.order)
+  }
+  // Le prompt des pistes pour mathis-plugins, à la demande de la personne : seul dans son appel.
+  if (x.pluginPistes !== undefined) {
+    if (Object.keys(x).some(k => k !== 'pluginPistes')) return 'Refused, nothing of this call applied: send "pluginPistes" alone in its call; send any other instruction in a call of its own.'
+    return await pluginPistesCall($, x.pluginPistes, isAgent)
   }
   // La fin de la demande unique : seule dans son appel, comme le contrôle.
   if (x.unmarked !== undefined) {
@@ -4304,12 +4840,24 @@ const isUnmarkedTurn = (isAgent: boolean): boolean => !isAgent && unmarkedYesTur
  * `stored` (`discussionsToCloseBoth` ; null : la copie d'ici seule, pour le seul compte d'un toast quand l'archivage n'est
  * pas sûr d'être écrit), le fichier de coordination relu (absent : aucune trace) ; `only` : ces missions seules. null
  * quand le fichier de coordination ne se relit pas. `withUnmarked` : aussi les missions archivées sans marque (`closable`).
+ * `appOf` : l'id d'app des missions (`appOfNow`), pour les textes de fermeture ; le contrôle et le compte rendu s'en passent.
  */
-const toCloseFrom = async ($: any, root: string, local: readonly Run[], stored: readonly Run[] | null, only?: ReadonlySet<string>, withUnmarked = false): Promise<ToClose[] | null> => {
+const toCloseFrom = async ($: any, root: string, local: readonly Run[], stored: readonly Run[] | null, only?: ReadonlySet<string>, withUnmarked = false, appOf?: AppOf): Promise<ToClose[] | null> => {
   const got = await readCoordination($, root)
   if (got.state === 'unread') return null
   const entries = got.state === 'read' ? got.file.entries.flatMap(raw => soundEntry(raw) ?? []) : []
-  return closable(local, stored, entries, await hereId($), only, withUnmarked)
+  return closable(local, stored, entries, await hereId($), only, withUnmarked, appOf)
+}
+
+/**
+ * L'id d'app de chaque mission, lu sur la liste des cartes relue (`appSessionOf`) ; liste illisible : aucun ; un
+ * lancement dont cette discussion doute (`isAppDoubted`, sa marque peut-être pas encore écrite) : aucun.
+ */
+const appOfNow = async ($: any): Promise<AppOf | undefined> => {
+  const got = await readCards($)
+  if (got.state === 'unread') return undefined
+  const cards = got.cards
+  return run => appSessionOf(run, cards, isAppDoubted)
 }
 
 /**
@@ -4403,7 +4951,7 @@ const recordClosed = async ($: any, items: readonly unknown[], isAgent: boolean)
  * n'est pas bien relu. Un seul appel par relevé : deux lectures de `coordNow` pourraient se contredire.
  */
 const cooToCloseList = async ($: any, board: Board): Promise<ToClose[] | null> =>
-  coordNow?.state !== 'read' && coordNow?.state !== 'absent' ? null : discussionsToClose(board.runs, coordLive, await hereId($), false, undefined, Number.POSITIVE_INFINITY)
+  coordNow?.state !== 'read' && coordNow?.state !== 'absent' ? null : discussionsToClose(board.runs, coordLive, await hereId($), false, undefined, Number.POSITIVE_INFINITY, await appOfNow($))
 /**
  * Le relevé du siège : la demande unique pour les discussions des missions archivées sans marque, tant que son repère
  * n'est pas posé (`RoadmapState.unmarkedAt`). Ce que le mod garde illisible, ou le fichier de coordination pas bien relu :
@@ -4416,7 +4964,7 @@ const cooUnmarkedText = async ($: any, board: Board): Promise<string | null> => 
   if (state === 'unread' || 'broken' in state || state.unmarkedAt !== undefined) return null
   if (coordNow?.state !== 'read' && coordNow?.state !== 'absent') return null
   const here = await hereId($)
-  const shown = unmarkedNamed(board.runs, coordLive, here)
+  const shown = unmarkedNamed(board.runs, coordLive, here, await appOfNow($))
   if (shown.length === 0) {
     // « Aucune » ne se conclut que sur les deux copies relues, le siège vérifié, et seulement quand aucune mission archivée
     // sans marque n'a de discussion notée, même tenue pour un temps par une autre mission (elle serait nommée plus tard) :
@@ -4433,7 +4981,7 @@ const cooUnmarkedText = async ($: any, board: Board): Promise<string | null> => 
     return null
   }
   const text = unmarkedAskText(
-    shown.flatMap(d => d.runs.map(r => ({ title: neutralQuoted(r.title), id: d.session }))),
+    shown.flatMap(d => d.runs.map(r => ({ title: neutralQuoted(r.title), id: d.session, ...(r.app !== undefined ? { app: r.app } : {}), ...(isTitleSearchable(r, neutralQuoted(r.title)) ? { byTitle: true } : {}) }))),
     closingRepo(board.root),
     (shown.total ?? shown.length) - shown.length,
   )
@@ -5533,10 +6081,27 @@ const cooDeliveryOf = async ($: any, board: Board): Promise<CooDelivery | undefi
 }
 
 /**
- * Lance l'étape suivante de la livraison armée ici : siège relu, Claude au repos, la précédente réussie ;
- * l'étape notée lancée avant de partir. Rend le texte à dire, vide quand rien n'est à faire. Sous le verrou.
+ * L'envoi d'une étape de la livraison, à faire une fois le verrou rendu (`sendStep`) : la commande, ou le message des
+ * étapes du projet, avec le lancement noté (la livraison, l'étape, son `at`).
  */
-const launchNextStep = async ($: any): Promise<string> => {
+type StepSend = StepLaunch & { command?: string; text?: string }
+
+/**
+ * Le lancement dont la commande vient d'être envoyée par `sendStep`, gardé en mémoire avant l'envoi ; et celui dont la
+ * commande est entrée dans cette session (son skill chargé, hook `skill.prompt`, reconnu par son nom de commande sans
+ * rien relire : une lecture ratée de l'état ne fait jamais passer une commande entrée pour refusée).
+ */
+let stepPending: StepLaunch | null = null
+let stepEntered: StepLaunch | null = null
+
+/**
+ * Lance l'étape suivante de la livraison armée ici : siège relu, Claude au repos, la précédente réussie ;
+ * l'étape notée lancée avant de partir. Rend l'envoi à faire (`StepSend`), que son appelant fait une fois le verrou
+ * rendu (`sendStep`) : une commande ou un message mis en file attendent la fin d'un tour, et le verrou ne se garde pas
+ * jusque-là ; un envoi que le moteur refuse rend l'étape échouée, sans rien relancer. Sinon le texte à dire, vide
+ * quand rien n'est à faire. Sous le verrou.
+ */
+const launchNextStep = async ($: any): Promise<string | StepSend> => {
   const seat = await seatForWrite($)
   if (!seat.ok) return seat.why === 'unread' ? '◆ Rien ne part : le fichier des missions ne se lit pas ; reclique dans un instant.' : '◆ Rien ne part : cette discussion ne tient plus le siège du COO.'
   const root = seat.local.root ?? ''
@@ -5552,15 +6117,69 @@ const launchNextStep = async ($: any): Promise<string> => {
   // Le rangement : mené par le tableau de bord lui-même, qui en rend l'issue.
   if (step.key === TIDY_STEP) return tidyStep($, root, started)
   const command = DELIVERY_COMMAND[step.key]
-  // Sans l'attendre : une commande ou un message mis en file attendent la fin d'un tour, et le verrou ne se garde pas jusque-là.
-  if (command) void quietly(() => $.command.run({ command, args: commandArgsOf(null, command) }))
-  else
-    void quietly(() =>
-      $.prompt.submit({
-        text: `Livraison lancée chez le COO, dernière étape que tu mènes : fais les étapes que le CLAUDE.md de ce projet ajoute après une livraison (lis-le ; il dit lesquelles et ce qu'il réserve à l'utilisateur), l'une après l'autre, chacune seulement si la précédente a réussi, et laisse-moi ce que le projet me réserve en me le disant. Puis rends l'issue par l'outil flow : {"delivery": {"step": "project", "ok": true ou false, "detail": "<ce qui est fait, ou ce qui a échoué>"}} (ok true s'il n'y a rien à faire).`,
-      }),
-    )
-  return `◆ Livraison : ${DELIVERY_FR[step.key]} lancé.`
+  const launch = { id: started.id, key: step.key, at: now }
+  if (command) return { ...launch, command }
+  return {
+    ...launch,
+    text: `Livraison lancée chez le COO, dernière étape que tu mènes : fais les étapes que le CLAUDE.md de ce projet ajoute après une livraison (lis-le ; il dit lesquelles et ce qu'il réserve à l'utilisateur), l'une après l'autre, chacune seulement si la précédente a réussi, et laisse-moi ce que le projet me réserve en me le disant. Puis rends l'issue par l'outil flow : {"delivery": {"step": "project", "ok": true ou false, "detail": "<ce qui est fait, ou ce qui a échoué>"}} (ok true s'il n'y a rien à faire).`,
+  }
+}
+
+/**
+ * Fait l'envoi d'une étape, hors du verrou et sans que l'appelant l'attende (un envoi mis en file derrière un tour ne
+ * se résout qu'à sa fin) : entré (la commande résolue, le message rendu sans `drop`), « ◆ Livraison : … lancé. » ;
+ * refusé (la commande rejetée, le message rendu `drop` ou rejeté), l'étape rendue échouée par `failRefusedStep`, sans
+ * rien relancer. L'envoi part en premier, sans attente avant lui.
+ */
+const sendStep = ($: any, s: StepSend): void => {
+  void (async () => {
+    let isEntered = false
+    try {
+      if (s.command !== undefined) {
+        stepPending = { id: s.id, key: s.key, at: s.at }
+        await $.command.run({ command: s.command, args: commandArgsOf(null, s.command) })
+        isEntered = true
+      } else {
+        const r = await $.prompt.submit({ text: s.text })
+        // Entré : un texte rendu, sans `drop` (lu comme `sendAutoAction` et `stepNow`).
+        isEntered = r !== null && typeof r === 'object' && typeof r.text === 'string' && r.drop === undefined
+      }
+    } catch {
+      isEntered = false
+    }
+    if (isEntered) {
+      await quietly(() => $.ui.toast(`◆ Livraison : ${DELIVERY_FR[s.key]} lancé.`))
+      return
+    }
+    let toast = ''
+    try {
+      toast = await withDeliveryLock(() => failRefusedStep($, s))
+    } catch {
+      toast = ''
+    }
+    if (toast !== '') await quietly(() => $.ui.toast(toast))
+  })()
+}
+
+/**
+ * Un envoi d'étape refusé par le moteur, sous le verrou : siège et état relus, l'étape rendue échouée (`failSentStep`)
+ * et écrite seulement si c'est encore la même livraison et que cette étape est encore celle lancée au même `at`, et que
+ * sa commande n'est pas entrée avant le rejet (`stepEntered`) ; l'enchaînement se désarme s'il était armé pour elle.
+ * Siège perdu, état illisible ou écriture ratée : rien n'est écrit, l'étape reste « en cours », et le texte de ce cas
+ * se dit. Rend le texte à dire, vide sinon.
+ */
+const failRefusedStep = async ($: any, s: StepLaunch): Promise<string> => {
+  const seat = await seatForWrite($)
+  if (!seat.ok) return seat.why === 'unread' ? '◆ Rien ne part : le fichier des missions ne se lit pas ; reclique dans un instant.' : '◆ Rien ne part : cette discussion ne tient plus le siège du COO.'
+  const root = seat.local.root ?? ''
+  const d = await readDelivery($, root)
+  if (d === 'unread') return '◆ Rien ne part : l’état de la livraison ne se lit pas.'
+  const out = d ? failSentStep(d, s.id, s.key, s.at, await $.clock.now(), stepEntered) : null
+  if (!out) return ''
+  if (!(await writeDelivery($, root, out))) return '◆ Rien ne part : l’état de la livraison ne s’écrit pas.'
+  if (chainArmed === s.id) chainArmed = null
+  await quietly(() => $.ui.invalidate('ui.render'))
+  return ''
 }
 
 /**
@@ -5794,7 +6413,7 @@ const finishTidy = ($: any, at: string | null = null): Promise<string> =>
   })
 
 /** « ▶ Livrer » : la livraison naît de ce clic seul, sur la carte que la personne a vue, une à la fois, et sa première étape part. */
-const requestDelivery = ($: any, key: string): Promise<string> =>
+const requestDelivery = ($: any, key: string): Promise<string | StepSend> =>
   withDeliveryLock(async () => {
     const seat = await seatForWrite($)
     if (!seat.ok) return seat.why === 'unread' ? '◆ Rien ne part : le fichier des missions ne se lit pas ; reclique dans un instant.' : '◆ Rien ne part : cette discussion ne tient plus le siège du COO.'
@@ -5824,7 +6443,7 @@ const requestDelivery = ($: any, key: string): Promise<string> =>
  * « ↻ Réessayer » (une étape échouée : elle seule), « ▶ Reprendre » (après un rechargement : l'étape suivante),
  * « ↻ Demander l'issue » (une étape lancée sans issue revenue : Claude la vérifie, sans la refaire ni armer la suite).
  */
-const deliveryGesture = ($: any, gesture: DeliveryGesture): Promise<string> =>
+const deliveryGesture = ($: any, gesture: DeliveryGesture): Promise<string | StepSend> =>
   withDeliveryLock(async () => {
     const seat = await seatForWrite($)
     if (!seat.ok) return '◆ Rien ne part : cette discussion ne tient plus le siège du COO, ou le fichier des missions ne se lit pas.'
@@ -5952,7 +6571,14 @@ let lastChainToast = ''
 /** À la relecture du COO : la livraison armée ici lance son étape suivante, une fois la précédente faite ; chaque départ se dit, un refus une fois. */
 const continueDelivery = async ($: any) => {
   if (chainArmed === null) return
-  const toast = await withDeliveryLock(() => launchNextStep($))
+  const out = await withDeliveryLock(() => launchNextStep($))
+  // Un départ : l'envoi se fait hors du verrou, sans l'attendre, et dit lui-même son issue.
+  if (typeof out !== 'string') {
+    lastChainToast = `◆ Livraison : ${DELIVERY_FR[out.key]} lancé.`
+    sendStep($, out)
+    return
+  }
+  const toast = out
   if (toast === '' || (!toast.startsWith('◆ Livraison :') && toast === lastChainToast)) return
   lastChainToast = toast
   await quietly(() => $.ui.toast(toast))
@@ -6468,7 +7094,7 @@ const archiveShown = async ($: any, ids: readonly string[], print: string): Prom
   const openIds = pulled ? await archiveOpenOf($, pulled) : null
   let archived: Run[] = []
   const fx = await commit($, b => {
-    const scope = { carded: readyRetroOf(cards.map(c => ({ ...(c.of !== undefined ? { of: c.of } : {}), state: cardStateOf(c, b.runs, now) }))), held: heldIds ?? new Set(b.runs.map(r => r.id)), open: openIds ?? new Set(b.runs.map(r => r.id)) }
+    const scope = { carded: readyRetroOf(cards.map(c => ({ ...(c.of !== undefined ? { of: c.of } : {}), state: cardStateOf(c, b.runs, now) }))), held: heldIds ?? new Set(b.runs.map(r => r.id)), open: openIds ?? new Set(b.runs.map(r => r.id)), shown: b.activeId }
     const out = archiveAwaiting(b, ids, print, now, undefined, 'clic', scope)
     archived = out ? out.board.runs.filter(r => ids.includes(r.id)) : []
     return out
@@ -6499,8 +7125,8 @@ const archiveShown = async ($: any, ids: readonly string[], print: string): Prom
   // Les discussions de ces missions que la liste des discussions à fermer rend (les deux copies du fichier des missions,
   // le fichier de coordination relu : illisible, rien n'est demandé ici, le relevé suivant la reprend).
   const local: Board | null = await read($, boardAtom)
-  const list = local ? ((await toCloseFrom($, seat.local.root, local.runs, board.runs, gone)) ?? []) : []
-  const sessions = list.flatMap(d => d.runs.map(r => ({ title: neutralQuoted(r.title), id: d.session, ...(r.by === 'retro' ? { byRetro: true } : {}) })))
+  const list = local ? ((await toCloseFrom($, seat.local.root, local.runs, board.runs, gone, false, await appOfNow($))) ?? []) : []
+  const sessions = list.flatMap(d => d.runs.map(r => ({ title: neutralQuoted(r.title), id: d.session, ...(r.by === 'retro' ? { byRetro: true } : {}), ...(r.app !== undefined ? { app: r.app } : {}), ...(isTitleSearchable(r, neutralQuoted(r.title)) ? { byTitle: true } : {}) })))
   return {
     archived: held,
     toast: `▣ Archivée${held.length > 1 ? 's' : ''} : ${named(held)}.${missed.length > 0 ? ` Pas archivée${missed.length > 1 ? 's' : ''} (reprise${missed.length > 1 ? 's' : ''} ailleurs entre-temps) : ${named(missed)}.` : ''}`,
@@ -6567,7 +7193,8 @@ const retroMarksOf = async ($: any, root: string): Promise<{ all: { isWhole: boo
 
 /**
  * À chaque relevé du siège, après l'application des boîtes à la liste d'attente : chaque rétro lancée par sa carte,
- * close et pas archivée, dont toutes les opérations sont écrites dans la liste (`retroBoxesOf`), s'archive avec la
+ * close et pas archivée, dont toutes les opérations sont écrites dans la liste (`retroBoxesOf`), et toutes ses pistes pour
+ * mathis-plugins dans leur fichier (`retroPluginState`, relu au premier tri puis juste avant d'écrire), s'archive avec la
  * mission qu'elle étudie (`archiveRetroEnd`, marque « retro »), sans clic, par les gardes du chemin de « ✓ Archiver » :
  * liste d'attente et boîtes relues juste avant, fichier des missions relu et fusionné, siège revérifié, la rétro toujours
  * close à la date du relevé (reprise puis reclose entre-temps, elle a pu déposer une piste que ces boîtes n'ont pas vue),
@@ -6587,8 +7214,10 @@ const finishRetros = async ($: any, board: Board): Promise<void> => {
   const seen = await retroMarksOf($, board.root)
   if (!seen) return
   // Jugé d'abord sur le fichier du relevé, sans rien tirer : une rétro qui ne peut pas finir ne coûte rien de plus, et
-  // les retenues ne se lisent qu'une fois par relevé, seulement pour une rétro dont toutes les pistes sont écrites.
-  const ready = candidates.filter(r => retroBoxesOf(seen.all, r, seen.applied) === 'none')
+  // les retenues ne se lisent qu'une fois par relevé, seulement pour une rétro dont toutes les pistes sont écrites (celles
+  // de la liste d'attente, et ses pistes pour mathis-plugins dans leur fichier : un doute, c'est attendre).
+  const ready: Run[] = []
+  for (const r of candidates) if (retroBoxesOf(seen.all, r, seen.applied) === 'none' && (await retroPluginState($, board.root, r.id)) === 'none') ready.push(r)
   if (ready.length === 0) return
   const heldSeen = await archiveHeldOf($, board)
   for (const retro of ready) {
@@ -6597,6 +7226,7 @@ const finishRetros = async ($: any, board: Board): Promise<void> => {
     const fresh = await retroMarksOf($, board.root)
     if (!fresh) return
     const boxes = retroBoxesOf(fresh.all, retro, fresh.applied)
+    if ((await retroPluginState($, board.root, retro.id)) !== 'none') continue
     if (!(await pull($))) return
     const seat = await seatForWrite($)
     if (!seat.ok) return
@@ -7386,11 +8016,16 @@ const retroBrief = async ($: any, board: Board | null, of: string, run?: Run, he
   )
 }
 
+/** La raison que rend `lightLaunchedAuto` quand la mission a bougé (la condition `isStillDue` ou la mission active). */
+const LIGHT_CHANGED = 'the mission changed meanwhile'
+
 /**
  * Allume l'auto de la mission lancée ici, au nom de cette discussion, avec la date du clic du COO (ou de la
  * reprise d'une pause, `why`), comme le second clic « Confirmer » : la date se garde d'abord
  * (`auto-confirm:<mission>`), puis `switchOnAuto` la pose ; une date qui ne se garde pas, une écriture ratée du
- * fichier des missions, ou une mission qui n'est plus active ici, laisse l'auto éteint.
+ * fichier des missions, ou une mission qui n'est plus active ici, laisse l'auto éteint ; une seconde date refusée (la
+ * mission a bougé entre la lecture et l'écriture) l'éteint « écriture de la mission ratée », notifié, « t'attend »
+ * posé hors d'un tour, comme les autres écritures ratées.
  * `isStillDue` : relu sur le board de l'écriture même (l'allumage de la vue Coordination : aucune date de l'auto
  * d'après le clic). Rend `on`, ou la raison en mots.
  */
@@ -7400,7 +8035,7 @@ const lightLaunchedAuto = async ($: any, runId: string, rec: { at: number }, isS
   const run = board ? activeRun(board) : null
   if (!board || !run || run.id !== runId) return 'the mission is no longer active in this discussion'
   // Relu avant de garder la date : une date de l'auto d'après le clic (un « Confirmer » dans la mission) l'emporte, sans rien écraser.
-  if (!isStillDue(board)) return 'the mission changed meanwhile'
+  if (!isStillDue(board)) return LIGHT_CHANGED
   const wasConfirmed = await confirmedAtFor($, run, here)
   const onAt = nextAutoOnAt(run, rec.at)
   if (!(await writeConfirm($, run.id, here, onAt))) return 'the dashboard storage refused to keep the date of the click'
@@ -7413,13 +8048,15 @@ const lightLaunchedAuto = async ($: any, runId: string, rec: { at: number }, isS
   const lit = activeRun(await read($, boardAtom))
   if (!fx || lit?.id !== runId) {
     await forgetConfirm($, runId, here, false, onAt)
-    return 'the mission changed meanwhile'
+    return LIGHT_CHANGED
   }
   // Comme « Confirmer » : la mission a bougé entre la lecture et l'écriture, la date gardée suit celle qui a été posée,
   // sinon l'auto s'éteint (jamais un auto allumé sans sa date gardée ici).
   const litAt = lit.auto?.onAt
   if (litAt !== undefined && litAt !== onAt && !(await writeConfirm($, runId, here, litAt))) {
-    await commit($, b => switchOffAuto(b, litAt))
+    // Comme les autres écritures ratées du mod : « écriture de la mission ratée », notifiée, « t'attend » hors d'un
+    // tour ; jamais « coupé par toi », un geste que la personne n'a pas fait.
+    await afterAutoPause($, await commit($, b => (activeRun(b)?.id === runId ? stopActiveAuto(b, AUTO_STOPS.unwritten, litAt) : null)))
     await saveNow($)
     return 'the dashboard storage refused to keep the date of the click'
   }
@@ -7435,7 +8072,7 @@ const lightLaunchedAuto = async ($: any, runId: string, rec: { at: number }, isS
   const finalRun = final ? activeRun(final) : null
   if (!final || !finalRun || finalRun.id !== runId || autoStateOf(finalRun, final, here, await confirmedAtFor($, finalRun, here)).kind !== 'on') {
     await forgetConfirm($, runId, here)
-    return 'the mission changed meanwhile'
+    return LIGHT_CHANGED
   }
   return 'on'
 }
@@ -7615,16 +8252,21 @@ let isResumingStuck = false
 
 /**
  * Oublie la trace de reprise de la mission active ici (une lecture ratée) : la pause ne se lève plus que par deux clics.
- * Une reprise à la relance encore due pour elle est consommée aussi (sa date du clic comprise).
+ * Une reprise à la relance encore due pour elle est consommée aussi (sa date du clic comprise), et sa pause se dit.
  */
 const dropStuckResume = async ($: any, board: Board) => {
   const run = board.delegate ? null : activeRun(board)
   if (!run) return
+  const endGen = relaunchEndGen
   await quietly(() => $.store.delete(resumeKey(run.id)))
   const v = await read($, relaunchAtom)
   if (v?.kind === 'due' && v.run === run.id) {
     // Une tentative en cours (hors du verrou) n'allume plus : elle relit la génération à l'instant d'écrire.
     relaunchGen += 1
+    // La reprise due ainsi consommée laisse l'auto en pause : elle se dit, comme un allumage raté (`failRelaunch`),
+    // à la prochaine relecture réussie ; une tentative remise juste avant (un conflit de version) ne l'a pas dite. Pas
+    // après la fin de la discussion (ni un /clear) survenue entre-temps, comme `failRelaunch`.
+    if (relaunchEndGen === endGen && isSameDue(await read($, relaunchAtom), v)) await quietly(() => queueRelaunchNotice($, v.run, v.onAt))
     await quietly(async () => void (await consumeProof($, v, await hereId($))))
   }
 }
@@ -7813,6 +8455,11 @@ const consumeProof = async ($: any, v: Extract<RelaunchVerdict, { kind: 'due' }>
 const setRelaunchVerdict = async ($: any, verdict: RelaunchVerdict, turnedOff: { run: string; onAt: number } | null = null) => {
   isRelaunchQuiet = false
   await update($, relaunchAtom, () => verdict)
+  // Une mission dont l'auto était allumé au nom de cette discussion avant la relance : Claude en a reçu le bloc du
+  // mode auto avant l'arrêt ; la première réponse de l'outil lui dit l'état de l'auto (`autoNotOnNotice`).
+  if (verdict.kind === 'due') autoNoted.add(verdict.run)
+  if (verdict.kind === 'none' && verdict.expired) autoNoted.add(verdict.expired.run)
+  if (turnedOff !== null) autoNoted.add(turnedOff.run)
   if (verdict.kind === 'none' && turnedOff !== null) await quietly(() => queueRelaunchNotice($, turnedOff.run, turnedOff.onAt))
   if (verdict.kind === 'none' && verdict.expired) {
     const { run, onAt } = verdict.expired
@@ -7888,7 +8535,8 @@ const watchRelaunchPause = async ($: any) => {
   await update($, relaunchNoticeAtom, cur => {
     // Remis à faux à chaque passage : l'écriture peut se refaire après une version manquée.
     isMarked = false
-    if (cur?.key !== n.key || cur.state !== 'pending') return cur
+    // Une fin de la discussion commencée juge elle-même la pause en file (`relaunchPauseAtEnd`).
+    if (cur?.key !== n.key || cur.state !== 'pending' || isRelaunchEnding) return cur
     isMarked = true
     return { ...cur, state: 'sent' as const }
   })
@@ -7902,6 +8550,58 @@ const watchRelaunchPause = async ($: any) => {
   await notifyAll($, [relaunchPauseNotice(run)])
   if (!isTurnOpen) await quietly(() => markWaiting($, 'step', false))
 }
+
+/**
+ * À la fin de la discussion (hors `/clear`) : la pause de la relance encore en file (le fichier des missions ne s'était
+ * pas relu depuis) se dit une fois, si la relecture de la fin a réussi (`reread`), que la mission n'y est pas reprise
+ * ailleurs (`isTakenOver`) et que la copie d'ici comme la copie relue la montrent tenue ici, auto éteint, en pause
+ * « discussion arrêtée » ou « plus rien ne peut avancer sans toi » (sur la copie relue : allumée par cette discussion ;
+ * la prise de ce processus se juge à la dernière sauvegarde, sur la copie fusionnée), et pas close par cette fin (ses phases requises faites, `parkActive` la clôt) : marquée dite
+ * d'abord, et rendue (sa mission, son titulaire, ce processus, l'allumage, son texte) pour la dernière sauvegarde de la
+ * fin, qui pose le signal « t'attend » sur la copie fusionnée qu'elle écrit (`markEndWaiting` : une clôture, une reprise
+ * ou une suppression écrite ailleurs entre-temps l'emporte), et pour l'envoi de la fin, qui ne la dit qu'une fois ce
+ * signal écrit. Sinon, rien ne se dit, et la pause en file s'efface comme avant. À appeler avant `parkActive`, qui
+ * retire la mission de la discussion.
+ */
+const relaunchPauseAtEnd = async ($: any, reread: Board | null): Promise<{ mark: EndMark; text: string } | null> => {
+  const n = await read($, relaunchNoticeAtom)
+  if (n?.state !== 'pending') return null
+  const drop = () => update($, relaunchNoticeAtom, cur => (cur?.key === n.key && cur.state === 'pending' ? null : cur))
+  const board: Board | null = await read($, boardAtom)
+  const run = board?.runs.find(r => r.id === n.run)
+  const seen = reread?.runs.find(r => r.id === n.run)
+  const here = await freshHereId($)
+  const boot = await read($, bootAtom)
+  const isPausedWhy = (r: Run): boolean => {
+    const why = autoPauseWhy(r)
+    return r.status === 'active' && !isAutoOn(r) && (why === AUTO_STOPS.ended || why === AUTO_STOPS.stuck)
+  }
+  const isHeldHere = board !== null && run !== undefined && !board.delegate && activeRun(board)?.id === run.id && isPausedWhy(run)
+  // La prise relue n'est pas exigée de ce processus : une prise jamais écrite (toutes ses sauvegardes ratées) laisse celle
+  // d'un processus mort ; une prise plus récente d'un autre processus, c'est `isTakenOver`, et la dernière sauvegarde
+  // rejuge la prise sur la copie fusionnée (`markEndWaiting`).
+  const isSeenHere = seen !== undefined && isPausedWhy(seen) && seen.owner === here && boot !== '' && autoOnByOf(seen) === here
+  if (!reread || !board || !run || !isHeldHere || !isSeenHere || isRunComplete(run) || isTakenOver(board, run, seen)) {
+    await drop()
+    return null
+  }
+  let isMarked = false
+  await update($, relaunchNoticeAtom, cur => {
+    // Remis à faux à chaque passage : l'écriture peut se refaire après une version manquée.
+    isMarked = false
+    if (cur?.key !== n.key || cur.state !== 'pending') return cur
+    isMarked = true
+    return { ...cur, state: 'sent' as const }
+  })
+  if (!isMarked) return null
+  return { mark: { run: run.id, owner: here, boot, onAt: run.auto?.onAt }, text: relaunchPauseNotice(run) }
+}
+
+/**
+ * La fin de la discussion a commencé : la relecture des 5 s ne dit plus la pause de la relance en file. Remis à faux à la
+ * fin du traitement de la fin, quoi qu'il arrive, et au démarrage du mod.
+ */
+let isRelaunchEnding = false
 
 /** Une tentative qui échoue (allumage raté, fichier illisible) : la pause se dit, puis la preuve se consomme. */
 const failRelaunch = async ($: any, v: Extract<RelaunchVerdict, { kind: 'due' }>, by: string, endGen: number): Promise<RelaunchOutcome> => {
@@ -7917,7 +8617,9 @@ const failRelaunch = async ($: any, v: Extract<RelaunchVerdict, { kind: 'due' }>
  * du mod ou coordination illisible, coupure en attente, question encore ouverte sous une trace de reprise) ne
  * consomme rien ; une pause qui n'est plus celle du verdict l'efface ; une preuve absente, hors forme, d'une autre
  * discussion ou d'une autre date est un refus ; un allumage qui ne rend pas « on », ou un fichier des missions
- * illisible, consomme la preuve. Repris, l'auto décide de lui-même la suite, tout de suite hors d'un tour, à la fin du
+ * illisible, consomme la preuve, sauf deux cas qui réessaient sans rien consommer : une relecture du fichier qui ne
+ * bute que sur des conflits de version, et une question ouverte au dernier moment sous une trace de reprise quand
+ * l'allumage rend seulement que la mission a bougé (la trace se remet, la reprise attend la dernière réponse). Repris, l'auto décide de lui-même la suite, tout de suite hors d'un tour, à la fin du
  * tour sinon. Les effacements notés se refont d'abord.
  */
 const tryRelaunchResume = async ($: any): Promise<void> => {
@@ -7955,9 +8657,43 @@ const hasNoOpenQuestion = (b: Board): boolean => {
 }
 
 /**
+ * Après un allumage qui n'a pas rendu « on » : la copie d'ici relue montre la même génération, la pause du verdict
+ * encore due et une question ouverte (ouverte entre le contrôle des réponses et l'écriture de l'allumage).
+ */
+const isAnswersAtLastMoment = async ($: any, v: Extract<RelaunchVerdict, { kind: 'due' }>, here: string, gen: number): Promise<boolean> => {
+  const after: Board | null = await read($, boardAtom)
+  return relaunchGen === gen && after !== null && relaunchStillDue(after, here, v) && !hasNoOpenQuestion(after)
+}
+
+/**
+ * Remet la trace de reprise `value` (celle que la tentative a relue, puis effacée), seulement sur une clé relue
+ * absente ; vrai aussi quand la clé porte déjà cette valeur. Une clé illisible, une autre valeur ou une écriture
+ * refusée : faux, rien n'est écrit par-dessus.
+ */
+const restoreTrace = async ($: any, runId: string, value: StuckResume): Promise<boolean> => {
+  try {
+    const cur: unknown = await $.store.get(resumeKey(runId))
+    if (cur !== undefined && cur !== null) return JSON.stringify(soundStuckResume(cur)) === JSON.stringify(value)
+    await $.store.set(resumeKey(runId), value)
+    return JSON.stringify(soundStuckResume(await $.store.get(resumeKey(runId)))) === JSON.stringify(value)
+  } catch {
+    return false
+  }
+}
+
+/** Retire une trace remise qui ne vaut plus (la tentative a changé pendant la remise), seulement si elle porte encore `value`. */
+const unrestoreTrace = async ($: any, runId: string, value: StuckResume): Promise<void> => {
+  if (JSON.stringify(soundStuckResume(await $.store.get(resumeKey(runId)))) === JSON.stringify(value)) await $.store.delete(resumeKey(runId))
+}
+
+/**
  * Le corps d'une tentative (`tryRelaunchResume`), sur le verdict `v` lu juste avant. La preuve : la date du clic, ou la
  * trace de reprise d'une pause « plus rien ne peut avancer sans toi » ; quand la trace est là, sa règle vaut (plus
- * aucune question ouverte), même avec la date du clic.
+ * aucune question ouverte), même avec la date du clic. Une relecture du fichier des missions qui ne bute que sur des
+ * conflits de version rend « notyet » (rien de consommé) ; une question ouverte entre le contrôle et l'écriture de
+ * l'allumage, quand celui-ci rend seulement que la mission a bougé (`LIGHT_CHANGED`), remet la trace effacée et rend
+ * « answers » (une date neuve refusée, une remise ratée ou une tentative changée pendant elle consomment la preuve,
+ * comme un allumage raté).
  */
 const attemptRelaunch = async ($: any, v: Extract<RelaunchVerdict, { kind: 'due' }>): Promise<RelaunchOutcome> => {
   const gen = relaunchGen
@@ -7986,9 +8722,16 @@ const attemptRelaunch = async ($: any, v: Extract<RelaunchVerdict, { kind: 'due'
   const applied = await readApplied($, v.run)
   if (!applied || pendingCutsFor(seen.entries, v.run, applied, await $.clock.now()).length > 0) return 'notyet'
   // Deux processus de la même discussion : la prise de ce chargement écrite, puis relue un peu après ; seul celui qui la tient encore allume.
-  if (!(await saveNow($)) || !(await pull($))) return failRelaunch($, v, here, endGen)
+  // Une relecture qui ne bute que sur des conflits de version (le fichier s'est lu) : rien n'est consommé, on réessaie ;
+  // un fichier illisible, une sauvegarde ratée ou plus de board en mémoire consomment la preuve.
+  if (!(await saveNow($))) return failRelaunch($, v, here, endGen)
+  const first = await pullState($)
+  if (first === 'conflict') return 'notyet'
+  if (first !== 'read') return failRelaunch($, v, here, endGen)
   await $.clock.sleep(LAUNCH_CLAIM_SETTLE_MS)
-  if (!(await pull($))) return failRelaunch($, v, here, endGen)
+  const second = await pullState($)
+  if (second === 'conflict') return 'notyet'
+  if (second !== 'read') return failRelaunch($, v, here, endGen)
   const fresh: Board | null = await read($, boardAtom)
   if (!fresh || !relaunchStillDue(fresh, here, v)) return (await dropVerdict($, v), 'dropped')
   if (isTrace && !hasNoOpenQuestion(fresh)) return 'answers'
@@ -8006,6 +8749,16 @@ const attemptRelaunch = async ($: any, v: Extract<RelaunchVerdict, { kind: 'due'
     if (!isGone) return 'notyet'
   }
   const out = await lightLaunchedAuto($, v.run, { at: await $.clock.now() }, b => relaunchGen === gen && relaunchStillDue(b, here, v) && (!isTrace || hasNoOpenQuestion(b)), 'resumed')
+  // Une question ouverte au dernier moment (une relecture des 5 s a fusionné celle d'un autre processus de la
+  // discussion) : la trace effacée se remet, telle que relue par cette tentative, et la reprise attend la dernière
+  // réponse, comme si la question avait été là au contrôle ; une remise ratée suit le chemin de l'allumage raté.
+  if (out === LIGHT_CHANGED && isTrace && trace.value !== null && (await isAnswersAtLastMoment($, v, here, gen))) {
+    if (await restoreTrace($, v.run, trace.value)) {
+      // Relu après la remise : une lecture ratée (`dropStuckResume`) ou une autre écriture pendant elle l'annule.
+      if (isSameDue(await read($, relaunchAtom), v) && (await isAnswersAtLastMoment($, v, here, gen))) return 'answers'
+      await quietly(() => unrestoreTrace($, v.run, trace.value!))
+    }
+  }
   if (out !== 'on') return failRelaunch($, v, here, endGen)
   await dropVerdict($, v)
   if (!isTurnOpen) scheduleAutoTurn($)
@@ -9344,7 +10097,8 @@ const NO_ARBITRATION = "elle ne tranche pas un conflit entre la spec et une cons
 // premier clic sur « ⚡ Auto » (`AUTO_BLOCKS` de view.tsx) ; `consignes-coherentes.test.mjs` les compare.
 
 /**
- * Les missions dont une consigne a porté le bloc du mode auto, depuis le chargement du mod : coupé ou en
+ * Les missions dont une consigne a porté le bloc du mode auto, depuis le chargement du mod, et celles dont l'auto était
+ * allumé au nom de cette discussion avant sa relance (`setRelaunchVerdict`) : coupé ou en
  * pause ensuite, la réponse suivante de l'outil le dit une fois, selon l'état (`autoNotOnNotice`), sinon
  * Claude suivrait encore le bloc ; une pause dite « reprend d'elle-même » qui change ensuite sans reprendre
  * est redite une fois (`resumingSaid`).
@@ -9386,6 +10140,8 @@ const autoPausedNotice = (why: string): string =>
 /**
  * La pause « plus rien ne peut avancer sans toi » de `run` reprendra d'elle-même ici : sa trace gardée ici relue
  * (`resumeKey`), de ce processus, et la pause toujours en place (`isStuckResumable`), questions ouvertes ou non.
+ * Ou, après une relance : le verdict gardé dit la reprise due pour `run`, la pause est encore celle du verdict
+ * (`relaunchStillDue`) et une trace de cette discussion à la date du verdict se relit (la reprise attend les réponses).
  * Une lecture ratée : non (l'avis sans reprise, le sens sûr).
  */
 const isResumingHere = async ($: any, board: Board, here: string, run: Run): Promise<boolean> => {
@@ -9394,8 +10150,11 @@ const isResumingHere = async ($: any, board: Board, here: string, run: Run): Pro
     rec = soundStuckResume(await $.store.get(resumeKey(run.id)))
   })
   const kept = rec as StuckResume | null
+  if (kept === null) return false
   const boot = await read($, bootAtom)
-  return kept !== null && boot !== '' && kept.boot === boot && isStuckResumable(board, here, kept)
+  if (boot !== '' && kept.boot === boot && isStuckResumable(board, here, kept)) return true
+  const v = await read($, relaunchAtom)
+  return v?.kind === 'due' && v.run === run.id && kept.by === here && kept.onAt === v.onAt && relaunchStillDue(board, here, v)
 }
 
 /**
@@ -9603,6 +10362,8 @@ let abortedTurns = 0
 
 /** Le dernier tour du fil principal dont le mod a vu le début : son id et l'heure de son début (la reprise d'un worker, `workerTurnSignal`). */
 let mainTurnSeen: { id: string; at: number } | null = null
+/** Le nombre de tours du fil principal commencés dans ce processus, compté avant toute attente (`depositResumeStop`). */
+let mainTurnStarts = 0
 /** La relance de ce worker (`revive`) a été gardée par le relais depuis le chargement du mod : plus besoin de la renvoyer. */
 let isRevived = false
 
@@ -9660,7 +10421,7 @@ const scheduleAutoTurn = ($: any, isGesture = false) => {
 const autoOpts = async ($: any) => {
   const sync: SyncState = await read($, syncAtom)
   // Le réglage « revue de sécurité » relu juste avant chaque décision de l'auto : une lecture ratée vaut « activée ».
-  return { hasPullRequests: sync.isGitHub !== false, isVersionSet: sync.isVersionSet, security: await securityReviewNow($) }
+  return { hasPullRequests: sync.isGitHub !== false, isVersionSet: sync.isVersionSet, security: await securityReviewNow($), nothingToCut: pistesCut.nothingToCut }
 }
 
 
@@ -9773,6 +10534,23 @@ async function cancelNotedLink($: any, runId: string, id: string, linkedAt: numb
     const run = activeRun(b)
     return run?.id === runId && run.groups?.find(g => g.id === id)?.linked?.at === linkedAt ? cancelLinkedGroup(b, id, at) : null
   })
+}
+
+/**
+ * « ↗ Worker » dont la préparation a levé avant que la demande soit dans la saisie : les liens que ce clic a posés sur la
+ * mission `runId` (sa date `linkedAt` ; un lien d'un autre envoi reste) s'annulent, chacun à part (l'échec de l'un
+ * n'empêche pas les autres), puis un toast le dit, après le refus du clic s'il y en a un : parmi les groupes que le clic
+ * lançait (`shown`, ceux du plan qui ont un ticket ouvert), ceux sans lien redeviennent à lancer, et ceux qui gardent le
+ * lien de ce clic (une annulation ratée, ou une autre mission devenue active) se disent liés, avec « Annuler ». La
+ * mission relue illisible : les groupes du clic se disent peut-être encore liés (`unreadLinksText`), jamais à lancer.
+ */
+async function dropClickLinks($: any, runId: string, ids: readonly string[], shown: readonly string[], linkedAt: number, refusal: string): Promise<void> {
+  for (const id of ids) await quietly(() => cancelNotedLink($, runId, id, linkedAt))
+  const left = await stuckLinksOf($, runId, shown, linkedAt)
+  const free = left.isActive ? left.free : []
+  const said = [free.length > 0 ? `Rien n'est parti : ${free.join(', ')} restent à lancer (« ↗ Worker » sur leur ligne).` : '', stuckLinksText(left), left.isRead ? '' : unreadLinksText(shown)]
+  const text = [refusal, ...said].filter(x => x !== '').join(' — ')
+  if (text) await quietly(() => $.ui.toast(text))
 }
 
 /**
@@ -10161,9 +10939,12 @@ const contextTokens = async ($: any): Promise<number | undefined> => {
   return typeof tokens === 'number' ? tokens : undefined
 }
 
-/** La mission du worker : dans le board d'ici, sinon dans celui du dépôt principal (un worker tourne dans un worktree). */
-const workerMission = async ($: any, board: Board, run: string): Promise<Run | undefined> =>
-  board.runs.find(r => r.id === run) ?? (await mainRepoRun($, run, board.root))
+/**
+ * La mission du worker, relue à l'instant comme la relit sa référence du manager (`reachRunOf`) : dans le fichier commun
+ * d'ici, sinon dans celui du dépôt principal (un worker tourne dans un worktree) ; un fichier qui ne se lit pas rend la
+ * mission inconnue, jamais la copie chargée d'un stockage illisible. Sans fichier commun (mode `$.store`), le board en mémoire.
+ */
+const workerMission = async ($: any, board: Board, run: string): Promise<Run | undefined> => reachRunOf($, board, run)
 
 /**
  * Le ticket suivant du groupe : le premier de ses tickets qui peut commencer, ni fait ni bloqué (dans la mission ou
@@ -10262,6 +11043,9 @@ const workerStartNotice = async ($: any, filePath: string): Promise<string> => {
 /**
  * Relance le worker une fois sa compaction faite (ou pas faite), par un message simple, jamais en `/` ; un refus se dit.
  * Un tour ouvert entre-temps (un message de la personne) : le worker travaille déjà, rien ne part derrière ce tour.
+ * Un refus (le message n'entre pas, ou l'envoi lève) : le dépôt d'une note d'arrêt à sa propre entrée du relais
+ * (`depositResumeStop`), mis en file avant le toast d'aujourd'hui, sans l'attendre ; les deux sont indépendants, un
+ * dépôt raté ne lève pas.
  */
 const resumeWorker = async ($: any, ask: { run: string; ticket: string }, next: string | null | undefined, isCompacted: boolean) => {
   // Un tour ouvert : rien derrière lui ; l'annonce reste, et la fin de ce tour relance (le worker attend ce message).
@@ -10275,7 +11059,37 @@ const resumeWorker = async ($: any, ask: { run: string; ticket: string }, next: 
     const sent = await $.prompt.submit({ text: workerResumeText(done, next, isCompacted) })
     isIn = typeof sent?.text === 'string' && sent.drop === undefined
   })
-  if (!isIn) await quietly(() => $.ui.toast('flow-board : la relance du worker après la compaction n’est pas entrée ; écris-lui de continuer.'))
+  if (isIn) return
+  const deposit = quietly(() => depositResumeStop($, ask.run))
+  await quietly(() => $.ui.toast('flow-board : la relance du worker après la compaction n’est pas entrée ; écris-lui de continuer.'))
+  await deposit
+}
+
+/**
+ * Le worker de groupe de la mission `run`, au repos : ni tour ouvert ou qui démarre, ni message en attente, ni
+ * compaction (`isBusyAt`), ni tâche de fond, ni spécialiste vivant.
+ */
+async function isWorkerIdleFor($: any, run: string): Promise<boolean> {
+  const board: Board | null = await read($, boardAtom)
+  if (!board?.delegate?.group || board.delegate.run !== run) return false
+  if (hasBackgroundWork || (await hasLiveAgent($))) return false
+  // En dernier, après la liste des spécialistes : un tour ouvert pendant qu'elle se lisait se voit encore.
+  return !isBusyAt(await $.clock.now()) && !hasBackgroundWork
+}
+
+/**
+ * La note d'arrêt d'un worker que la relance après compaction n'a pas fait repartir (`WORKER_RESUME_STOP_TEXT`), à sa
+ * propre entrée du relais, par le signal de note existant (`relaySignal`) : le manager la montre en rouge sur la ligne
+ * du groupe et la notifie, comme un arrêt sur erreur, et la fin du premier tour réussi qui suit la remplace par
+ * « worker reparti ». Invariant : jamais quand le worker travaille ; le repos, pour cette mission seulement, et
+ * l'absence de tout tour commencé depuis le refus (`mainTurnStarts`, même un tour déjà fini) se relisent dans la file,
+ * la date de la note prise, juste avant l'écriture de l'entrée (`isStillDue` de `relaySignal`) ; rien hors d'un
+ * worker de groupe. La mise en file est synchrone : elle précède le toast de `resumeWorker`.
+ */
+function depositResumeStop($: any, run: string): Promise<RelayOutcome> {
+  // Un tour commencé depuis le refus (fini ou non, même si la file a attendu derrière une écriture lente) : plus dû.
+  const starts = mainTurnStarts
+  return relaySignal($, { kind: 'note', text: WORKER_RESUME_STOP_TEXT }, async () => mainTurnStarts === starts && (await isWorkerIdleFor($, run)) && mainTurnStarts === starts)
 }
 
 /** Au repos, un peu après la fin d'un tour : la compaction annoncée part, une fois, si rien ne s'y oppose. */
@@ -10526,7 +11340,7 @@ const suggestNext = async ($: any, answer: unknown, ask: string | null) => {
   if (suggestsCompaction(board, await read($, registryAtom))) return showSuggestion($, '/compact')
   const sync = await read($, syncAtom)
   // Un groupe retenu par une autre mission : rien n'est suggéré (la suite attend le groupe attendu, ou un forçage).
-  const skill = nextCommandSkill(run, { hasPullRequests: sync.isGitHub !== false, isVersionSet: sync.isVersionSet, security: await securityReviewNow($) }, holdMapOf(holdsHere(board)))
+  const skill = nextCommandSkill(run, { hasPullRequests: sync.isGitHub !== false, isVersionSet: sync.isVersionSet, security: await securityReviewNow($), nothingToCut: pistesCut.nothingToCut }, holdMapOf(holdsHere(board)))
   // La rétro d'une mission à workers part avec sa consigne (bouton), pas en commande seule.
   if (skill === null || (skill === 'retro' && linkedSessionsOf(run).count > 0)) return
   const args = commandArgsOf(run, skill)
@@ -10545,7 +11359,7 @@ const launchRetro = async ($: any): Promise<boolean> => {
   if (!run || !daughters || daughters.count === 0) return false
   const prefix = linkedPrefix(run).trim()
   const known = daughters.ids.length > 0 ? ` (ids relevés : ${daughters.ids.join(', ')})` : ''
-  const who = prefix ? `les sessions dont le titre commence par « ${prefix} » (${OLD_SEPARATORS})${known}` : `les sessions lancées pour ses groupes ou ses pistes${known}`
+  const who = prefix ? `les sessions dont le titre commence par « ${prefix} » (${oldTitles(run, '')})${known}` : `les sessions lancées pour ses groupes ou ses pistes${known}`
   // Une session fermée d'office (archivée, ou retirée par claude rm) n'est plus dans ListAgents : son relais reste.
   const reports = relayReportsPattern($, run.id)
   const text =
@@ -10954,21 +11768,23 @@ const delegationText = async ($: any, run: Run, views: readonly GroupView[], dec
       : `Avant de lancer : repère ce dont ${many ? 'les sessions auront' : 'la session aura'} besoin de ma part (une décision, un accès, un geste qui m'est réservé) et règle-le d'abord avec moi ici, sinon ${many ? 'elles y buteront' : 'elle y butera'}. `) +
     `Puis lance ${many ? 'une session par groupe' : 'la session'}, avec un titre qui commence par « ${prefix}Groupe <id> · » : le début dit de quelle discussion ${many ? 'elles viennent' : 'elle vient'}, et « Groupe <id> » relie la session à son groupe au tableau de bord. ` +
     `Lance ${many ? 'chaque' : 'le'} worker seulement depuis cette demande : un lancement à part n'est pas vu. `
-  // L'effort relevé de la discussion et le quota ne se citent que sous un xhigh imposé : rien à lire sinon.
+  // Le quota ne se cite que sous un xhigh imposé : rien à lire sinon.
   const effortRule =
     isAuto && !imposed
       ? AUTO_GROUP_EFFORT(many, effortFile)
       : imposed === 'xhigh'
-        ? GROUP_EFFORT(many, imposed, await sessionEffort($), effortFile, quotaText(await quotaWindows($), await $.clock.now()))
-        : GROUP_EFFORT(many, imposed, undefined, effortFile)
+        ? GROUP_EFFORT(many, imposed, effortFile, quotaText(await quotaWindows($), await $.clock.now()))
+        : GROUP_EFFORT(many, imposed, effortFile)
   // Les phrases sur Sonnet et sur Opus suivent la consigne d'effort, séparées d'une espace (celle hors auto finit sur un
   // point) : Opus pour tout groupe qui n'est ni « Sonnet high » ni lancé par « ↗ Fable » (le worker Fable part aussi sur Opus, que `FABLE_LAUNCH` écrit).
   const models = [views.some(isSonnet) ? SONNET_LAUNCH_FR : '', imposed !== 'fable' && views.some(v => !isSonnet(v)) ? OPUS_LAUNCH_FR : ''].join('')
-  const how = { many, isRepo, ownFolder: true, trustInProcedure: true, title: `${prefix}Groupe <id> · <thème>`, worktree: groupWorktreeTemplate(run), effort: models !== '' ? `${effortRule.trimEnd()} ${models}` : effortRule, ref: mainRefKnown.get(run.id) ?? null }
+  const how = { many, isRepo, ownFolder: true, trustInProcedure: true, title: `${prefix}Groupe <id> · <thème>`, oldHead: legacyHead(run), worktree: groupWorktreeTemplate(run), effort: models !== '' ? `${effortRule.trimEnd()} ${models}` : effortRule, ref: mainRefKnown.get(run.id) ?? null }
   const resent = (isRepo ? resentWorktrees(run, views) : '') + (isAuto ? resentFindings(views) : '')
   const root = await sessionRoot($)
+  // Le chemin posé du script de lancement, passé par sa garde ; sans lui, la commande `claude --bg` directe.
+  const script = launchScriptPath()
   // Le brief de chaque groupe, écrit par flow-board dans le dossier temporaire du système : Claude le
-  // passe tel quel. Un seul qui ne s'écrit pas, et la demande d'avant revient pour tous, en le disant.
+  // passe tel quel. Un seul qui ne s'écrit pas, et la demande sans brief revient pour tous, en le disant.
   const briefs = await writeBriefs($, run, views, {
     root,
     isRepo,
@@ -10977,6 +11793,7 @@ const delegationText = async ($: any, run: Run, views: readonly GroupView[], dec
     steps: (groupId: string, isFable: boolean) => steps(delegateCall(groupId, isFable), true, isFable, views.some(v => v.group.id === groupId && hasJudgment(v))),
     sourceNote: isSource ? `Dans ce dépôt : ${sourceBody}` : '',
     variants,
+    launch: v => groupLaunchSetting(v.open, v.group.files ?? [], imposed, isSonnet(v)),
   })
   const managerPart =
     `Ici : garder la mission (pas de nouvelle mission) et suivre ${many ? 'les sessions sans les ' : "la session sans l'"}attendre activement : ${FOLLOW(isRepo)}. ` +
@@ -10985,11 +11802,23 @@ const delegationText = async ($: any, run: Run, views: readonly GroupView[], dec
     `${atEnd(many ? 'chacune' : 'la session')}, vérifier son travail ; avant d'appliquer ici un correctif que son compte rendu propose, lire ${isRepo ? 'sa branche (git log et git diff de son worktree)' : 'ses fichiers'} : elle l'a peut-être déjà fait ; une question de son compte rendu se tranche ici, et la session n'applique rien d'autre sans un message d'ici ; vérifier aussi, dans son compte rendu, que la revue du groupe a tourné (sinon, la lui demander par SendMessage avant tout ; pas de revue du groupe pour un groupe d'un seul ticket ; ni revue du groupe ni revue de sécurité sans logique ni zone sensible)${isRepo ? `, fusionner sa branche (${mergeMovedText()})` : ''}, puis envoyer à l'outil flow les statuts de ses tickets dans "set"${isAuto ? " (un ticket dont les contrôles ont échoué reste à faire, en todo : l'auto renvoie le groupe une fois)" : ''}, avec {"returned": ["<id du groupe>"]} et, si son compte rendu dit que la revue du groupe a tourné, {"reviewed": ["<id du groupe>"]} (le tableau de bord ne la voit pas toujours : sans cela, il la proposerait encore), ` +
     `et, d'après son compte rendu, {"security": {"group": "<id du groupe>", "advised": true|false, "why": "<raison>"}}, avec "findings" et "fixed" si la revue de sécurité a tourné ; ${isAuto ? AUTO_FINDINGS_FR : 'me dire les failles trouvées : je décide de leur correction'} ; ${isAuto ? FIXED_LATER_AUTO : FIXED_LATER}. ` +
     `Enfin, un groupe clos (« Close now » dans la réponse de l’outil) se ferme selon sa procédure, puis {"closed": [...]}.`
+  isDirectLaunch = false
   if (briefs.paths) {
-    // Un seul brief par groupe : le Fable sous « ↗ Fable », l'Opus sinon.
-    const list = briefs.paths.map(b => `${b.isFable ? 'brief Fable' : 'brief'} du groupe ${b.group} : ${shellQuote(b.path)}`).join(' ; ')
+    // La commande du script de lancement, une par groupe (un seul brief par groupe : le Fable sous « ↗ Fable », l'Opus
+    // sinon), telle que le hook d'approbation la lit ; une seule qui ne s'écrit pas telle quelle (le chemin du script
+    // ou celui d'un brief hors forme), et tous les groupes prennent `claude --bg` directement, en le disant.
+    const commands = briefs.paths.map(b => launchCommand(script, b.path))
+    const byScript = script !== null && commands.every(c => c !== null)
+    const way: GroupWay = byScript ? { script } : { script: null, cause: 'unsafe' }
+    const list = byScript
+      ? briefs.paths.map((b, i) => `groupe ${b.group}${b.isFable ? ' (brief Fable)' : ''} : ${commands[i]!.command}`).join(' ; ')
+      : briefs.paths.map(b => `${b.isFable ? 'brief Fable' : 'brief'} du groupe ${b.group} : ${shellQuote(b.path)}`).join(' ; ')
+    if (!byScript) {
+      isDirectLaunch = true
+      await quietly(() => $.ui.toast(DIRECT_LAUNCH_TOAST))
+    }
     // Les parties communes déjà reçues à l'identique dans cette discussion : la forme courte, qui y renvoie.
-    const parts: LaunchParts = { how: launchHow({ ...how, brief: true }), follow: managerPart }
+    const parts: LaunchParts = { how: launchHow({ ...how, brief: true, way }), follow: managerPart }
     const isShort = isShortLaunch(launchReceived, parts)
     if (!isShort) launchOffered = parts
     return (
@@ -10997,7 +11826,9 @@ const delegationText = async ($: any, run: Run, views: readonly GroupView[], dec
       versionsNote +
       (isShort ? shortLaunchHow(many) : parts.how) +
       resent +
-      `Briefs écrits par flow-board (un par groupe, à passer tels quels) : ${list}. ` +
+      (byScript
+        ? `Commandes de lancement écrites par flow-board (une par groupe, à lancer telle quelle, son fichier d'ajout écrit d'abord) : ${list}. `
+        : `Briefs écrits par flow-board (un par groupe, à passer tels quels) : ${list}. `) +
       (decidedAt ? '' : "Ajoute aussi à ce qui varie la liste des choix déjà déclarés (ceux envoyés dans decided) : leur fichier est hors d'atteinte. ") +
       (isShort ? SHORT_LAUNCH_FOLLOW : managerPart)
     )
@@ -11007,7 +11838,7 @@ const delegationText = async ($: any, run: Run, views: readonly GroupView[], dec
   return (
     head +
     versionsNote +
-    launchHow(how) +
+    launchHow({ ...how, way: { script: null, cause: 'no-brief' } }) +
     resent +
     fallback +
     `${BACKGROUND(many, root)}${decidedAt ? `le fichier des choix déjà déclarés de la mission se cite par son chemin, ${decidedAt}` : 'les choix déjà déclarés (ceux envoyés dans decided) se donnent en liste : leur fichier est hors d\'atteinte'}. ` +
@@ -11044,10 +11875,10 @@ async function commitRun($: any, runId: string, change: (board: Board) => Outcom
 
 /**
  * Confie des groupes prêts à des workers : ils passent « worker à lancer », la demande
- * va dans le prompt. `imposed` : l'effort fixé par le bouton ; `surface` : celle de l'appui, où
- * l'app Desktop plafonne la session à l'effort de cette discussion.
+ * va dans le prompt. `imposed` : l'effort fixé par le bouton. Une exception de la préparation, avant que la
+ * demande soit dans le prompt, annule les liens que ce clic a posés et le dit (`dropClickLinks`).
  */
-const delegateGroups = async ($: any, ids0: readonly string[], imposed?: ImposedEffort, surface?: string) => {
+const delegateGroups = async ($: any, ids0: readonly string[], imposed?: ImposedEffort) => {
   // Juste avant de lancer, le fichier des missions relu : une lecture ratée ne lance rien ; un groupe retenu par une autre mission reste.
   const held = await launchHolds($, ids0, true)
   if (held === null) return
@@ -11073,45 +11904,56 @@ const delegateGroups = async ($: any, ids0: readonly string[], imposed?: Imposed
   const refusal = [heldNote, bad.length > 0 ? unsafeGroupToast(bad) : ''].filter(x => x !== '').join(' — ')
   const fine = ids.filter(id => isGroupId(id))
   // Une autre mission devenue active entre la lecture et la note n'est pas touchée : rien n'est lié, rien ne part.
-  const noted = fine.length > 0 ? await linkGroups($, run.id, fine, now) : null
-  if (!noted) {
-    if (refusal) await quietly(() => $.ui.toast(refusal))
+  let views: GroupView[] = []
+  let text = ''
+  let names = ''
+  let how = ''
+  // Une exception de la préparation, pose du lien comprise, avant que la demande soit dans la saisie : les liens que cet
+  // appel a posés (sa date `now`, sur cette mission ; un lien d'un autre envoi reste) s'annulent, et un toast le dit.
+  try {
+    const noted = fine.length > 0 ? await linkGroups($, run.id, fine, now) : null
+    if (!noted) {
+      if (refusal) await quietly(() => $.ui.toast(refusal))
+      return
+    }
+    views = withNotedGroups(
+      plan.groups.filter(g => fine.includes(g.group.id) && g.open.length > 0),
+      noted,
+      now,
+    )
+    if (views.length === 0) {
+      if (refusal) await quietly(() => $.ui.toast(refusal))
+      return
+    }
+    await update($, uiAtom, ui => ({ ...ui, selection: [] }))
+    // Le brief cite le fichier des choix : il existe avant que la session le lise, sinon le brief n'en cite pas le chemin.
+    const decidedAt = await writeDecidedFile($, await read($, boardAtom))
+    // Dans une mission en auto, le bouton confie le groupe avec la demande du mode auto (worker autonome, sans question xhigh).
+    // La mission écrite par la note de l'envoi : le gabarit et les noms du brief sont ceux que la fermeture cherchera.
+    const built = await delegationText($, noted, views, decidedAt, imposed, await isAutoHere($, await read($, boardAtom)))
+    // Contrôlés avant le lien : ce cas ne se voit pas ; s'il se voyait, les groupes redeviennent à lancer.
+    if (isUnsafe(built)) {
+      // Les seuls liens que cette note a posés, sur cette mission : un lien d'un autre envoi reste.
+      for (const v of views) await quietly(() => cancelNotedLink($, run.id, v.group.id, now))
+      await quietly(() => $.ui.toast(unsafeToast(built)))
+      return
+    }
+    text = built
+    names = views.map(v => v.group.id).join(', ')
+    // Le chemin Fable n'a pas de plafond à lever : le mod du worker impose son effort, rien à monter ici.
+    how = imposed === 'fable' ? ' sur Fable 5.2 high' : imposed ? ` en ${imposed}` : ''
+  } catch {
+    const shown = plan.groups.filter(g => fine.includes(g.group.id) && g.open.length > 0).map(g => g.group.id)
+    await dropClickLinks($, run.id, fine, shown, now, refusal)
     return
   }
-  const views = withNotedGroups(
-    plan.groups.filter(g => fine.includes(g.group.id) && g.open.length > 0),
-    noted,
-    now,
-  )
-  if (views.length === 0) {
-    if (refusal) await quietly(() => $.ui.toast(refusal))
-    return
-  }
-  await update($, uiAtom, ui => ({ ...ui, selection: [] }))
-  // Le brief cite le fichier des choix : il existe avant que la session le lise, sinon le brief n'en cite pas le chemin.
-  const decidedAt = await writeDecidedFile($, await read($, boardAtom))
-  // Dans une mission en auto, le bouton confie le groupe avec la demande du mode auto (worker autonome, sans question xhigh).
-  // La mission écrite par la note de l'envoi : le gabarit et les noms du brief sont ceux que la fermeture cherchera.
-  const text = await delegationText($, noted, views, decidedAt, imposed, await isAutoHere($, await read($, boardAtom)))
-  // Contrôlés avant le lien : ce cas ne se voit pas ; s'il se voyait, les groupes redeviennent à lancer.
-  if (isUnsafe(text)) {
-    // Les seuls liens que cette note a posés, sur cette mission : un lien d'un autre envoi reste.
-    for (const v of views) await cancelNotedLink($, run.id, v.group.id, now)
-    await quietly(() => $.ui.toast(unsafeToast(text)))
-    return
-  }
-  const names = views.map(v => v.group.id).join(', ')
-  // Le chemin Fable n'a pas de plafond à lever : le mod du worker impose son effort, rien à monter ici.
-  const how = imposed === 'fable' ? ' sur Fable 5.2 high' : imposed ? ` en ${imposed}` : ''
-  const current = imposed === 'xhigh' ? await sessionEffort($) : undefined
-  const raise = surface === 'desktop' && current !== undefined && BELOW_XHIGH.includes(current) ? `. Avant Entrée, passe cette discussion en xhigh (elle est en ${current}) : l'app ne donne jamais à la session un effort plus haut` : ''
   let isFilled = false
   await quietly(async () => {
     isFilled = (await $.prompt.fill({ text, mode: 'replace' })).isFilled === true
   })
   await quietly(() =>
     // Le refus d'abord : à la fin d'un long toast, il serait coupé (barre de notification sur une ligne).
-    $.ui.toast(`${refusal ? `${refusal} — ` : ''}${isFilled ? `Worker${views.length > 1 ? 's' : ''} pour ${names}${how} : la demande est dans le prompt, Entrée pour la lancer${raise}` : `Demande à taper : confie ${names} à des workers${how}`}`),
+    $.ui.toast(`${refusal ? `${refusal} — ` : ''}${isFilled ? `Worker${views.length > 1 ? 's' : ''} pour ${names}${how} : la demande est dans le prompt, Entrée pour la lancer${isDirectLaunch ? ` — ${DIRECT_LAUNCH_TOAST}` : ''}` : `Demande à taper : confie ${names} à des workers${how}`}`),
   )
 }
 
@@ -11204,7 +12046,7 @@ const securityReview = async ($: any, id: string) => {
 const launchGroupLinked = ($: any, groupId: string) => delegateGroups($, [groupId])
 
 /** « ↗ xhigh » sur un groupe prêt : le même worker, en xhigh imposé, sans question sur l'effort. */
-const launchGroupLinkedXhigh = ($: any, groupId: string, surface?: string) => delegateGroups($, [groupId], 'xhigh', surface)
+const launchGroupLinkedXhigh = ($: any, groupId: string) => delegateGroups($, [groupId], 'xhigh')
 
 /** « ↗ Fable » sur un groupe prêt : le worker Fable (Fable 5.2 high par son mod), le seul brief Fable, sans question sur l'effort. */
 const launchGroupLinkedFable = ($: any, groupId: string) => delegateGroups($, [groupId], 'fable')
@@ -11304,7 +12146,7 @@ const launchBugLinked = async ($: any) => {
   const text =
     `Lance un diagnostic de bug dans un worker, pour la mission « ${neutralInPrompt(run.title)} » (phase ${phase}), avec un titre qui commence par « ${prefix}Bug · ». ` +
     // Elle reprend la mission (`resume`) : il faut qu'elle lise le même fichier, donc ce dossier, pas un worktree.
-    launchHow({ many: false, isRepo: false, ownFolder: false, title: `${prefix}Bug · <sujet>`, worktree: '', effort: BUG_EFFORT, isOpus: true }) +
+    launchHow({ many: false, isRepo: false, ownFolder: false, title: `${prefix}Bug · <sujet>`, oldHead: legacyHead(run), worktree: '', effort: BUG_EFFORT, isOpus: true }) +
     `Brief de la session : 1) d'abord, appeler l'outil flow de flow-board avec ${resume}, pour reprendre la mission dans la session (dans l'heure : le passage ouvert par mon clic ne vaut qu'une fois) ; ` +
     `2) puis lancer /${await commandFor($, 'diagnosing-bugs')} avec la description du bug ci-dessous : le diagnostic s'affiche en détour de la phase en cours ; ` +
     `3) corriger en suivant le CLAUDE.md du projet (contrôles, revue et commit) et proposer en tâche ce qui reste ouvert ; ` +
@@ -11497,7 +12339,7 @@ const relaunchLinked = async ($: any) => {
   const label = def.items.label.toLowerCase()
   // Une session a pu partir sans que son id soit relevé : la vérifier avant d'en lancer une seconde.
   const check =
-    `D'abord, vérifie qu'aucune session n'a déjà été lancée pour ces ${label} : dans cette discussion (un appel de lancement), puis par ListAgents ou claude agents --json --all (seule forme qui répond hors d'un terminal interactif ; un titre qui commence par « ${linkedPrefix(run)}${def.items.label} · »). ` +
+    `D'abord, vérifie qu'aucune session n'a déjà été lancée pour ces ${label} : dans cette discussion (un appel de lancement), puis par ListAgents ou claude agents --json --all (seule forme qui répond hors d'un terminal interactif ; un titre qui commence par ${withOldTitles(run, `${def.items.label} · `)}). ` +
     `Si tu en trouves une, ne lance rien : dis-le-moi, avec son id, et suis-la comme ci-dessous. Sinon : `
   const text = check + (await itemsRequest($, run, phase, ids))
   await fillRequest($, text, `Worker redemandé pour ${ids.length} ${label} : Entrée pour l'envoyer à Claude`, `Demande à taper : traite les ${label} confiées dans un worker`)
@@ -11528,6 +12370,8 @@ const askNext = async ($: any) => {
 
 const actionsFor = ($: any): Actions => ({
   setTab: async (tab: Tab) => {
+    // Un changement d'onglet referme la question « Écarter cette piste ? », comme un geste d'affichage.
+    closeDropAsk()
     // La fenêtre de la frise repart de « tout » à chaque ouverture de l'onglet Agents.
     await update($, uiAtom, ui => ({ ...ui, tab, ...(tab === 'agents' && ui.tab !== 'agents' ? { agentsWindow: undefined } : {}) }))
     // L'onglet Agents s'ouvre : le rattrapage de la session affichée, l'historique et, la première
@@ -11590,7 +12434,8 @@ const actionsFor = ($: any): Actions => ({
     const litAt = lit?.id === run.id ? lit.auto?.onAt : undefined
     if (!fx) await forgetConfirm($, run.id, here)
     // La mission a bougé entre la lecture et l'écriture : la date gardée suit celle qui a été posée.
-    else if (litAt !== undefined && litAt !== onAt && !(await writeConfirm($, run.id, here, litAt))) await commit($, board => switchOffAuto(board, litAt))
+    // Une seconde date refusée : l'auto s'éteint « écriture de la mission ratée », notifié, avec « t'attend » hors d'un tour.
+    else if (litAt !== undefined && litAt !== onAt && !(await writeConfirm($, run.id, here, litAt))) await afterAutoPause($, await commit($, board => (activeRun(board)?.id === asked ? stopActiveAuto(board, AUTO_STOPS.unwritten, litAt) : null)))
     // Allumé au repos : l'évaluation envoie à Claude la consigne de l'allumage (`sendBrief`), et la fin du tour
     // de ce message fait décider la suite ; pendant un tour, la fin de ce tour le fait.
     if (fx) autoGestureAt = now
@@ -11680,7 +12525,7 @@ const actionsFor = ($: any): Actions => ({
   launchPicks: () => launchPicks($),
   launchAll: () => launchAll($),
   launchGroupLinked: (id: string) => launchGroupLinked($, id),
-  launchGroupLinkedXhigh: (id: string, surface?: string) => launchGroupLinkedXhigh($, id, surface),
+  launchGroupLinkedXhigh: (id: string) => launchGroupLinkedXhigh($, id),
   launchGroupLinkedFable: (id: string) => launchGroupLinkedFable($, id),
   cancelGroupLinked: (id: string) => cancelGroupLinked($, id),
   reviewLinkedGroup: (id: string) => reviewLinkedGroup($, id),
@@ -11756,14 +12601,16 @@ const actionsFor = ($: any): Actions => ({
   cooDo: (d: CooDo) => cooDo($, d),
   // Un geste d'affichage (changer de page, déplier une entrée ou une liste) : l'état d'affichage seul, sans les gardes des
   // gestes du COO (il marche pendant un tour) ; déplier une entrée replie celle qui l'était.
-  cooShow: (d: CooShow) =>
-    update($, uiAtom, ui => ({
+  cooShow: (d: CooShow) => {
+    closeDropAsk()
+    return update($, uiAtom, ui => ({
       ...ui,
       ...(d.page !== undefined ? { cooPage: d.page } : {}),
       ...(d.open !== undefined ? { cooOpen: d.open ?? undefined } : {}),
       ...(d.isAllPending !== undefined ? { cooAllPending: d.isAllPending } : {}),
       ...(d.isLaterOpen !== undefined ? { cooLaterOpen: d.isLaterOpen } : {}),
-    })),
+    }))
+  },
   securityToggle: (to: 'on' | 'off') => securityToggle($, to),
   forceHold: (pair: ForcedPair) => forceHere($, pair),
   cooLeave: () => leaveCooHere($),
@@ -11835,6 +12682,7 @@ const readView = async ($: any): Promise<View> => {
     here: await hereId($),
     autoConfirmedAt: await autoConfirmedHere($, board),
     autoTicked: (await read($, uiAtom)).confirmAuto !== undefined ? tickedBoxes(await autonomyCasesNow($)) : [],
+    isAutoLead: await autoLeadNow($, board),
     relay: await read($, relayAtom),
     agents: await read($, registryAtom),
     workerEffort: board?.delegate ? workerEffortNow : null,
@@ -11847,6 +12695,7 @@ const readView = async ($: any): Promise<View> => {
     history: { entries: await read($, historyAtom), shown: historyShown },
     agentsAlert: await read($, registryAlertAtom),
     security: await securityReviewNow($),
+    nothingToCut: pistesCut.nothingToCut,
     erasing: [...erasingNow].map(([key, title]) => ({ key, title })),
     agentPrices: (await read($, pricesAtom))?.prices ?? null,
     quota: await quotaWindows($),
@@ -11863,22 +12712,22 @@ const readView = async ($: any): Promise<View> => {
 /** Le champ `tidyUp` du relevé de la vue, absent sans compte. */
 const withTidyUp = (t: TidyUp | null): { tidyUp?: TidyUp } => (t === null ? {} : { tidyUp: t })
 
-/** Le relevé que montre la vue Coordination : seulement dans la discussion qui tient le siège du COO, sans mission ici ; le rangement dû (`tidyUpLive`, ou le dernier jugement quand il est plus récent : `tidyUpShown`). */
-const cooView = async ($: any, board: Board): Promise<CooStatement | null> => {
+/** Le relevé que montre la vue Coordination : seulement dans la discussion qui tient le siège du COO, sans mission ici ; le rangement dû (`tidyUpLive`, ou le dernier jugement quand il est plus récent : `tidyUpShown`) ; le mode par défaut relu à chaque rendu, toujours posé (son type l'exige : sans lui, la page « Réglages » n'aurait pas sa section). */
+const cooView = async ($: any, board: Board): Promise<(CooStatement & { defaultMode: DefaultModeState }) | null> => {
   if (board.delegate || activeRun(board)) return null
   const now = await $.clock.now()
   if (seatState(board.coo, await hereId($), now) !== 'mine') return null
   // Le quota de la discussion, montré sous une carte prête en xhigh.
   const quota = quotaText(await quotaWindows($), now)
   const night = nightShown(board, now)
-  return { ...cooStatement(board, { now, ...(await numbersCtx($)), ...(await cooReportedOf($, board)), ...(roadmapNowCache ? { roadmap: roadmapNowCache } : {}), ...(coordNow ? { coordination: coordNow } : {}), forces: id => forcesFor(coordLive, id), deadSince: deadSinceNow, liveness: livenessOf, agents: cooAgentInfoOf, plans: id => planWaitsOf(coordLive, id), plan: cooPlanOf(board), wave: cooWaveOf(board, now), ...(await cardsCtx($)), archiveHeld: await archiveHeldOf($, board), archiveOpen: await archiveOpenOf($, board), relays: relaysLive(), entries: coordLive, reports: cooReportsOf(board, now), delivery: await cooDeliveryOf($, board), decisions: cooDecisionsOf(board), retroPicks: cooRetroPicksOf(board), outside: cooOutsideOf(board), ...(cooWaitlistOf() ? { waitlist: cooWaitlistOf(), pistesTicks } : {}) }), ...withTidyUp(tidyUpShown(await tidyUpLive($, board), boxesNowAt)), ...(quota ? { quota } : {}), ...(cooAutoAsk !== null && board.runs.some(r => r.id === cooAutoAsk) ? { autoAsk: cooAutoAsk } : {}), ...(night ? { night } : nightAsk ? { nightAsk: true as const } : {}), ...(whereAsk ? { whereAsk: true as const } : {}), autonomy: await autonomyView($) }
+  return { ...cooStatement(board, { now, ...(await numbersCtx($)), ...(await cooReportedOf($, board)), ...(roadmapNowCache ? { roadmap: roadmapNowCache } : {}), ...(coordNow ? { coordination: coordNow } : {}), forces: id => forcesFor(coordLive, id), deadSince: deadSinceNow, liveness: livenessOf, agents: cooAgentInfoOf, plans: id => planWaitsOf(coordLive, id), plan: cooPlanOf(board), wave: cooWaveOf(board, now), ...(await cardsCtx($)), archiveHeld: await archiveHeldOf($, board), archiveOpen: await archiveOpenOf($, board), relays: relaysLive(), entries: coordLive, reports: cooReportsOf(board, now), delivery: await cooDeliveryOf($, board), decisions: cooDecisionsOf(board), retroPicks: cooRetroPicksOf(board), outside: cooOutsideOf(board), ...(cooWaitlistOf() ? { waitlist: cooWaitlistOf(), pistesTicks, ...(dropAskOf() ? { pisteDropAsk: dropAskOf()! } : {}) } : {}), ...(cooPluginPistesOf() ? { pluginPistes: cooPluginPistesOf() } : {}) }), ...withTidyUp(tidyUpShown(await tidyUpLive($, board), boxesNowAt)), ...(quota ? { quota } : {}), ...(cooAutoAsk !== null && board.runs.some(r => r.id === cooAutoAsk) ? { autoAsk: cooAutoAsk } : {}), ...(night ? { night } : nightAsk ? { nightAsk: true as const } : {}), ...(whereAsk ? { whereAsk: true as const } : {}), autonomy: await autonomyView($), defaultMode: await defaultModeNow($) }
 }
 
 
 /**
  * Le relevé d'état que lit le Claude du COO, recalculé à chaque tour : la tâche de rangement due en tête (`headedNow`,
  * qui la note pour le jugement de fin de tour, oublie les remises plus dues, et lève les remises après un message tapé
- * par la personne), missions, attentes, effort actif, `BRIEF.md`.
+ * par la personne), missions, attentes, effort actif, `BRIEF.md`, l'état du mode par défaut des missions (relu ici, jamais gardé).
  * `isPerson` : un message de la personne, le seul qui porte le résumé de la nuit. `isModTurn` : un tour envoyé par un mod
  * (le pas à pas d'un clic) ; lui, comme tout tour pendant une livraison, n'a pas de tâche en tête.
  */
@@ -11921,12 +12770,14 @@ const cooStatementFor = async ($: any, board: Board, isPerson = false, isModTurn
   const { setAside, toGlean, isRead, ...aside } = await cooSetAsideCtx($, board)
   const toClose = await cooToCloseList($, board)
   const delivery = await cooDeliveryOf($, board)
+  // Le mode par défaut relu à l'instant, son état seul : le relevé dit ce qu'il fait au bouton en tête des cartes.
+  const defaultMode: DefaultModeState = await defaultModeNow($)
   // Un autre siège depuis la mémoire (une autre discussion l'a pris entre-temps) : elle repart à vide. Un message tapé par
   // la personne : sa réponse attendue a pu arriver, les choses remises reviennent en tête.
   holdSeat(`${board.coo?.by}@${board.coo?.at}`)
   if (isPerson) liftPostponed()
   // La tâche de rangement due sans attendre, en tête (`headedNow`, notée pour la fin du tour) ; les boîtes n'attendent pas de livraison tant que la livraison ne les prend pas.
-  const said = statementText(headedNow(cooStatement(board, { ...(night ? { night } : {}), ...(morning ? { morning } : {}), now: await $.clock.now(), ...(await cooReportedOf($, board)), ...(archive !== undefined ? { archive } : {}), ...(await numbersCtx($)), ...(await cardsCtx($)), archiveHeld: await archiveHeldOf($, board), archiveOpen: await archiveOpenOf($, board), askMatt: await askMattPath($), plans: id => planWaitsOf(coordLive, id), plan: cooPlanOf(board), wave: cooWaveOf(board, await $.clock.now()), effort: (await sessionEffort($)) ?? null, hasBrief, roadmap, ...(coordNow ? { coordination: coordNow } : {}), forces: id => forcesFor(coordLive, id), deadSince: deadSinceNow, liveness: livenessOf, taken: id => { const r = board.runs.find(x => x.id === id); return new Set(takenFor(coordLive, id, r ? retroItems(r) : undefined).keys()) }, relays: relaysLive(), entries: coordLive, reports: cooReportsOf(board, await $.clock.now()), delivery, decisions: cooDecisionsOf(board, true), retroPicks: cooRetroPicksOf(board), outside: cooOutsideOf(board), ...(waitlist || finished.length > 0 ? { waitlist: { ...(waitlist ?? { state: 'absent' as const, pistes: [], refused: [], boxesUnread: [] }), ...(finished.length > 0 ? { finished } : {}) }, pistesTicks } : {}), ...aside, unmarked: await cooUnmarkedText($, board) }), { boxes: setAside, isBoxesNow: await isBoxesNowOf($), toClose: toClose ?? [], toGlean }, board.root, isRead && toClose !== null, await $.clock.now(), isModTurn || delivery !== undefined).statement)
+  const said = statementText(headedNow({ ...cooStatement(board, { ...(night ? { night } : {}), ...(morning ? { morning } : {}), now: await $.clock.now(), ...(await cooReportedOf($, board)), ...(archive !== undefined ? { archive } : {}), ...(await numbersCtx($)), ...(await cardsCtx($)), archiveHeld: await archiveHeldOf($, board), archiveOpen: await archiveOpenOf($, board), askMatt: await askMattPath($), plans: id => planWaitsOf(coordLive, id), plan: cooPlanOf(board), wave: cooWaveOf(board, await $.clock.now()), effort: (await sessionEffort($)) ?? null, hasBrief, roadmap, ...(coordNow ? { coordination: coordNow } : {}), forces: id => forcesFor(coordLive, id), deadSince: deadSinceNow, liveness: livenessOf, taken: id => { const r = board.runs.find(x => x.id === id); return new Set(takenFor(coordLive, id, r ? retroItems(r) : undefined).keys()) }, relays: relaysLive(), entries: coordLive, reports: cooReportsOf(board, await $.clock.now()), delivery, decisions: cooDecisionsOf(board, true), retroPicks: cooRetroPicksOf(board), outside: cooOutsideOf(board), ...(waitlist || finished.length > 0 ? { waitlist: { ...(waitlist ?? { state: 'absent' as const, pistes: [], refused: [], boxesUnread: [] }), ...(finished.length > 0 ? { finished } : {}), retroSkill: await retroSkillPath($) }, pistesTicks } : {}), ...aside, unmarked: await cooUnmarkedText($, board), ...(cooPluginPistesOf() ? { pluginPistes: cooPluginPistesOf() } : {}) }), defaultMode }, { boxes: setAside, isBoxesNow: await isBoxesNowOf($), toClose: toClose ?? [], toGlean }, board.root, isRead && toClose !== null, await $.clock.now(), isModTurn || delivery !== undefined).statement)
   await dropFinishedLines(board.root, $, finished)
   return said
 }
@@ -11978,6 +12829,7 @@ const tick = async ($: any) => {
       await quietly(() => declareTaken($, fresh))
       await quietly(() => pruneOwnBox($, fresh))
       await quietly(() => prunePisteBox($, fresh))
+      if (!fresh.delegate) await quietly(async () => prunePluginBox($, fresh.root, await hereId($)))
       await quietly(() => watchPistesMission($, fresh))
       await quietly(() => liftNamedTickets($, fresh))
     }
@@ -12129,7 +12981,7 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
   if (input.pistes !== undefined && input.pistes !== null) {
     const others = Object.keys(input).filter(k => k !== 'pistes' && k !== 'tool' && input[k] !== undefined && input[k] !== null)
     const ignored = others.length > 0 ? ` The rest of this call was not read (${others.slice(0, 8).map(k => neutralInPrompt(clip(k, 30))).join(', ')}): "pistes" goes alone in its call.` : ''
-    return { result: `${found}${found === '' ? '' : ' '}${await pistesCall($, input.pistes)}${ignored}${unknownTail}` }
+    return { result: `${found}${found === '' ? '' : ' '}${await pistesCall($, input.pistes, e.agentId !== undefined)}${ignored}${unknownTail}` }
   }
   if (input.coordinate !== null && typeof input.coordinate === 'object' && !Array.isArray(input.coordinate)) {
     const others = Object.keys(input).filter(k => k !== 'coordinate' && k !== 'tool' && input[k] !== undefined && input[k] !== null)
@@ -12306,7 +13158,7 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
     const autonomy = hasSettingChoice(input) ? await autonomyCasesNow($) : null
     // La marque du dépôt posée avant le reste de l'appel : la fermeture que la réponse décrit la compte déjà.
     const deposited = deposit ? withDeposit(value, deposit, now) : null
-    const out = applyReport(deposited ?? value, input, now, { hasPullRequests: (await read($, syncAtom)).isGitHub !== false, isVersionSet: (await read($, syncAtom)).isVersionSet, delegateTitle, fableFirst, relay, seenReports, seenClosings, isRepo, security, autonomy, isNamed, isRelayWhole: relayGaps.count === 0, managerReach, workerVerdicts, holds: { list: b => holdsHere(b), isPlanUnread: isPlanUnreadHere(deposited ?? value) }, relayDir: relayDirOpt($).relayDir ?? null, facts })
+    const out = applyReport(deposited ?? value, input, now, { hasPullRequests: (await read($, syncAtom)).isGitHub !== false, isVersionSet: (await read($, syncAtom)).isVersionSet, nothingToCut: pistesCut.nothingToCut, delegateTitle, fableFirst, relay, seenReports, seenClosings, isRepo, security, autonomy, isNamed, isRelayWhole: relayGaps.count === 0, managerReach, workerVerdicts, holds: { list: b => holdsHere(b), isPlanUnread: isPlanUnreadHere(deposited ?? value), isWoken: e.agentId === undefined && !value.delegate && dayWakeHeard.is, isLifted: dayWakeHeard.isLifted }, relayDir: relayDirOpt($).relayDir ?? null, facts })
     text = out.text
     closingShown = out.closingShown
     const shown = activeRun(out.board)
@@ -12534,6 +13386,8 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
   if (closureText !== '') text = `${text} · ${closureText}`
   // Au fil principal du manager seulement : un spécialiste ne consomme jamais ces avertissements.
   if (e.agentId === undefined && !(await read($, boardAtom))?.delegate) text += takePistesWarnings() + takeDayWakeNotes()
+  // Le réveil reçu, dit par cette réponse : oublié (l'appel suivant ne le répète pas).
+  if (e.agentId === undefined && (text.includes(DAY_WOKEN_TEXT) || text.includes(DAY_LIFTED_TEXT))) dayWakeHeard.is = false
   // L'étape « attente » d'une rétro qui commence : la liste d'attente relue, au fil principal seulement.
   if (shownRun && shown && input.step === 'attente' && currentPhase(shownRun).steps.find(s => s.status === 'active')?.id === 'attente') text += await attenteText($, shown, shownRun)
   // Un groupe lancé hors de la demande : dit une fois par session lancée, à Claude seulement (fil principal du manager).
@@ -12547,6 +13401,8 @@ const flowCall = async ($: any, e: ToolCallInput, isDelegateCall: boolean, isMai
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    // Une fin de la discussion arrêtée en route (une écriture qui lève) ne retient plus la pause de la relance en file.
+    isRelaunchEnding = false
     // Le titre relevé par les hooks se relève de nouveau dans cette discussion : remis à zéro avant toute attente, pour
     // ne pas effacer celui qu'un SessionStart classique arrivé pendant ce démarrage a déjà porté.
     hookTitle = undefined
@@ -12555,6 +13411,8 @@ export const register: Register = on => {
     await quietly(() => loadArchiveConsent($))
     // Les chemins des références et du script de fermeture, cités dès la première réponse de l'outil.
     noteReferences($)
+    // Le texte du script de lancement, lu une fois par chargement : l'approbation de sa commande le recompare.
+    await quietly(() => noteLaunchScript($))
     await quietly(() => $.command.register({
       name: 'flow',
       description: 'Tableau de bord du workflow mattpocock : /flow [activity | history | commands | hide | show | pause | done | reset | rename <titre> | archive on|off]',
@@ -12630,6 +13488,8 @@ export const register: Register = on => {
   // L'outil de Claude : toujours dans la liste (pas derrière ToolSearch) et sans demande d'accord.
   on('tool.describe', { tool: TOOL }, async ($, e, next) => ({ ...(await next(e)), isDeferred: false }))
   on('tool.check', { tool: TOOL }, () => ({ decision: 'allow' as const }))
+  // La commande du script de lancement d'un envoi qui attend sa session, et rien d'autre (`approbation.ts`).
+  on('tool.check', { tool: 'Bash' }, async ($, e, next) => approveLaunch($, e, next, { board: () => read($, boardAtom), stored: async () => peekMissions($, ((await read($, boardAtom)) as Board | null)?.root), here: () => hereId($) }))
 
   on('tool.call', { tool: TOOL }, async ($, e) => {
     // La marque « worker Fable » : seulement du premier appel `delegate` du processus qui écrit sa délégation, au fil
@@ -12702,6 +13562,9 @@ export const register: Register = on => {
     if (e.skill === NIGHT_SKILL) return result
     const id = skillIdOf(e.skill)
     if (!id) return result
+    // La commande d'une étape de livraison envoyée ici est entrée : un rejet qui viendrait ensuite (un Stop) ne la rend
+    // pas échouée (`failRefusedStep`). Reconnue en mémoire, sans relire l'état.
+    if (stepPending !== null && DELIVERY_COMMAND[stepPending.key] === id) stepEntered = stepPending
     // Un skill de départ d'une mission dans la discussion du COO : rien ne s'ouvre, et Claude le lit.
     const cooBoard: Board | null = await read($, boardAtom)
     if (SKILLS[id]?.role === 'flow' && cooBoard && !cooBoard.delegate && isCooDiscussion(cooBoard, await $.clock.now())) {
@@ -12853,6 +13716,11 @@ export const register: Register = on => {
         ? async (ev: any) => {
             const ran = await next(ev)
             await quietly(() => noteLinkedLaunches($, e, ran))
+            // Chez le COO, l'id d'app de la discussion qu'ouvre le lancement d'une carte, gardé sur la carte (appel réussi du fil
+            // principal ; un appel d'un spécialiste, ou en erreur, qui a peut-être ouvert une discussion, met le lancement en
+            // doute ; un appel refusé n'a pas tourné).
+            // Un appel refusé ou interrompu par la personne n'a ouvert aucune discussion : il ne met pas le lancement en doute.
+            if (e.tool === START_SESSION && ran && ran.deny === undefined && !(ran.isError === true && CANCELLED.test(String(ran.text ?? ran.result ?? '')))) await quietly(() => noteLaunchApp($, (e as { prompt?: unknown }).prompt, ran.result ?? ran.text, e.agentId === undefined, ran.isError === true))
             return ran
           }
         : next
@@ -13156,6 +14024,15 @@ export const register: Register = on => {
     // Après un /clear, la discussion a un nouvel id : le mode auto le relit.
     hereCache = null
     // La demande du siège du COO passe au nouvel id : le siège, tenu par l'ancien, se reprend par « ↻ Reprendre ici ».
+    // Un /resume vers une autre conversation, dans ce même processus : la demande du siège de l'ancienne ne vaut pas ici
+    // (elle reste gardée à son id) ; celle du nouvel id se relit (`restoreCooHere`).
+    if ((e as { source?: unknown }).source === 'resume') {
+      const here = await hereId($)
+      const before: Board | null = await read($, boardAtom)
+      if (before?.cooHere !== undefined && before.cooHere !== here) await quietly(() => commit($, b => (b.cooHere === undefined || b.cooHere === here ? null : { board: (({ cooHere: _gone, ...rest }) => rest)(b) as Board, fx: noFx() })))
+      // Revenue plus tard à une discussion déjà vue dans ce processus : sa demande du siège se relit.
+      cooHereChecked.delete(here)
+    }
     if ((e as { source?: unknown }).source === 'clear') {
       const here = await hereId($)
       const before: Board | null = await read($, boardAtom)
@@ -13173,6 +14050,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return next(e)
     // Avant toute attente : un clic pendant les écritures qui suivent ne part pas (`sendMarkedAsk`).
     noteTurnStarting()
+    mainTurnStarts += 1
     promptEntered(null)
     // Fin de l'attente d'une tâche de fond, s'il y en avait une.
     const at = await $.clock.now()
@@ -13403,6 +14281,14 @@ export const register: Register = on => {
     const kind = e.origin.kind
     // Un message d'une autre session (pas le rapport d'un spécialiste) : un repère sur le manager.
     if ((kind === 'peer' && !e.text.trimStart().startsWith('<agent-message')) || kind === 'peer-send-message') await markLane($, MAIN, { k: 'msg', at: await $.clock.now() })
+    // Le message de réveil de jour d'une autre session (envoyé par son mod, ou par Claude en repli), au fil principal
+    // hors worker : la prochaine réponse de l'outil le dira (jamais le rapport d'un spécialiste qui le citerait) ; le
+    // second texte (ce qui la retenait est levé) se dit à part.
+    const heard = e.text.includes(DAY_LIFT_TEXT) ? 'lifted' : e.text.includes(DAY_WAKE_TEXT) ? 'finished' : null
+    if (heard !== null && ((kind === 'peer' && !e.text.trimStart().startsWith('<agent-message')) || kind === 'peer-send-message') && !(await read($, boardAtom))?.delegate) {
+      dayWakeHeard.is = true
+      dayWakeHeard.isLifted = heard === 'lifted'
+    }
     // Le retour d'un spécialiste au fil principal : sur la piste de son lanceur.
     const returned = kind === 'peer' || kind === 'task-notification' ? returnedAgentOf(e.text) : null
     const launcher = returned !== null ? await launcherOf($, returned) : null
@@ -13421,6 +14307,10 @@ export const register: Register = on => {
     if (e.command?.name === NIGHT_SKILL && isTypedOrigin(e.origin)) nightArm = { phase: 'submitted' }
     else if (isPersonOrigin(e.origin)) {
       nightArm = null
+      // Le siège du COO d'avant un redémarrage, retrouvé avant l'arrêt : sinon le premier message d'une discussion relancée
+      // ne l'arrêterait pas.
+      await quietly(() => restoreCooHere($))
+      await quietly(() => retakeOwnSeat($))
       if ((await read($, boardAtom))?.cooHere !== undefined) {
         // Un arrêt raté reste dû : la surveillance ne vaut plus ici (relevé, réveil), et la relecture le refait.
         const out = await stopNight($, 'person').catch(() => 'failed' as const)
@@ -13435,19 +14325,36 @@ export const register: Register = on => {
     }
     // Le siège du COO d'avant un redémarrage, retrouvé avant la note : la règle du COO en dépend.
     await quietly(() => restoreCooHere($))
+    await quietly(() => retakeOwnSeat($))
     // Chaque tour du fil principal (message, notification, message d'une autre discussion, tour de `/flow-board:coo`),
     // pas seulement un message tapé. Ce qui part vraiment, quand le mod envoie autre chose que le réglage de la
     // session : une note au contexte ; quand plus rien n'est imposé après une note, celle du retour au réglage.
     const told = await sentNoteHere($).catch(() => ({ note: null, reset: null, isUnknown: true as const }))
     const sentNow = told.isUnknown ? null : (told.note ?? (lastSentNote !== null ? told.reset : null))
     if (!told.isUnknown) lastSentNote = told.note
-    const withNote = <T extends { context?: readonly string[] }>(ev: T): T => (sentNow === null ? ev : ({ ...ev, context: [...(ev.context ?? []), sentNow] } as T))
+    // Les consignes de repli d'un réveil de jour encore en attente : au contexte de ce tour du fil principal, une fois
+    // (jamais dans un worker, ni au tour d'une commande : ce qu'un contexte joint à une commande atteint n'est pas mesuré,
+    // elles attendent alors le tour suivant ou l'appel de l'outil). Prises au moment où le tour part, et remises en
+    // attente quand le moteur ne le prend pas (`drop`) ou que son passage lève : jamais perdues en silence.
+    const mayTakeNotes = e.command === undefined && !(await read($, boardAtom))?.delegate
+    const pass = async (ev: typeof e) => {
+      const taken = mayTakeNotes ? takeDayWakeNoteList() : []
+      const joined = [...(sentNow === null ? [] : [sentNow]), ...taken.map(n => n.text)]
+      try {
+        const ran = await next(joined.length === 0 ? ev : { ...ev, context: [...(ev.context ?? []), ...joined] })
+        if (ran?.drop !== undefined) for (const n of taken) pushDayWakeNote(n)
+        return ran
+      } catch (err) {
+        for (const n of taken) pushDayWakeNote(n)
+        throw err
+      }
+    }
     // Dans une discussion qui a demandé le siège du COO, chaque message de la personne dit à Claude s'il le
     // tient encore, relu du fichier juste avant.
     // Le tour de `/flow-board:coo` : sa reprise armée si « ↻ Reprendre ici » l'a lancé ; son chargement dit le siège lui-même.
     if (e.command?.name === COO_SKILL) {
       isRetakeArmed = e.command.args.trim() === RETAKE_ARG
-      return next(withNote(e))
+      return pass(e)
     }
     const asked: Board | null = await read($, boardAtom)
     if (asked?.cooHere !== undefined) {
@@ -13457,7 +14364,7 @@ export const register: Register = on => {
       // Au titulaire, le relevé d'état suit la ligne du siège : il ne parle de l'état qu'à partir de lui.
       const isHeld = isRead && fresh !== null && seatState(fresh.coo, await hereId($), await $.clock.now()) === 'mine'
       const statement = isHeld && fresh && note !== null ? await cooStatementFor($, fresh, isPersonOrigin(e.origin), (e.origin as { kind?: unknown } | undefined)?.kind === 'plugin' && !isPersonOrigin(e.origin)) : null
-      if (note !== null) return next(withNote({ ...e, context: [...(e.context ?? []), note, ...(statement !== null ? [statement] : [])] }))
+      if (note !== null) return pass({ ...e, context: [...(e.context ?? []), note, ...(statement !== null ? [statement] : [])] })
     }
     // Dans un worker, sa référence pas encore lue depuis ce démarrage, ce rechargement ou ce /clear, ou pour cette
     // délégation (une autre mission ou un autre groupe a sa propre entrée de relais) : un ListAgents la donne.
@@ -13469,7 +14376,7 @@ export const register: Register = on => {
     }
     if (asked?.delegate && !workerRefSeen && workerRefAsks < WORKER_REF_ASKS) {
       workerRefAsks += 1
-      return next(withNote({ ...e, context: [...(e.context ?? []), WORKER_REF_ASK] }))
+      return pass({ ...e, context: [...(e.context ?? []), WORKER_REF_ASK] })
     }
     // La mission portée ici avec des groupes confiés, sa référence pas encore envoyée depuis ce démarrage ou cette
     // reprise : Claude la relit et l'envoie. Jugé sur le fichier des missions relu : une mission reprise ailleurs
@@ -13477,9 +14384,9 @@ export const register: Register = on => {
     if (mainRefAsk(asked, asked?.session ?? '', mainRefWritten)) {
       const fresh: Board | null = (await pullOk($)) ? await read($, boardAtom) : null
       const askedRun = mainRefAsk(fresh, fresh?.session ?? '', mainRefWritten)
-      if (askedRun) return next(withNote({ ...e, context: [...(e.context ?? []), mainRefAskText(askedRun)] }))
+      if (askedRun) return pass({ ...e, context: [...(e.context ?? []), mainRefAskText(askedRun)] })
     }
-    return next(withNote(e))
+    return pass(e)
   })
 
   on('session.end', async ($, e, next) => {
@@ -13491,9 +14398,11 @@ export const register: Register = on => {
     // revenu à sa discussion n'en a aucun ; un effacement de la preuve encore à refaire reste.
     relaunchGen += 1
     relaunchEndGen += 1
+    isRelaunchEnding = true
     await quietly(() => update($, relaunchAtom, v => (v?.kind === 'due' ? { kind: 'none' as const } : v)))
-    // Une pause de la relance pas encore dite ne se dit plus (la discussion qu'elle concernait s'arrête).
-    await quietly(() => update($, relaunchNoticeAtom, n => (n?.state === 'pending' ? null : n)))
+    // Après un /clear, une pause de la relance pas encore dite ne se dit plus (la discussion qu'elle concernait est
+    // vidée) ; à une vraie fin, elle se juge après la relecture du fichier des missions (`relaunchPauseAtEnd`).
+    if (e.reason === 'clear') await quietly(() => update($, relaunchNoticeAtom, n => (n?.state === 'pending' ? null : n)))
     // Les effacements de preuve encore à refaire, avant que la fin renomme une pause (la date du clic d'une pause « plus
     // rien ne peut avancer sans toi » ne doit jamais prouver sa relance).
     await quietly(() => retryErases($))
@@ -13516,24 +14425,49 @@ export const register: Register = on => {
         }
       })
     }
-    // La fin ou le vidage de la discussion du COO arrête sa surveillance de nuit, avant que le siège soit libéré.
+    // La fin ou le vidage de la discussion du COO arrête sa surveillance de nuit ; le siège, lui, reste à la discussion.
     nightArm = null
-    if ((await read($, boardAtom))?.cooHere !== undefined) await quietly(() => stopNight($, e.reason === 'clear' ? 'clear' : 'closed'))
+    // Un arrêt qui n'a pas pu s'écrire à la fin (pas à un /clear, dont le nouvel id ne tient pas le siège) est gardé par
+    // discussion : sa relance le refait avant de rafraîchir le siège (`isNightStopDue`).
+    if ((await read($, boardAtom))?.cooHere !== undefined) {
+      const stopped = await stopNight($, e.reason === 'clear' ? 'clear' : 'closed').catch(() => 'failed' as const)
+      if (!isNightStopDone(stopped) && e.reason !== 'clear') {
+        const ended = await freshHereId($)
+        nightStopChecked.delete(ended)
+        nightHold = true
+        await quietly(async () => $.store.set(nightStopDueKey(ended), true))
+        // Seconde barrière, comme l'était la libération du siège : une prise neuve au même id rend la surveillance
+        // invalide chez toutes les missions dès maintenant, sans attendre 10 minutes de silence.
+        await quietly(() => writeSeat($, 'renew'))
+      }
+    }
     let notices: string[] = []
+    // La pause de la relance encore en file que cette fin dira, une fois écrite par sa sauvegarde (`relaunchPauseAtEnd`).
+    let pause = null as { mark: EndMark; text: string } | null
     // Une vraie fin (pas un /clear) éteint l'auto de la mission ; elle reste active au nom de cette discussion, qui la retrouve relancée sous son id.
     if (e.reason !== 'clear') {
-      // La fin de la discussion du COO libère son siège (relu d'abord : rien s'il est déjà ailleurs).
-      // Un /clear le garde : le nouvel id le voit tenu et propose « ↻ Reprendre ici ».
-      if ((await read($, boardAtom))?.cooHere !== undefined) await quietly(() => writeSeat($, 'release'))
+      // Le siège du COO n'est pas libéré : relancée sous son id, la discussion le tient encore ; une autre ne le
+      // prend que par « ↻ Reprendre ici ». Un /clear le laisse à l'ancien id (le nouveau propose « ↻ Reprendre ici »).
       await quietly(() => relaySignal($, { kind: 'end' }))
       // Une fin vient d'être posée : un tour suivant (session relancée dans ce processus) la retirera de nouveau.
       isRevived = false
       const now = await $.clock.now()
+      // Le fichier des missions relu (sans y écrire, sauf un versement de l'ancien `$.store` encore dû), juste avant
+      // de garer la mission : reprise ailleurs (l'app pendant que le terminal se ferme, une autre discussion), cette fin
+      // ne la touche pas ; illisible, comme avant.
+      const reread = await rereadStored($)
+      // Une pause de la relance encore en file (le fichier ne s'était pas relu depuis) se dit à cette fin, une fois,
+      // quand la relecture a réussi et montre la mission tenue ici, en pause ; sinon (ou si son jugement lève) elle
+      // s'efface, comme avant. Avant `parkActive`, qui retire la mission de la discussion.
+      await quietly(async () => {
+        pause = await relaunchPauseAtEnd($, reread)
+      })
+      await quietly(() => update($, relaunchNoticeAtom, n => (n?.state === 'pending' ? null : n)))
       // Rejouée si l'état a bougé entre la lecture et l'écriture (une relecture du stockage) : sinon l'« éteint à »
       // de l'auto, ou la clôture d'une mission finie, se perdraient.
       for (let attempt = 0; attempt < 5; attempt++) {
         const { value, version } = await $.state.get(BOARD_REF)
-        const parked = value ? parkActive(value, now) : null
+        const parked = value ? parkActive(value, now, { stored: reread }) : null
         if (!parked) break
         if ((await $.state.set(BOARD_REF, parked.board, { ifVersion: version })).isSet) {
           notices = autoNotices(value!, parked.board)
@@ -13544,7 +14478,35 @@ export const register: Register = on => {
         }
       }
     }
-    await saveNow($)
+    let isSaved = false
+    // Une sauvegarde différée armée pendant la fin (une écriture de la fin, une relecture des 5 s) ne survit pas à la dernière.
+    saveTimer?.cancel()
+    const said = { isSaid: false }
+    try {
+      isSaved = await saveNow($, pause?.mark ?? null, said)
+    } catch (err) {
+      // Une sauvegarde qui lève arrête la fin comme avant ; seules les « à rouvrir » en attente partent d'abord.
+      if (e.reason !== 'clear') await quietly(() => notifyAll($, takeDayWakeNoteList().map(n => reopenNotice(n.title))))
+      throw err
+    }
+    // La pause de la relance encore en file, seulement une fois son signal écrit dans le fichier par cette sauvegarde, sur
+    // la copie qu'il garde (pas close, reprise ni supprimée entre-temps), et jamais deux fois le même texte : la
+    // notification propre de la fin et elle se comparent.
+    if (pause !== null && said.isSaid && !notices.includes(pause.text)) notices = [...notices, pause.text]
+    // Une vraie fin dont la dernière écriture a tenu : les réveils encore dus (une écriture ratée plus tôt, ou dans cette
+    // fin) se retentent une dernière fois, la fin de leur unité étant maintenant dans le fichier ; ils disparaissent sinon avec le processus.
+    if (e.reason !== 'clear' && isSaved && dayWakesDue.size > 0) {
+      // Les avis de l'auto d'abord, à leur place d'avant : la reprise prend du temps sur la borne de la fin.
+      await notifyAll($, notices)
+      notices = []
+      await quietly(async () => {
+        const { value } = await $.state.get(BOARD_REF)
+        if (value) await wakeWaiting($, value, value)
+      })
+    }
+    // Une vraie fin : les consignes de repli d'un réveil de jour encore en attente (nées dans cette fin comprises) n'ont
+    // plus de tour pour sortir ; le mod lève lui-même leur notification « à rouvrir », au titre relu au réveil.
+    if (e.reason !== 'clear') notices = [...notices, ...takeDayWakeNoteList().map(n => reopenNotice(n.title))]
     // Après la dernière sauvegarde, que l'« éteint à » soit écrit avant : la discussion se ferme, la
     // notification peut ne plus trouver de terminal, et elle ne bloque rien.
     await notifyAll($, notices)
@@ -13559,6 +14521,7 @@ export const register: Register = on => {
     await update($, linkedAtom, () => [])
     otherHeads.clear()
     otherRegistries.clear()
+    isRelaunchEnding = false
     return next(e)
   })
 

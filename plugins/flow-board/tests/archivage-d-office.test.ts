@@ -29,7 +29,8 @@ test('l’accord donné d’avance est cité en nommant la session : Claude arch
       const text = closingProcedure({ hasReport: true, run, target, isRepo, session: 'local_ab12' })
       expect(text).toContain('tu as mon accord pour l’archiver')
       expect(text).toContain('/flow archive on, le 2026-11-02')
-      expect(text).toContain('il vaut pour la session dont le titre commence par « Boutique > Groupe A · »')
+      // Une session lancée avant « · » porte l'ancien titre : l'accord la nomme aussi.
+      expect(text).toContain("il vaut pour la session dont le titre commence par « Boutique · Groupe A · » (ancien titre : « Boutique > Groupe A · », « › » ou « ' » pour « > »)")
       expect(text).toContain('ne me le redemande pas')
     }
   } finally {

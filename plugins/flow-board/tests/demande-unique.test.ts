@@ -126,10 +126,10 @@ test('le oui hors du tour du oui : la fin du tour, un tour du mod ou un spécial
   await typed($, 'bonjour')
   await endTurn($)
   await typed($, 'oui')
-  // Un spécialiste, même dans ce tour : le contrôle ne rend pas les discussions sans marque.
+  // Un spécialiste, même dans ce tour : ni le oui ni le contrôle ne lui sont permis.
   expect(await call($, { unmarked: 'yes' }, 'a-specialiste')).toContain('Refused')
   expect(await call($, { unmarked: 'yes' })).toContain('Recorded')
-  expect(await call($, { toClose: [UUID] }, 'a-specialiste')).toContain('none of these')
+  expect(await call($, { toClose: [UUID] }, 'a-specialiste')).toContain('only by the COO discussion itself, never by a specialist')
   await endTurn($)
   // Le tour fini : plus rien.
   expect(await call($, { toClose: [UUID] })).toContain('none of these')

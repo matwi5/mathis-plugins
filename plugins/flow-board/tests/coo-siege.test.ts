@@ -3,7 +3,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { emptyBoard, mergeBoards } from '../hooks/model.ts'
-import { SEAT_STALE_MS, mergeSeat, seatHolder } from '../hooks/seat.ts'
+import { mergeSeat, seatHolder } from '../hooks/seat.ts'
 import type { Board, CooSeat } from '../types'
 import { settle } from './horloge.ts'
 
@@ -150,7 +150,9 @@ test('un rafraîchissement ou une libération de l’ancien titulaire ne touche 
   expect(mergeSeat(mergeSeat(live, releasedOld), releasedOld)).toEqual(mergeSeat(live, releasedOld))
   // Un siège mal formé (relu d'un fichier écrit ailleurs) ne s'applique jamais.
   expect(mergeSeat({ by: '../x', at: 9_000, seenAt: 9_000 }, live)).toEqual(live)
-  expect(seatHolder(live, 7_000 + SEAT_STALE_MS + 1)).toBeNull()
+  // Une libération (posée par une version d'avant) rend le siège libre ; un silence, jamais.
+  expect(seatHolder(mergeSeat(live, releasedOld), 7_000)).toBeNull()
+  expect(seatHolder(live, 7_000 + 365 * 24 * 3_600_000)).toBe('session-A')
 })
 
 // ─── Le mod ───────────────────────────────────────────────────────────────
@@ -181,7 +183,7 @@ test('un siège tenu ailleurs ne se prend pas seul : « ↻ Reprendre ici » le 
   seatOfB(w, { by: 'session-B', at: 100_990_000, seenAt: 100_999_000 })
   await start($)
   const text = await openCoo($, clock)
-  expect(text).toMatch(/held by another live discussion/)
+  expect(text).toMatch(/held by another discussion/)
   expect(stored(w).coo?.by).toBe('session-B')
   for (const surface of SURFACES) {
     const ui = await band($, surface)
@@ -201,13 +203,25 @@ test('un siège tenu ailleurs ne se prend pas seul : « ↻ Reprendre ici » le 
   expect(seatHolder(stored(w).coo, 101_010_000)).toBe('session-A')
 })
 
-test('un siège abandonné depuis plus de 30 minutes se prend sans « Reprendre ici »', { timeoutMs: 15000 }, async ($, on) => {
+test('le siège d’une discussion muette depuis des heures ne se prend pas seul : « ↻ Reprendre ici » le prend', { timeoutMs: 15000 }, async ($, on) => {
   const now = 102_000_000
   const clock = mock.clock(on, { now })
   const w = world(on)
-  seatOfB(w, { by: 'session-B', at: now - SEAT_STALE_MS - 120_000, seenAt: now - SEAT_STALE_MS - 60_000 })
+  seatOfB(w, { by: 'session-B', at: now - 5 * 3_600_000, seenAt: now - 4 * 3_600_000 })
   await start($)
-  expect(await openCoo($, clock)).toMatch(/held by this discussion/)
+  expect(await openCoo($, clock)).toMatch(/held by another discussion/)
+  expect(stored(w).coo?.by).toBe('session-B')
+  expect(await retakeTurn($, clock)).toMatch(/held by this discussion/)
+  expect(stored(w).coo?.by).toBe('session-A')
+})
+
+test('un siège libéré par une autre discussion se prend à l’ouverture', { timeoutMs: 15000 }, async ($, on) => {
+  const now = 102_500_000
+  const clock = mock.clock(on, { now })
+  const w = world(on)
+  seatOfB(w, { by: 'session-B', at: now - 600_000, seenAt: now - 60_000, releasedAt: now - 60_000 })
+  await start($)
+  expect(await openCoo($, clock)).toMatch(/COO seat: held by this discussion/)
   await settle(clock, 1)
   expect(stored(w).coo?.by).toBe('session-A')
 })
@@ -277,7 +291,7 @@ test('un siège daté loin dans le futur est ramené à maintenant, jamais effac
   const w = world(on)
   seatOfB(w, { by: 'session-B', at: 104_700_000 + 2 * 3_600_000, seenAt: 104_700_000 + 2 * 3_600_000 })
   await start($)
-  expect(await openCoo($, clock)).toMatch(/held by another live discussion/)
+  expect(await openCoo($, clock)).toMatch(/held by another discussion/)
   expect(stored(w).coo?.by).toBe('session-B')
   expect(await retakeTurn($, clock)).toMatch(/held by this discussion/)
   expect(stored(w).coo?.by).toBe('session-A')
@@ -386,6 +400,57 @@ test('après un redémarrage (--continue), une discussion qui tenait le siège e
   expect(w.sent.at(-1)?.context?.some(c => /NOT held by this discussion/.test(c))).toBe(true)
 })
 
+test('la reprise d’un siège libéré à son nom se revérifie sur le fichier relu : libéré entre-temps au nom d’une autre, il n’est pas pris', { timeoutMs: 20000 }, async ($, on) => {
+  const now = 106_800_000
+  const clock = mock.clock(on, { now })
+  const w = world(on)
+  w.mem['coo-here:session-A'] = true
+  seatOfB(w, { by: 'session-A', at: now - 7_200_000, seenAt: now - 600_000, releasedAt: now - 600_000 })
+  await start($)
+  // Avant la première relecture : B (une version d'avant) a pris puis libéré le siège.
+  seatOfB(w, { by: 'session-B', at: now - 60_000, seenAt: now - 30_000, releasedAt: now - 30_000 })
+  await $.prompt.submit({ text: 'où en est-on ?', origin: { kind: 'composer' } } as any)
+  await settle(clock, 6)
+  expect(stored(w).coo?.by).toBe('session-B')
+})
+
+test('un /resume vers une autre conversation depuis la discussion du COO : la conversation reprise n’est pas la discussion du COO', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: 106_850_000 })
+  const w = world(on)
+  await start($)
+  await openCoo($, clock)
+  await settle(clock, 1)
+  await $.session.end({ reason: 'resume' } as any)
+  w.ids.now = 'session-X'
+  await ($ as any).classic.SessionStart({ session_id: 'session-X', transcript_path: '/t', cwd: '', hook_event_name: 'SessionStart', source: 'resume' })
+  await settle(clock, 6)
+  // Le siège reste à A ; X ouvre une mission comme une discussion ordinaire.
+  expect(stored(w).coo?.by).toBe('session-A')
+  const out = String(((await $.tool.call({ tool: TOOL, open: { title: 'Une mission' } } as any)) as any).result)
+  expect(out).not.toMatch(/COO/)
+  await settle(clock, 2)
+  expect(stored(w).runs.length).toBe(1)
+})
+test('un /resume vers une autre conversation puis le retour à la discussion du COO : elle relit sa demande du siège, et dit l’avoir perdu', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: 106_870_000 })
+  const w = world(on)
+  await start($)
+  await openCoo($, clock)
+  await settle(clock, 1)
+  await $.session.end({ reason: 'resume' } as any)
+  w.ids.now = 'session-X'
+  await ($ as any).classic.SessionStart({ session_id: 'session-X', transcript_path: '/t', cwd: '', hook_event_name: 'SessionStart', source: 'resume' })
+  await settle(clock, 6)
+  // B reprend le siège pendant ce temps.
+  seatOfB(w, { by: 'session-B', at: 106_880_000, seenAt: 106_880_000 })
+  await $.session.end({ reason: 'resume' } as any)
+  w.ids.now = 'session-A'
+  await ($ as any).classic.SessionStart({ session_id: 'session-A', transcript_path: '/t', cwd: '', hook_event_name: 'SessionStart', source: 'resume' })
+  await settle(clock, 6)
+  await $.prompt.submit({ text: 'où en est-on ?', origin: { kind: 'composer' } } as any)
+  expect(w.sent.at(-1)?.context?.some(c => /NOT held by this discussion/.test(c))).toBe(true)
+})
+
 test('un siège mal formé n’est jamais effacé par une sauvegarde : il est seulement ignoré', { timeoutMs: 15000 }, async ($, on) => {
   const clock = mock.clock(on, { now: 106_900_000 })
   const w = world(on)
@@ -397,22 +462,72 @@ test('un siège mal formé n’est jamais effacé par une sauvegarde : il est se
   expect(stored(w).coo).toEqual({ by: '../x', at: 106_800_000, seenAt: 106_800_000 })
 })
 
-test('la fin de la discussion libère son siège', { timeoutMs: 15000 }, async ($, on) => {
-  const clock = mock.clock(on, { now: 107_000_000 })
+for (const reason of ['prompt_input_exit', 'other', 'resume', 'logout'] as const) {
+  test(`la fin de la discussion (${reason}) garde son siège : relancée sous son id, elle le tient encore`, { timeoutMs: 20000 }, async ($, on) => {
+    const clock = mock.clock(on, { now: 107_000_000 })
+    const w = world(on)
+    await start($)
+    await openCoo($, clock)
+    await settle(clock, 1)
+    await $.session.end({ reason } as any)
+    expect(stored(w).coo).toMatchObject({ by: 'session-A', at: 107_000_000 })
+    expect(stored(w).coo?.releasedAt).toBeUndefined()
+    // Relancée plus tard (l'app arrête puis relance sa discussion) : le siège est encore à elle ; après des heures, le test de la discussion plantée.
+    await settle(clock, 60)
+    await start($)
+    await settle(clock, 6)
+    await $.prompt.submit({ text: 'où en est-on ?', origin: { kind: 'composer' } } as any)
+    expect(w.sent.at(-1)?.context?.some(c => c.startsWith('COO seat (flow-board): held by this discussion'))).toBe(true)
+    // Relancée, le siège se montre de nouveau toutes les 5 minutes.
+    const shown = stored(w).coo!.seenAt
+    await clock.advance(5 * 60_000)
+    await settle(clock, 6)
+    expect(stored(w).coo!.seenAt).toBeGreaterThan(shown)
+  })
+}
+
+test('une discussion plantée garde son siège : relancée sous son id après des heures, elle le tient encore', { timeoutMs: 20000 }, async ($, on) => {
+  const now = 107_500_000
+  const clock = mock.clock(on, { now })
   const w = world(on)
+  w.mem['coo-here:session-A'] = true
+  seatOfB(w, { by: 'session-A', at: now - 7_200_000, seenAt: now - 3 * 3_600_000 })
+  expect(seatHolder(stored(w).coo, now)).toBe('session-A')
   await start($)
-  await openCoo($, clock)
-  await settle(clock, 1)
-  await $.session.end({ reason: 'prompt_input_exit' } as any)
-  expect(stored(w).coo?.by).toBe('session-A')
-  expect(stored(w).coo?.releasedAt).toBeGreaterThan(107_000_000)
-  expect(seatHolder(stored(w).coo, 107_010_000)).toBeNull()
+  await settle(clock, 6)
+  await $.prompt.submit({ text: 'où en est-on ?', origin: { kind: 'composer' } } as any)
+  expect(w.sent.at(-1)?.context?.some(c => c.startsWith('COO seat (flow-board): held by this discussion'))).toBe(true)
+  // Sans nuit allumée, le siège retrouvé se montre de nouveau (rafraîchi par la veille).
+  expect(stored(w).coo!.seenAt).toBeGreaterThan(now - 3 * 3_600_000)
 })
 
-test('une discussion plantée laisse un siège que personne ne tient plus au bout de 30 minutes', () => {
-  const seat: CooSeat = { by: 'session-A', at: 1_000_000, seenAt: 1_000_000 }
-  expect(seatHolder(seat, 1_000_000 + SEAT_STALE_MS)).toBe('session-A')
-  expect(seatHolder(seat, 1_000_000 + SEAT_STALE_MS + 1)).toBeNull()
+test('un siège libéré à son nom par une version d’avant se reprend à la relance, par une prise neuve ; libéré au nom d’une autre, non', { timeoutMs: 20000 }, async ($, on) => {
+  const now = 107_800_000
+  const clock = mock.clock(on, { now })
+  const w = world(on)
+  w.mem['coo-here:session-A'] = true
+  seatOfB(w, { by: 'session-A', at: now - 7_200_000, seenAt: now - 600_000, releasedAt: now - 600_000 })
+  await start($)
+  await settle(clock, 6)
+  // Une prise neuve : nouvelle date de prise, plus de libération (la surveillance de nuit d'avant ne vaut plus : `seat-retaken`).
+  expect(stored(w).coo?.by).toBe('session-A')
+  expect(stored(w).coo?.releasedAt).toBeUndefined()
+  expect(stored(w).coo!.at).toBeGreaterThan(now - 7_200_000)
+  await $.prompt.submit({ text: 'où en est-on ?', origin: { kind: 'composer' } } as any)
+  expect(w.sent.at(-1)?.context?.some(c => c.startsWith('COO seat (flow-board): held by this discussion'))).toBe(true)
+})
+
+test('témoin : un siège libéré au nom d’une autre discussion n’est pas repris d’office à la relance', { timeoutMs: 20000 }, async ($, on) => {
+  const now = 107_900_000
+  const clock = mock.clock(on, { now })
+  const w = world(on)
+  w.mem['coo-here:session-A'] = true
+  seatOfB(w, { by: 'session-B', at: now - 7_200_000, seenAt: now - 600_000, releasedAt: now - 600_000 })
+  await start($)
+  await settle(clock, 6)
+  expect(stored(w).coo?.by).toBe('session-B')
+  await $.prompt.submit({ text: 'où en est-on ?', origin: { kind: 'composer' } } as any)
+  expect(w.sent.at(-1)?.context?.some(c => /NOT held by this discussion/.test(c))).toBe(true)
 })
 
 test('une lecture ratée du fichier des missions n’écrit rien et le dit', { timeoutMs: 15000 }, async ($, on) => {
@@ -484,7 +599,7 @@ test('« Laisser » : une discussion qui a demandé le siège sans le tenir rede
   const w = world(on)
   seatOfB(w, { by: 'session-B', at: 110_990_000, seenAt: 110_999_000 })
   await start($)
-  expect(await openCoo($, clock)).toMatch(/held by another live discussion/)
+  expect(await openCoo($, clock)).toMatch(/held by another discussion/)
   const ui = await band($, 'desktop')
   expect(await ui.find({ key: 'band-coo-take' })).toBeDefined()
   await ui.press({ key: 'band-coo-leave' })

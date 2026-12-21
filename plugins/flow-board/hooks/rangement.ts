@@ -11,7 +11,7 @@
 import type { Run } from '../types'
 import { copiedIn } from './a-reprendre.ts'
 import { clip } from './basics.ts'
-import { closingRepo, isSafeId, isSessionId, missionSessionsArchiveText, neutralInPrompt, neutralLine, shellQuote } from './closing.ts'
+import { closingRepo, isSafeId, isSessionId, isTitleSearchable, missionSessionsArchiveText, neutralInPrompt, neutralLine, shellQuote } from './closing.ts'
 import { attachedFor, attachedLines, boxCopyHead, boxLine, decisionLines, GLEAN_FORM, GLEAN_POSTPONED_FORM, neutralQuoted, roadmapEntriesOf, roadmapTitleKey, runTag, sameRoadmapTitle, sortedEntriesLine, type CooDecisions, type CooGlean, type CooSetAside, type CooStatement, type CooTidyUp } from './coo.ts'
 import type { CoordEntry } from './coordination.ts'
 import { discussionsToClose, type ToClose } from './discussions.ts'
@@ -153,7 +153,7 @@ const closingTitle = (title: string): string => `« ${neutralInPrompt(clip(title
  */
 export const closeTaskText = (list: readonly ToClose[], root: unknown, total?: number): string | null => {
   const text = missionSessionsArchiveText(
-    list.flatMap(d => d.runs.map(r => ({ title: closingTitle(r.title), id: d.session, ...(r.by === 'retro' ? { byRetro: true } : {}) }))),
+    list.flatMap(d => d.runs.map(r => ({ title: closingTitle(r.title), id: d.session, ...(r.by === 'retro' ? { byRetro: true } : {}), ...(r.app !== undefined ? { app: r.app } : {}), ...(isTitleSearchable(r, closingTitle(r.title)) ? { byTitle: true } : {}) }))),
     closingRepo(root),
     'click',
     true,

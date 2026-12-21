@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// Fichier de consignes d'une revue (point 7 de la section 2 de reference/procedure-groupe.md) : celle d'un
+// Fichier de consignes d'une revue (point 7 de la section 2 de la procédure, reference/procedure-groupe-ticket.md) : celle d'un
 // ticket, celle d'un groupe ou sa revue de sécurité, écrit depuis le gabarit reference/consignes-revue.md
 // au lieu d'être recopié à la main :
 //
 //   node <dossier de flow-board>/scripts/consignes.mjs <fichier de ticket> <base>..<fin> <sortie>
 //        [--chemins <chemin>…] [--choix <fichier des choix>] [--faits <fichier ou id de ticket>…] [--declares <fichier>]
-//        [--relecteur <id du ticket>]
+//        [--relecteur <id du ticket> [--tmp <dossier>]]
 //   node <dossier de flow-board>/scripts/consignes.mjs --groupe <id du groupe> <base>..<fin> <sortie> <fichier de ticket>…
-//        [--chemins <chemin>…] [--choix <fichier des choix>] [--declares <fichier>]
+//        [--chemins <chemin>…] [--choix <fichier des choix>] [--declares <fichier>] [--tmp <dossier>]
 //   node <dossier de flow-board>/scripts/consignes.mjs --securite <id du groupe> <base>..<lancement> <sortie> <fichier de ticket>…
-//        [--chemins <chemin>…] [--choix <fichier des choix>] [--declares <fichier>]
+//        [--chemins <chemin>…] [--choix <fichier des choix>] [--declares <fichier>] [--tmp <dossier>]
 //
 // `--help` imprime ces lignes d'usage (`HELP`) et sort en 0, sans rien écrire.
 //
@@ -34,11 +34,21 @@
 // déclarés de la mission ; `--faits` les tickets déjà faits du groupe qui touchent les mêmes fichiers,
 // dont les critères sont recopiés (un chemin, ou l'id d'un ticket, dont le fichier `<id>-*.md` se cherche
 // dans le dossier du ticket relu, l'id passant le garde `isTicketId`) ; `--chemins` et `--faits` prennent
-// un argument par chemin ou id, une chaîne à espaces est refusée avec la forme répétée ; `--declares` un fichier des choix de la session pas encore dans
+// un argument par chemin ou id : un chemin absolu n'y est accepté que sous la racine du dépôt (comparés par
+// leurs chemins réels, un chemin qui n'existe plus par son dossier existant le plus proche ; `--chemins` le
+// reçoit alors relatif à la racine, ses seuls dossiers résolus (un lien du dépôt reste le lien), puis le
+// contrôle `isSafePath`, `--faits` lit le même fichier, résolu en entier), sinon refus
+// qui dit de donner un chemin relatif à la racine du dépôt ; une autre valeur à espaces est refusée, citée
+// entière, sans commande proposée ; `--declares` un fichier des choix de la session pas encore dans
 // le fichier des choix, un par ligne ; `--relecteur` crée le dossier du relecteur de ce ticket (celui de
 // `snapshot.mjs --dossier` : dans le dossier temporaire de la session quand `CLAUDE_JOB_DIR` en désigne un,
 // sinon dans le dossier git du worktree) et le nomme comme le seul où il écrit : l'id
-// vient de la session, jamais du fichier de ticket, et passe la forme d'un id de `snapshot.mjs`. Le texte de chaque ligne est celui du gabarit, ses trous `<…>`
+// vient de la session, jamais du fichier de ticket, et passe la forme d'un id de `snapshot.mjs`. `--tmp <dossier>`
+// (une fois, avec un dossier du relecteur : `--relecteur`, `--groupe` ou `--securite`) donne le dossier temporaire
+// d'une session sans `CLAUDE_JOB_DIR`, comme `snapshot.mjs --tmp` : le dossier du relecteur y est `revue-<id>`
+// quand la variable manque ou est inutilisable ; il passe les mêmes contrôles (le dossier donné, puis
+// `revue-<id>` ni lien ni fichier), même quand la variable passe avant lui, et un refus fait échouer avant
+// toute écriture. Le texte de chaque ligne est celui du gabarit, ses trous `<…>`
 // remplis ; le script ne choisit que les lignes entre crochets qui s'appliquent : un trou qu'il ne
 // connaît pas, ou une ligne qu'il ne sait pas classer, le fait échouer (code 1) au lieu d'écrire un
 // fichier faux. La revue d'un ticket reçoit aussi la ligne « Axe Standards d'un ticket » : le chemin absolu
@@ -46,21 +56,28 @@
 // du script, jamais d'un argument (`codeReviewSkill` : le skill voisin du dépôt, sinon le registre
 // `installed_plugins.json` du dossier `plugins/` au-dessus du script, gardé sous ce dossier), ou « non
 // trouvé » et où il a été cherché, sans faire échouer le script. La plage et les chemins, qui entrent dans une commande `git diff` du relecteur,
-// passent une liste blanche. Sans dépendance hors de Node.
+// passent une liste blanche. Les consignes propres au projet, `.claude/flow-board/consignes-projet.md` à la
+// racine du clone principal d'abord, puis, à défaut, à celle du worktree (la seule racine du dépôt sans clone
+// principal distinct)
+// (fichier ordinaire, sans lien sur son chemin, 20 000 octets au plus), sont jointes en entier
+// à chaque fichier de consignes, dans les trois modes, sous le titre « Consignes du projet », après le texte du
+// gabarit et dans un bloc de code clos (fins de ligne ramenées à LF) : aucune de leurs lignes ne remplace ni ne
+// déplace une consigne du gabarit. Absent : le fichier d'avant, à l'octet près ; un lien, un dossier, un fichier
+// illisible ou trop grand fait échouer, sans fichier de consignes ni dossier du relecteur. Sans dépendance hors de Node.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { reviewDir, SnapshotError } from './snapshot.mjs'
+import { givenTmp, reviewDir, SnapshotError } from './snapshot.mjs'
 
 export class ConsignesError extends Error {}
 
 const TEMPLATE = fileURLToPath(new URL('../reference/consignes-revue.md', import.meta.url))
 /** Le dossier de flow-board, lu du chemin du script : jamais d'un argument. */
 const PLUGIN_DIR = fileURLToPath(new URL('..', import.meta.url))
-const OPTIONS = { '--chemins': 'many', '--faits': 'many', '--choix': 'one', '--declares': 'one', '--relecteur': 'one', '--groupe': 'one', '--securite': 'one' }
+const OPTIONS = { '--chemins': 'many', '--faits': 'many', '--choix': 'one', '--declares': 'one', '--relecteur': 'one', '--groupe': 'one', '--securite': 'one', '--tmp': 'one' }
 
 /** Une révision git d'une plage : lettres, chiffres et `_ / . ^ ~ -`, sans « - » en tête ni « .. ». */
 const SAFE_REV = /^[A-Za-z0-9_][A-Za-z0-9_/.^~-]{0,199}$/
@@ -348,11 +365,18 @@ const USAGE = 'consignes.mjs <fichier de ticket> <base>..<fin> <sortie> [options
 /** Les arguments : les positionnels (trois pour un ticket ; la plage, la sortie puis les tickets pour un groupe), et les options. */
 const parse = argv => {
   const positional = []
-  const options = { '--chemins': [], '--faits': [], '--choix': null, '--declares': null, '--relecteur': null, '--groupe': null, '--securite': null }
+  const options = { '--chemins': [], '--faits': [], '--choix': null, '--declares': null, '--relecteur': null, '--groupe': null, '--securite': null, '--tmp': null }
   let current = null
+  let tmpSeen = false
   for (const arg of argv) {
     if (arg.startsWith('--')) {
       if (!(arg in OPTIONS)) throw new ConsignesError(`option inconnue : ${arg}`)
+      // `--tmp` nomme le dossier où créer celui du relecteur : jamais deux, jamais sans valeur.
+      if (current === '--tmp') throw new ConsignesError(`--tmp attend un dossier ; ${USAGE}`)
+      if (arg === '--tmp') {
+        if (tmpSeen) throw new ConsignesError('--tmp donné deux fois : un seul dossier')
+        tmpSeen = true
+      }
       current = arg
       continue
     }
@@ -397,6 +421,151 @@ const readFile = (cwd, path, what) => {
   return readFileSync(full, 'utf8')
 }
 
+/**
+ * Le chemin relatif à la racine du dépôt `top` (à barres obliques) d'un chemin absolu, comparés par leurs
+ * chemins réels (liens résolus, casse du disque) ; un chemin qui n'existe plus (un fichier supprimé) se
+ * résout par son plus proche dossier existant. `followLast` faux (`--chemins`, un chemin pour `git diff`) :
+ * seuls ses dossiers se résolvent, son dernier élément reste tel quel, à la casse du disque (un lien du
+ * dépôt reste le lien, même s'il mène hors de lui) ; vrai (`--faits`, un fichier lu) : le chemin entier, celui que la lecture suit.
+ * Null hors de la racine, ou pour la racine elle-même.
+ */
+const underRoot = (top, value, followLast) => {
+  const root = diskPathOf(top)
+  if (root === null) return null
+  const full = resolve(value)
+  let existing = followLast ? full : dirname(full)
+  const rest = followLast ? [] : [basename(full)]
+  while (diskPathOf(existing) === null) {
+    if (dirname(existing) === existing) return null
+    rest.unshift(basename(existing))
+    existing = dirname(existing)
+  }
+  // Le dernier élément gardé tel quel prend l'écriture du disque (sans suivre de lien) : une autre casse
+  // donnerait à `git diff` un chemin qu'il ne trouve pas, sur un disque qui ignore la casse.
+  if (!followLast && rest.length === 1) rest[0] = diskName(diskPathOf(existing), rest[0])
+  const rel = relative(root, join(diskPathOf(existing), ...rest))
+  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null
+  return rel.split(sep).join('/')
+}
+
+/**
+ * Vrai si un dossier de `rel` (relatif à la racine `top`), entre la racine et lui, porte un `.git` : un dépôt
+ * ou un worktree imbriqué, que `git diff` de la racine ne voit pas (une revue y relirait un diff vide).
+ */
+const insideNested = (top, rel) => {
+  const parts = rel.split('/')
+  for (let i = 1; i <= parts.length; i++) if (existsSync(join(top, ...parts.slice(0, i), '.git'))) return true
+  return false
+}
+
+/**
+ * Le nom `name` tel que le dossier `dir` l'écrit : le même s'il y est, sinon l'unique entrée qui ne s'en
+ * distingue que par la casse, sinon `name` (absent, ou dossier illisible).
+ */
+const diskName = (dir, name) => {
+  let names
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return name
+  }
+  if (names.includes(name)) return name
+  const same = names.filter(n => n.toLowerCase() === name.toLowerCase())
+  return same.length === 1 ? same[0] : name
+}
+
+/** Le chemin réel d'un chemin, à la casse du disque, ou null s'il ne se lit pas. */
+const diskPathOf = path => {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return null
+  }
+}
+
+/** Les consignes propres au projet, jointes à chaque fichier de consignes : leur chemin fixe sous la racine du dépôt. */
+const PROJECT_RULES = '.claude/flow-board/consignes-projet.md'
+/** Leur taille au plus, en octets. */
+const PROJECT_RULES_MAX = 20000
+
+/**
+ * Le texte des consignes du projet (`PROJECT_RULES` sous la racine `top`), fins de ligne ramenées à LF, ou
+ * null quand le fichier n'existe pas. Un lien (le fichier, ou un dossier de son chemin sous la racine), un
+ * dossier ou un autre fichier qu'un fichier ordinaire, un fichier illisible ou de plus de 20 000 octets lève
+ * ConsignesError : jamais de fichier de consignes sans ce texte ni avec un texte coupé. Lu par un descripteur
+ * ouvert sans suivre de lien, sa taille relue sur lui.
+ */
+const projectRules = top => {
+  const fail = why => new ConsignesError(`consignes du projet (${PROJECT_RULES}) : ${why} ; aucun fichier de consignes n'est écrit`)
+  const parts = PROJECT_RULES.split('/')
+  for (let i = 1; i <= parts.length; i++) {
+    let info
+    try {
+      info = lstatSync(join(top, ...parts.slice(0, i)), { throwIfNoEntry: false })
+    } catch (err) {
+      if (err.code === 'ENOTDIR') return null
+      throw fail(`illisible (${err.code || err.message})`)
+    }
+    if (info === undefined) return null
+    if (info.isSymbolicLink()) throw fail(`lien symbolique (${parts.slice(0, i).join('/')}) : un fichier ordinaire sous la racine du dépôt est attendu`)
+    if (i < parts.length && !info.isDirectory()) return null
+    if (i === parts.length && !info.isFile()) throw fail("n'est pas un fichier ordinaire")
+  }
+  let fd
+  try {
+    fd = openSync(join(top, ...parts), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+  } catch (err) {
+    throw fail(`illisible (${err.code || err.message})`)
+  }
+  try {
+    const size = fstatSync(fd).size
+    if (!fstatSync(fd).isFile()) throw fail("n'est pas un fichier ordinaire")
+    if (size > PROJECT_RULES_MAX) throw fail(`${size} octets, plus de 20 000 octets : le raccourcir`)
+    // Relu jusqu'à un octet de plus que la borne : un fichier qui grandit pendant la lecture n'est pas coupé en silence.
+    const bytes = Buffer.alloc(PROJECT_RULES_MAX + 1)
+    let read = 0
+    for (let n; read < bytes.length && (n = readSync(fd, bytes, read, bytes.length - read, read)) > 0;) read += n
+    if (read > PROJECT_RULES_MAX) throw fail('plus de 20 000 octets : le raccourcir')
+    return lf(bytes.subarray(0, read).toString('utf8'))
+  } catch (err) {
+    throw err instanceof ConsignesError ? err : fail(`illisible (${err.code || err.message})`)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * La racine du clone principal quand `cwd` est dans un worktree lié : le parent du dossier git commun
+ * (`--git-common-dir`, résolu contre `cwd`), seulement s'il se nomme `.git` et que ce parent n'est pas la
+ * racine `top` elle-même ; sinon null (le clone principal, git absent, une forme inattendue).
+ */
+const mainRoot = (cwd, top) => {
+  const common = gitOut(cwd, ['rev-parse', '--git-common-dir'])
+  if (common === null || common === '') return null
+  const dir = resolve(cwd, common)
+  if (basename(dir) !== '.git') return null
+  const main = diskPathOf(dirname(dir))
+  if (main === null || main === diskPathOf(top)) return null
+  // Le dossier git du worktree doit être l'un de ceux du dossier commun (`<commun>/worktrees/<nom>`) : un
+  // fichier `.git` qui mènerait ailleurs ne fait lire aucune consigne d'un autre dossier.
+  const own = diskPathOf(gitOut(cwd, ['rev-parse', '--absolute-git-dir']) || '')
+  const worktrees = diskPathOf(join(dir, 'worktrees'))
+  return own !== null && worktrees !== null && dirname(own) === worktrees ? main : null
+}
+
+/**
+ * La section « Consignes du projet » ajoutée après le texte du gabarit : le texte du projet en entier, dans un
+ * bloc de code clos par une suite d'accents graves plus longue que toute suite du texte, pour qu'aucune de ses
+ * lignes (un titre, une citation) ne passe pour une consigne du gabarit.
+ */
+const projectSection = text => {
+  const body = text.replace(/\n+$/, '')
+  let longest = 2
+  for (const run of body.match(/`+/g) || []) if (run.length > longest) longest = run.length
+  const fence = '`'.repeat(longest + 1)
+  return `\n\n## Consignes du projet\n\nTexte de \`${PROJECT_RULES}\`, joint en entier : des consignes propres au projet, qui s'ajoutent à celles du gabarit sans en remplacer aucune.\n\n${fence}\n${body}\n${fence}\n`
+}
+
 /** Le texte d'une commande git dans `cwd`, ou null en échec. */
 const gitOut = (cwd, args) => {
   try {
@@ -437,16 +606,34 @@ export const writeConsignes = (argv, cwd = process.cwd()) => {
       if (options[option] !== null && options[option].length !== 0) throw new ConsignesError(`${option} ne vaut que pour la revue d'un ticket : la revue d'un groupe relit tous ses tickets, et son dossier du relecteur vient de l'id du groupe`)
     }
   }
+  const top = gitOut(cwd, ['rev-parse', '--show-toplevel']) || cwd
+  // Un chemin absolu n'est accepté que sous la racine du dépôt : --chemins le reçoit relatif (il entre dans
+  // `git diff -- <chemins>`), --faits le garde tel quel (le même fichier est lu) ; une autre valeur à espaces
+  // est refusée, citée entière, sans réparation proposée (un découpage sur ses espaces était faux).
   for (const option of ['--chemins', '--faits']) {
-    const spaced = options[option].find(p => /\s/.test(p.trim()))
-    if (spaced === undefined) continue
-    const repeated = spaced.trim().split(/\s+/).map(p => `${option} ${p}`).join(' ')
-    throw new ConsignesError(`${option} prend un chemin ou un id par argument, jamais une chaîne à espaces : ${repeated}`)
+    options[option] = options[option].map(value => {
+      if (!isAbsolute(value)) {
+        if (/\s/.test(value.trim())) throw new ConsignesError(`${option} : « ${value} » : un chemin relatif à la racine du dépôt, ou un id, par argument`)
+        return value
+      }
+      const rel = underRoot(top, value, option === '--faits')
+      if (rel === null || (option === '--chemins' && (!isSafePath(rel) || insideNested(top, rel)))) throw new ConsignesError(`${option} : « ${value} » : un chemin absolu hors de la racine du dépôt, ou dont la partie sous elle est hors forme (lettres, chiffres, _ . / -) ; un chemin relatif à la racine du dépôt, ou un id, par argument`)
+      return option === '--chemins' ? rel : value
+    })
   }
   const bad = options['--chemins'].find(p => !isSafePath(p))
   if (bad !== undefined) throw new ConsignesError(`chemin hors forme : ${JSON.stringify(bad)} (lettres, chiffres, _ . / -, sans « .. » ni « - » en tête)`)
+  const tmp = options['--tmp'] ?? undefined
+  if (tmp !== undefined) {
+    if (mode === 'ticket' && options['--relecteur'] === null) throw new ConsignesError("--tmp ne sert qu'avec --relecteur (ou --groupe, --securite) : il nomme où créer le dossier du relecteur")
+    // Vérifié avant toute lecture et toute écriture, même quand CLAUDE_JOB_DIR passe avant lui.
+    try {
+      givenTmp(tmp, cwd)
+    } catch (err) {
+      throw err instanceof SnapshotError ? new ConsignesError(err.message) : err
+    }
+  }
   const tickets = ticketPaths.map(path => readTicket(readFile(cwd, path, 'fichier de ticket'), path))
-  const top = gitOut(cwd, ['rev-parse', '--show-toplevel']) || cwd
   // Le fichier de décisions se cherche à côté du premier ticket : ceux d'un groupe sont du même chantier.
   const decisions = decisionsFile(cwd, ticketPaths[0], top)
   const standards = existsSync(join(top, 'CODING_STANDARDS.md')) ? join(top, 'CODING_STANDARDS.md') : null
@@ -462,16 +649,22 @@ export const writeConsignes = (argv, cwd = process.cwd()) => {
   const skill = mode === 'ticket' ? codeReviewSkill(PLUGIN_DIR, seenPluginDir()) : null
   const data = { mode, group, ticket: tickets[0], tickets, range, paths: options['--chemins'], choix: options['--choix'], declared, done, decisions, standards, skill }
   render(template, data)
+  // Lues avant de créer le dossier du relecteur et d'écrire : un refus ne laisse rien. Le clone principal
+  // d'abord, comme le fichier de décisions (la branche relue ne fournit pas elle-même le texte joint aux
+  // consignes de son relecteur, et un projet qui ignore `.claude/` ne l'a jamais dans un worktree), puis la
+  // racine du worktree ; sans clone principal distinct, la seule racine du dépôt.
+  const main = mainRoot(cwd, top)
+  const rules = (main === null ? null : projectRules(main)) ?? projectRules(top)
   const reviewer = mode === 'ticket' ? options['--relecteur'] : `${mode}-${group}`
   let dir = null
   if (reviewer !== null) {
     try {
-      dir = reviewDir(reviewer, cwd)
+      dir = reviewDir(reviewer, cwd, process.env, tmp)
     } catch (err) {
       throw err instanceof SnapshotError ? new ConsignesError(err.message) : err
     }
   }
-  const text = render(template, { ...data, reviewDir: dir })
+  const text = render(template, { ...data, reviewDir: dir }) + (rules === null ? '' : projectSection(rules))
   const target = resolve(cwd, output)
   writeFileSync(target, text)
   return target
@@ -484,11 +677,11 @@ export const writeConsignes = (argv, cwd = process.cwd()) => {
 const HELP = [
   '  node <dossier de flow-board>/scripts/consignes.mjs <fichier de ticket> <base>..<fin> <sortie>',
   '       [--chemins <chemin>…] [--choix <fichier des choix>] [--faits <fichier ou id de ticket>…] [--declares <fichier>]',
-  '       [--relecteur <id du ticket>]',
+  '       [--relecteur <id du ticket> [--tmp <dossier>]]',
   '  node <dossier de flow-board>/scripts/consignes.mjs --groupe <id du groupe> <base>..<fin> <sortie> <fichier de ticket>…',
-  '       [--chemins <chemin>…] [--choix <fichier des choix>] [--declares <fichier>]',
+  '       [--chemins <chemin>…] [--choix <fichier des choix>] [--declares <fichier>] [--tmp <dossier>]',
   '  node <dossier de flow-board>/scripts/consignes.mjs --securite <id du groupe> <base>..<lancement> <sortie> <fichier de ticket>…',
-  '       [--chemins <chemin>…] [--choix <fichier des choix>] [--declares <fichier>]',
+  '       [--chemins <chemin>…] [--choix <fichier des choix>] [--declares <fichier>] [--tmp <dossier>]',
 ].join('\n')
 
 const main = argv => {

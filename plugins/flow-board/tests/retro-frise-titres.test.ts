@@ -96,16 +96,18 @@ test('un ticket qui ajoute un champ persisté est en zone sensible, nomme ses ch
   expect(tickets).toContain('names every path that erases the field and every path that merges or rebuilds it, and carries the invariant of its persisted data')
 })
 
-test('branch_name au lancement depuis l’app ; au retour, la branche lue avant d’appliquer un correctif proposé', async ($, on) => {
+test('le worktree nommé dans la commande du terminal, jamais par l’app ; au retour, la branche lue avant d’appliquer un correctif proposé', async ($, on) => {
   const { brief } = await texts($, on, false)
-  expect(brief).toContain('use_worktree true et branch_name "groupe-boutique-<id>" (un worktree à elle, à ce nom')
+  // Sans brief écrit dans ce monde, la commande claude --bg directe nomme le worktree ; un groupe ne part plus par l'app.
+  expect(brief).toContain("-w 'groupe-boutique-<id>' (un worktree à elle)")
+  for (const word of ['start_session', 'use_worktree', 'branch_name']) expect([word, brief.includes(word)]).toEqual([word, false])
   expect(brief).toContain("avant d'appliquer ici un correctif que son compte rendu propose, lire sa branche (git log et git diff de son worktree) : elle l'a peut-être déjà fait ; une question de son compte rendu se tranche ici, et la session n'applique rien d'autre sans un message d'ici")
 })
 
-test('le titre d’un worker sépare la mission par « > » ; les anciens titres se relient encore', async ($, on) => {
+test('le titre d’un worker sépare la mission par « · » ; les anciens titres se relient encore', async ($, on) => {
   const { brief } = await texts($, on, false)
-  expect(brief).toContain('avec un titre qui commence par « Boutique > Groupe <id> · »')
-  expect(brief).toContain('jamais une session dont le titre commence par « Boutique > » (ses sœurs)')
+  expect(brief).toContain('avec un titre qui commence par « Boutique · Groupe <id> · »')
+  expect(brief).toContain('jamais une session dont le titre commence par « Boutique · » ou « Boutique > » (ses sœurs)')
   expect(brief).not.toContain('›')
 
   expect(ownPart('Frise, groupes et titres > Groupe A · Frise').trim()).toBe('Groupe A · Frise')

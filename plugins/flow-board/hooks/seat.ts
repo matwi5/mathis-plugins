@@ -10,19 +10,26 @@
 // qui a perdu le siège n'écrit plus rien : ni fichier de coordination, ni feuille de route, ni
 // décision relayée, ni lancement. Une consigne qu'elle a écrite reste en vigueur, et le nouveau
 // titulaire la reprend telle quelle. »
+//
+// Le siège reste à sa discussion, comme une mission : « Le siège reste à la discussion qui l'a pris tant
+// qu'aucune autre ne l'a repris par « ↻ Reprendre ici » : ni la fin de son processus, ni un silence, ni sa
+// relance sous son id ne le lui retirent ; un `/clear` le laisse à l'ancien id. Aucune discussion ne prend
+// d'office un siège tenu par une autre. La surveillance de nuit ne repart jamais avec un siège retrouvé après
+// un silence. » La fin d'une discussion ne le libère plus, et aucune durée ne le périme : une version d'avant
+// du mod pouvait encore le libérer (`releasedAt`), et la discussion à son nom le reprend à sa relance
+// (`isOwnReleasedSeat`).
 
 import type { CooSeat } from '../types'
 import { isTime } from './basics.ts'
 import { isSafeId } from './closing.ts'
 
 // Une prise du siège (`CooSeat`) : qui (`by`, l'id de la discussion), quand (`at`), vue vivante pour la
-// dernière fois (`seenAt`) et, une fois libérée par son titulaire, quand (`releasedAt`). Une libération
-// garde la prise qu'elle clôt : elle ne touche jamais la prise d'une autre discussion.
+// dernière fois (`seenAt`) et, libérée par une version d'avant du mod à la fin de son titulaire, quand
+// (`releasedAt`). Une libération garde la prise qu'elle clôt : elle ne touche jamais la prise d'une autre
+// discussion.
 export type { CooSeat }
 
-/** Un siège dont le titulaire ne s'est pas montré depuis plus longtemps est libre (comme `ORPHAN_MS`). */
-export const SEAT_STALE_MS = 30 * 60 * 1000
-/** Le titulaire se montre au moins aussi souvent, même sans rien écrire d'autre. */
+/** Le titulaire se montre au moins aussi souvent, même sans rien écrire d'autre (la surveillance de nuit lit ce signe). */
 export const SEAT_REFRESH_MS = 5 * 60 * 1000
 
 /** Le message d'une écriture de COO refusée parce que le fichier des missions ne s'est pas lu. */
@@ -77,11 +84,20 @@ export const mergeSeat = (a: unknown, b: unknown): CooSeat | undefined => {
   return { by: x.by, at: x.at, seenAt: Math.max(x.seenAt, y.seenAt), ...(releasedAt !== undefined ? { releasedAt } : {}) }
 }
 
-/** Le titulaire du siège à `now` : personne quand il est libéré, mal formé ou abandonné depuis plus de 30 minutes. */
-export const seatHolder = (seat: unknown, now: number): string | null => {
+/**
+ * Le titulaire du siège : personne quand il est libéré (par une version d'avant du mod) ou mal formé. Un silence ne
+ * le libère jamais, quelle que soit sa durée (`_now` gardé pour les appelants).
+ */
+export const seatHolder = (seat: unknown, _now: number): string | null => {
   const s = soundSeat(seat)
-  if (!s || s.releasedAt !== undefined || now - s.seenAt > SEAT_STALE_MS) return null
+  if (!s || s.releasedAt !== undefined) return null
   return s.by
+}
+
+/** Le siège a été libéré au nom de la discussion `session` (par une version d'avant du mod, à sa fin) : elle le reprend à sa relance. */
+export const isOwnReleasedSeat = (seat: unknown, session: string): boolean => {
+  const s = soundSeat(seat)
+  return s !== undefined && s.releasedAt !== undefined && s.by === session
 }
 
 /** Le siège vu de la discussion `session` : à elle, à une autre, ou libre. */
@@ -101,12 +117,6 @@ export const refreshSeat = (seat: unknown, session: string, now: number): CooSea
   return { ...s, seenAt: Math.max(s.seenAt, now) }
 }
 
-/** Le siège libéré par son titulaire (fin de la discussion) ; rien quand il n'est plus à elle. */
-export const releaseSeat = (seat: unknown, session: string, now: number): CooSeat | null => {
-  const s = soundSeat(seat)
-  if (!s || seatState(s, session, now) !== 'mine') return null
-  return { ...s, seenAt: Math.max(s.seenAt, now), releasedAt: now }
-}
 
 /**
  * Le fichier ne porte pas la prise `seat` (une écriture croisée l'a recouverte d'une prise plus

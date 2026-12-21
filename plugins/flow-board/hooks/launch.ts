@@ -14,7 +14,7 @@
 
 import type { Run, RunLaunch } from '../types'
 import { clip, isTime } from './basics.ts'
-import { asciiJson, isSafeId, neutralInPrompt, shellQuote } from './closing.ts'
+import { asciiJson, isSafeId, isSessionId, neutralInPrompt, shellQuote } from './closing.ts'
 import { isEntryId } from './coordination.ts'
 import { ROADMAP_STATUSES, isRoadmapId, roadmapIdsIn, type Roadmap, type RoadmapEntry } from './roadmap.ts'
 import { isOpenPending } from './complement.ts'
@@ -95,8 +95,16 @@ export type LaunchCard = {
   /** Le sujet du dossier de la mission : `travail/<folder>/` du projet. */
   folder: string
   at: number
-  /** Le dernier clic : l'id de son enregistrement, sa date, son mode. */
-  launch?: { id: string; at: number; mode: LaunchMode }
+  /**
+   * Le dernier clic : l'id de son enregistrement, sa date, son mode. `app` : l'id `local_…` de la discussion que
+   * `start_session` a ouverte pour ce lancement dans l'app, écrit une fois par le mod du COO au retour de l'appel
+   * (`noteLaunchApp` de cards-store.ts) ; `appDoubt` : la discussion du COO doute de ce lancement (deux ids différents
+   * vus, ou un appel qui n'était pas net : un spécialiste, une erreur, plusieurs lancements nommés, une réponse sans
+   * exactement un id en forme), posé à la place d'un `app` déjà écrit, même après les 10 minutes du clic ; aucun ne vaut
+   * plus (rien ne retire cette marque : seul un nouveau clic remplace tout `launch`). Seule la fermeture
+   * de la discussion d'une mission archivée le lit (`appSessionOf`).
+   */
+  launch?: { id: string; at: number; mode: LaunchMode; app?: string; appDoubt?: true }
   /**
    * Les entrées de la feuille de route que la carte couvre (ids d'idées I<n> et de choses à reprendre R<n>), sans
    * doublon, dans l'ordre donné ; absente plutôt que vide. Seul un envoi du COO qui vise la carte les change ; une carte
@@ -364,7 +372,10 @@ export const parseCard = (raw: unknown, now: number, id: string, isMod = false):
   }
 }
 
-/** Une carte relue de la liste des cartes du projet (ou de l'ancien état d'une discussion) : seulement en forme ; null sinon. */
+/**
+ * Une carte relue de la liste des cartes du projet (ou de l'ancien état d'une discussion) : seulement en forme ; null
+ * sinon. Son `launch.app` n'est gardé qu'en forme (`isAppSessionId`), et `launch.appDoubt` qu'à `true`.
+ */
 export const soundCard = (raw: unknown): LaunchCard | null => {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
   const x = raw as Record<string, unknown>
@@ -372,8 +383,30 @@ export const soundCard = (raw: unknown): LaunchCard | null => {
   const parsed = parseCard(x, x.at, x.id, true)
   if ('refused' in parsed) return null
   const l = x.launch as Record<string, unknown> | undefined
-  const launch = l && isLaunchId(l.id) && isTime(l.at) && (l.mode === 'auto' || l.mode === 'manual') ? { id: l.id, at: l.at, mode: l.mode as LaunchMode } : undefined
+  const launch =
+    l && isLaunchId(l.id) && isTime(l.at) && (l.mode === 'auto' || l.mode === 'manual')
+      ? { id: l.id, at: l.at, mode: l.mode as LaunchMode, ...(isAppSessionId(l.app) ? { app: l.app } : {}), ...(l.appDoubt === true ? { appDoubt: true as const } : {}) }
+      : undefined
   return { ...parsed.card, ...(launch ? { launch } : {}) }
+}
+
+/** Un id de discussion de l'app (`local_…`) en forme : seule valeur que `launch.app` d'une carte garde. */
+export const isAppSessionId = (v: unknown): v is string => isSessionId(v) && v.startsWith('local_')
+
+/**
+ * L'id d'app de la discussion d'une mission (`launch.app` de sa carte) : seulement quand la mission porte son lancement
+ * (`liveLaunchOf`), que ce n'est pas une rétro (sa mission peut naître dans la discussion du manager, sans
+ * start_session), que `isDoubted` ne le met pas en doute, qu'une carte de `cards` porte l'id de sa carte avec ce même
+ * lancement, un `app` en forme et aucune marque de doute ; sinon `undefined` (rattachement perdu, rétro, carte absente,
+ * autre lancement, doute, hors forme).
+ */
+export const appSessionOf = (run: Run, cards: readonly LaunchCard[], isDoubted: (launch: string) => boolean = () => false): string | undefined => {
+  const l = liveLaunchOf(run)
+  if (!l || l.of !== undefined || isDoubted(l.id)) return undefined
+  const card = cards.find(c => c.id === l.card)
+  if (card?.of !== undefined) return undefined
+  const app = card?.launch?.id === l.id && card.launch.appDoubt !== true ? card.launch.app : undefined
+  return isAppSessionId(app) ? app : undefined
 }
 
 /** Un enregistrement relu du stockage : seulement en forme ; null sinon (il ne se consomme pas). */

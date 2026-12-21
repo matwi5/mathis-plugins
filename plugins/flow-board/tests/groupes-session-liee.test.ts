@@ -174,8 +174,8 @@ test('« ↗ Worker » : l’effort calculé, sans question d’effort ; xhigh v
   // Sans ticket de jugement dans le groupe, pas de worker autonome, ni de plafond de l'app à lever.
   expect(text).toContain("et qu'elle n'est pas un worker autonome (aucun ticket « Jugement : oui » dans son groupe)")
   expect(text).not.toContain('start_session ne donne jamais à une session un effort plus haut que celui de cette discussion')
-  // Le lancement passe toujours l'effort choisi.
-  expect(text).toContain('effort "<effort>"')
+  // Le lancement passe toujours l'effort choisi, par le terminal seulement.
+  expect(text).not.toContain('start_session')
   expect(text).toContain('--effort <effort>')
   await ui.unmount()
 })
@@ -265,7 +265,7 @@ test('« Prochaine étape » : « ↗ xhigh » suit le worker du groupe proposé
   await again.unmount()
 })
 
-test('l’appui sur « ↗ xhigh » : xhigh imposé sans suggestion, worker autonome, plafond avec l’effort relevé ; avertissement sur desktop', { timeoutMs: 15000 }, async ($, on) => {
+test('l’appui sur « ↗ xhigh » : xhigh imposé sans suggestion, worker autonome, sans plafond de l’app ni avertissement sur desktop', { timeoutMs: 15000 }, async ($, on) => {
   const { filled, toasts } = await xhighWorld($, on, 'high')
   const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
   await ui.press({ key: 'launch-xhigh-B' })
@@ -276,13 +276,13 @@ test('l’appui sur « ↗ xhigh » : xhigh imposé sans suggestion, worker auto
   expect(text).not.toContain('"model": "fable"')
   expect(text).not.toContain('medium par défaut')
   expect(text).toMatch(/et qu'elle est un worker autonome : elle applique la section « Worker autonome » de la procédure \(procedure-groupe-autonome\.md\)\. Ici : /)
-  expect(text).toContain("start_session ne donne jamais à une session un effort plus haut que celui de cette discussion (son effort relevé à l'écriture de cette demande : high ; je l'ai peut-être monté depuis, avant Entrée)")
-  expect(text).toContain("que je peux redescendre l'effort de cette discussion")
-  expect(text).toContain('effort "<effort>"')
+  // Un groupe ne passe plus par l'app : ni son plafond d'effort, ni le rappel de redescendre celui de la discussion.
+  expect(text).toContain("Son effort part au lancement : --effort xhigh dans claude --bg, que le script de lancement passe lui-même d'après la fiche du groupe (à écrire toi-même seulement dans une commande claude --bg directe) ; rien à monter ici.")
+  for (const word of ['start_session', "redescendre l'effort", 'son effort relevé', 'arrête-toi avant de lancer']) expect([word, text.includes(word)]).toEqual([word, false])
   expect(text).toContain('--effort <effort>')
   // Même chemin que « ↗ Worker » : le groupe attend son lancement.
   expect(await ui.find({ key: 'group-linked-cancel-B' })).toBeDefined()
-  expect(toasts.at(-1)).toBe(`${XHIGH_TOAST}. Avant Entrée, passe cette discussion en xhigh (elle est en high) : l'app ne donne jamais à la session un effort plus haut`)
+  expect(toasts.at(-1)).toBe(XHIGH_TOAST)
   await ui.unmount()
 })
 
@@ -321,6 +321,79 @@ test('pas d’avertissement sur desktop avec un effort relevé xhigh', { timeout
   const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
   await ui.press({ key: 'launch-xhigh-B' })
   expect(toasts.at(-1)).toBe(XHIGH_TOAST)
-  expect(filled.at(-1)).toContain("(son effort relevé à l'écriture de cette demande : xhigh ;")
+  expect(filled.at(-1)).not.toContain('son effort relevé')
   await ui.unmount()
+})
+
+// « ↗ Worker » dont la préparation lève après la pose du lien (la table des commandes relue hors forme, null, que le
+// brief lit : un hook de test qui lève est écarté par le moteur) : les liens que
+// ce clic a posés s'annulent, et un toast le dit. Invariant : un groupe n'est jamais laissé lié à un worker qu'aucune
+// demande de lancement n'a suivi, et un lien qu'un autre chemin a posé n'est jamais annulé à sa place.
+
+const DROPPED_CLICK = (groups: string) => `Rien n'est parti : ${groups} restent à lancer (« ↗ Worker » sur leur ligne).`
+
+/**
+ * La table des commandes (clé `commands`, lue par le brief) relue null une fois, dès qu'un board écrit porte un lien :
+ * le brief lève ; `race` : avant, un autre envoi a lié A à une autre date (le board relu le porte) jusqu'à ce qu'une écriture
+ * le garde. `last` : le dernier board écrit.
+ */
+const throwOnSelection = (on: any, race?: { at: number }) => {
+  const trap = { isLinked: false, fired: 0, isRacing: false, last: null as any }
+  const raced = (board: any) => ({ ...board, runs: board.runs.map((r: any) => ({ ...r, groups: r.groups?.map((g: any) => (g.id === 'A' ? { ...g, linked: { at: race!.at } } : g)) })) })
+  on('state.set', (_$: unknown, e: any, next: any) => {
+    if (e.key === 'board') {
+      trap.last = e.value
+      const runs: any[] = e.value?.runs ?? []
+      if (runs.some(r => r.groups?.some((g: any) => g.linked !== undefined))) trap.isLinked = true
+      if (trap.isRacing && runs.some(r => r.groups?.some((g: any) => g.id === 'A' && g.linked?.at === race?.at))) trap.isRacing = false
+    }
+    return next(e)
+  })
+  on('state.get', async (_$: unknown, e: any, next: any) => {
+    if (e.key === 'commands' && trap.isLinked && trap.fired === 0) {
+      trap.fired += 1
+      if (race) trap.isRacing = true
+      return { value: { value: null, version: 1 } }
+    }
+    if (e.key === 'board' && trap.isRacing) {
+      const got = await next(e)
+      return got?.value?.value ? { ...got, value: { ...got.value, value: raced(got.value.value) } } : got
+    }
+    return next(e)
+  })
+  return trap
+}
+
+const linkOf = (board: any, id: string) => board?.runs?.flatMap((r: any) => r.groups ?? []).find((g: any) => g.id === id)?.linked
+
+test('« ↗ Worker » : une écriture qui lève après la pose du lien l’annule et le dit', { timeoutMs: 15000 }, async ($, on) => {
+  const trap = throwOnSelection(on)
+  const { filled, toasts } = await xhighWorld($, on)
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
+  await ui.press({ key: 'launch-linked-B' })
+  await ui.unmount()
+  expect(trap.fired).toBe(1)
+  // Rien dans la saisie, le lien annulé, et le toast fixé.
+  expect(filled).toEqual([])
+  expect(linkOf(trap.last, 'B')).toBeUndefined()
+  expect(toasts).toContain(DROPPED_CLICK('B'))
+  // B redevient lançable.
+  const again = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
+  expect(await again.find({ key: 'launch-linked-B' })).toBeDefined()
+  await again.unmount()
+})
+
+test('« ↗ Worker » : le lien qu’un autre envoi a posé pendant la préparation reste quand l’exception annule ceux du clic', { timeoutMs: 15000 }, async ($, on) => {
+  const other = 76_000_777
+  const trap = throwOnSelection(on, { at: other })
+  const { filled, toasts } = await xhighWorld($, on)
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
+  await ui.press({ key: 'launch-parallel-linked' })
+  await ui.unmount()
+  expect(trap.fired).toBe(1)
+  expect(filled).toEqual([])
+  // A garde le lien de l'autre envoi ; B, lié par ce clic, redevient à lancer, et seul B est dit.
+  expect(linkOf(trap.last, 'A')?.at).toBe(other)
+  expect(linkOf(trap.last, 'B')).toBeUndefined()
+  expect(toasts).toContain(DROPPED_CLICK('B'))
 })

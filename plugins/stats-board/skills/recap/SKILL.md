@@ -16,7 +16,7 @@ Tous les chiffres viennent du script, qui interroge ccusage et lit les fichiers 
      node "${CLAUDE_SKILL_DIR}/recap.mjs" "${CLAUDE_SESSION_ID}"
      ```
 
-   - une mission, par le titre de son manager ou son début (les workers de flow-board, dont le titre reprend celui de la mission coupé et suivi de « … > Groupe X », « … › Groupe X » avant flow-board 0.61.0, sont retrouvés aussi) :
+   - une mission, par le titre de son manager ou son début (les workers de flow-board, dont le titre reprend celui de la mission coupé et suivi de « … · Groupe X », ou à l'ancienne forme « … > Groupe X » et « … › Groupe X » avant flow-board 0.61.0, sont retrouvés aussi, le « · » d'un titre de mission compté comme une espace ; ceux d'une mission dont le titre n'est qu'un rôle, « Bug » par exemple, n'ont pas de préfixe : passer par `--worktrees` ou `--discussions`) :
 
      ```bash
      node "${CLAUDE_SKILL_DIR}/recap.mjs" --parcours "<début du titre>"

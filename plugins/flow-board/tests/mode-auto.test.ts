@@ -50,8 +50,26 @@ const world = (on: any) => {
     if (unreadable.board && e.key === 'board:') throw new Error('EIO')
     return { value: mem[e.key] }
   })
-  on('store.set', (_$: unknown, e: { key: string; value: unknown }) => {
+  // `onConfirmSet` passe pendant la prochaine écriture d'une date du clic (une fois) ; `isConfirmRefused` refuse ensuite les suivantes.
+  const probe: { onConfirmSet?: () => Promise<void>; isConfirmRefused: boolean } = { isConfirmRefused: false }
+  on('store.set', async (_$: unknown, e: { key: string; value: unknown }) => {
+    if (e.key.startsWith('auto-confirm:')) {
+      if (probe.isConfirmRefused) throw new Error('EACCES')
+      const held = probe.onConfirmSet
+      probe.onConfirmSet = undefined
+      if (held) await held()
+    }
     mem[e.key] = e.value === undefined ? undefined : JSON.parse(JSON.stringify(e.value))
+    return { value: undefined }
+  })
+  const notices: string[] = []
+  const toasts: string[] = []
+  on('ui.notify', (_$: unknown, e: { text: string }) => {
+    notices.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.toast', (_$: unknown, e: { text: string }) => {
+    toasts.push(e.text)
     return { value: undefined }
   })
   on('fs.exists', (_$: unknown, e: { path: string }) => ({ value: isBoardFile(e.path) ? disk.board !== undefined : e.path in files }) as any)
@@ -77,7 +95,7 @@ const world = (on: any) => {
   on('prompt.fill', () => ({ isFilled: true }))
   // Le message de consigne que le mod envoie au repos (mode auto allumé) entre dans la session.
   on('prompt.submit', (_$: unknown, e: { text: string }) => ({ text: e.text }))
-  return { mem, disk, ids, unreadable }
+  return { mem, disk, ids, unreadable, probe, notices, toasts }
 }
 type World = ReturnType<typeof world>
 const start = ($: any) => $.session.start({ cwd: '', surface: null, isInteractive: true })
@@ -148,6 +166,30 @@ test('« ⚡ Auto » : le premier clic montre ce que l’activation vaut, « Con
   expect(storedRun(w).auto).toMatchObject({ offWhy: 'coupé par toi' })
   expect(storedRun(w).auto!.offAt!).toBeGreaterThan(storedRun(w).auto!.onAt!)
   for (const surface of SURFACES) expect(await bandText($, surface)).not.toMatch(/⚡\sAuto/)
+})
+
+test('Confirmer, la seconde date refusée : pause « écriture de la mission ratée », pas « coupé par toi »', { timeoutMs: 20000 }, async ($, on) => {
+  const { clock, ...w } = await running($, on, T0)
+  await settle(clock, 1)
+  const at = T0 + 1000
+  // Pendant l'écriture de la date du clic, une relecture fusionne un « éteint à » plus récent écrit par une autre
+  // copie (la mission a bougé entre la lecture et l'écriture) ; puis le stockage du mod refuse toute date.
+  w.probe.onConfirmSet = async () => {
+    const b = storedBoard(w)
+    seed(w, { ...b, runs: b.runs.map(r => ({ ...r, auto: { onAt: T0 + 10, onBy: 'sa', offAt: at + 3000, offWhy: 'coupé par toi' }, updatedAt: at + 3000 })) })
+    await settle(clock, 6)
+    w.probe.isConfirmRefused = true
+  }
+  await press($, 'auto-on')
+  await press($, 'auto-confirm')
+  await settle(clock, 6)
+  const run = storedRun(w)
+  expect(isAutoOn(run)).toBe(false)
+  expect(run.auto).toMatchObject({ offWhy: 'écriture du parcours ratée' })
+  // Notifiée une fois, « t'attend » hors d'un tour, aucun toast « ⚡ Auto coupé ».
+  expect(w.notices.filter(t => t === 'Mission Boutique : auto en pause (écriture de la mission ratée)').length).toBe(1)
+  expect(run.waitsUser).toBeDefined()
+  expect(w.toasts.some(t => t.startsWith('⚡ Auto coupé'))).toBe(false)
 })
 
 test('« Annuler » laisse l’auto éteint et referme la confirmation', { timeoutMs: 20000 }, async ($, on) => {

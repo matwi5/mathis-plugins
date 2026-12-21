@@ -9,14 +9,14 @@ import { atom, read, update } from 'claude-code'
 
 import type { Board } from '../types'
 import { applyCardChange, cardsListFile, keepsAllButRanks, keepsCards, parseCardsList, type CardChange, type CardWriteState } from './cards-list.ts'
-import { cardStateOf, hasRetro, isRetroCardDue, retroOf, sameFolder, soundCard, type LaunchCard } from './launch.ts'
+import { cardStateOf, hasRetro, isAppSessionId, isLaunchId, isRecordStale, isRetroCardDue, retroOf, sameFolder, soundCard, type LaunchCard } from './launch.ts'
 import { seatForWrite } from './register.tsx'
 import { retroCard, retroCardId } from './retro-coo.ts'
 import { normRoot } from './basics.ts'
 import { claudeHome } from './socle-session.ts'
 import { isSettingMissing } from './relais-choix.ts'
 import { coordinationName } from './siege-coo.ts'
-import { readMissionReport } from './missions-coo.ts'
+import { launchIdsIn, readMissionReport } from './missions-coo.ts'
 
 /** Le board de cette discussion, lu seulement (le moteur ne suit une source d'état que déclarée dans le module qui la lit). */
 const boardAtom = atom({ plugin: 'flow-board', key: 'board' } as const, null as Board | null)
@@ -244,7 +244,16 @@ export async function surveyCards($: any): Promise<CardWriteState> {
   } catch {
     // Rien : la copie se refait au relevé suivant.
   }
-  return copyOldCards($)
+  const copied = await copyOldCards($)
+  // Les marques de doute d'un id d'app dont l'écriture avait raté, retentées tant que le siège est ici.
+  if (copied === 'ok') {
+    try {
+      await markDoubts($)
+    } catch {
+      // Rien : la marque se retente au relevé suivant ; le doute reste en mémoire.
+    }
+  }
+  return copied
 }
 
 /**
@@ -295,6 +304,147 @@ export function writeCards($: any, change: CardChange): Promise<CardWrite> {
   return queued(async () => {
     const copied = await copyNow($)
     return copied === 'ok' ? writeNow($, change) : no(copied)
+  })
+}
+
+/**
+ * Les ids d'app vus dans cette discussion pour chaque lancement, au retour de `start_session` (le premier vu) : une
+ * seconde réponse qui en donne un autre met le lancement en doute, même si l'écriture de la première a raté.
+ */
+const appsSeen = new Map<string, string>()
+/**
+ * Les lancements dont cette discussion doute : deux ids d'app différents vus, ou un appel qui n'était pas net (plusieurs
+ * lancements nommés, une réponse sans exactement un id en forme, un spécialiste). Le doute reste en mémoire même si
+ * l'écriture de sa marque rate : aucun id ne s'écrit plus pour eux, la lecture (`appOfNow` de register.tsx) n'en rend
+ * aucun, et la marque se retente à chaque réponse et à chaque relevé du siège (`markDoubts`).
+ */
+const appsDoubted = new Set<string>()
+
+/** Le lancement est en doute dans cette discussion (`appsDoubted`) : aucun id d'app ne vaut pour lui. */
+export const isAppDoubted = (launch: string): boolean => appsDoubted.has(launch)
+
+/** Les ids de lancement en forme que porte l'entrée `prompt` d'un `start_session`, chacun une fois. */
+const launchesOfPrompt = (prompt: unknown): string[] => [...new Set(launchIdsIn(typeof prompt === 'string' ? prompt : ''))].filter(isLaunchId)
+
+/**
+ * L'id `local_…` que porte la réponse d'un `start_session`, lu dans ses textes tels quels (`textsOf`) : exactement un id
+ * distinct, en forme ; sinon null. Un id précédé d'autre chose que le début du texte, un blanc, un guillemet ou une
+ * ouverture (`x-local_ab`, `/local_ab`), ou suivi d'autre chose que la fin, un blanc, un guillemet ou une ponctuation de
+ * fin elle-même suivie de la fin, d'un blanc ou d'un guillemet (`local_ab:cd`, `local_ab/cd`, `local_ab.cd`,
+ * `local_ab\cd`), est hors forme : jamais coupé en un id plus court, toute la réponse rend null.
+ */
+const appOfResult = (result: unknown): string | null => {
+  const texts = textsOf(result, 0)
+  if (texts === null) return null
+  const ids = new Set<string>()
+  for (const text of texts) {
+    for (const m of text.matchAll(/local_[A-Za-z0-9_-]*/g)) {
+      const at = m.index ?? 0
+      // À gauche : le début du texte, un blanc, un guillemet ou une ouverture ; à droite, la même règle que plus haut.
+      if (at > 0 && !/[\s"'([{<«]/.test(text[at - 1]!)) return null
+      if (!/^(?:$|[\s"'»]|[.,;!?)\]}>]+(?:$|[\s"'»]))/.test(text.slice(at + m[0].length))) return null
+      ids.add(m[0])
+    }
+  }
+  const [only, ...more] = [...ids]
+  return more.length === 0 && isAppSessionId(only) ? only : null
+}
+
+/**
+ * Les textes d'une réponse d'outil (une chaîne, ou les chaînes d'un objet ou d'une liste, à toute profondeur jusqu'à
+ * 8, 200 au plus), lus tels quels, sans passer par JSON (où un \ ou une fin de ligne s'écrivent en deux signes) ;
+ * null au-delà de ces bornes.
+ */
+const textsOf = (v: unknown, depth: number): string[] | null => {
+  if (typeof v === 'string') return [v]
+  if (v === null || typeof v !== 'object') return []
+  if (depth >= 8) return null
+  const out: string[] = []
+  for (const x of Array.isArray(v) ? v : Object.values(v)) {
+    const got = textsOf(x, depth + 1)
+    if (got === null) return null
+    out.push(...got)
+    if (out.length > 200) return null
+  }
+  return out
+}
+
+/**
+ * La marque de doute d'un lancement en doute, sur la carte qui le porte encore avec un `app` (dans la file des écritures
+ * des cartes) : `app` retiré, `appDoubt` posé, seulement si la carte relue à l'écriture porte encore ce même `app`.
+ * Une carte sans `app` n'est pas touchée : le doute en mémoire suffit à n'en écrire aucun. Jamais une carte de rétro.
+ */
+async function markDoubtNow($: any, launch: string): Promise<CardWriteState | 'skipped'> {
+  const got = await readCards($)
+  if (got.state === 'unread') return 'unread'
+  const card = got.cards.find(c => c.launch?.id === launch)
+  if (!card?.launch || card.of !== undefined || card.launch.appDoubt === true || card.launch.app === undefined) return 'skipped'
+  const was = card.launch.app
+  const { app: _, ...bare } = card.launch
+  const expect = (fresh: readonly LaunchCard[]) => fresh.some(c => c.id === card.id && c.at === card.at && c.launch?.id === launch && c.launch.appDoubt !== true && c.launch.app === was)
+  return (await writeNow($, { kind: 'set', id: card.id, card: { ...card, launch: { ...bare, appDoubt: true as const } }, expect })).state
+}
+
+/** Retente la marque de chaque lancement en doute (au relevé du siège, après la copie de l'ancien état) ; rien sans doute. */
+function markDoubts($: any): Promise<void> {
+  if (appsDoubted.size === 0) return Promise.resolve()
+  return queued(async () => {
+    if ((await copyNow($)) !== 'ok') return
+    for (const launch of appsDoubted) await markDoubtNow($, launch)
+  })
+}
+
+/**
+ * Chez le COO, au retour d'un `start_session` qui n'a pas été refusé (l'appelant le vérifie ; `isMain` : du fil
+ * principal ; `isError` : l'appel est revenu en erreur, et il a peut-être ouvert une discussion ; un refus ou une
+ * interruption par la personne, qui n'ouvre rien, n'arrive jamais ici : le hook `tool.call` l'écarte) :
+ * l'id d'app de la discussion ouverte pour un lancement de carte va sur cette carte (`launch.app`), une fois, par
+ * `writeNow` (`set`), dans la file des écritures des cartes (relecture, décision et écriture ne se croisent jamais),
+ * seulement quand l'appel est net : du fil principal, sans erreur, un seul lancement nommé dans l'entrée `prompt`, exactement un id
+ * `local_…` en forme dans la réponse. Un appel qui nomme un lancement sans être net met chaque lancement nommé en doute
+ * (`appsDoubted`). Un id différent de celui déjà vu ou écrit pour ce lancement le met en doute aussi. Un lancement en
+ * doute n'a plus d'id écrit, et sa marque (`appDoubt`, `app` retiré) se pose sur une carte qui porte un `app`, même
+ * au-delà des 10 minutes du clic ; rien ne retire ensuite cette marque. Rien n'est écrit pour une carte de rétro (sa
+ * mission peut naître dans la discussion du manager, sans start_session), qu'aucune carte n'a ce lancement, qu'un
+ * premier id arrive 10 minutes ou plus après le clic, que la liste ne se lit pas ou que l'écriture est refusée (sans
+ * nouvel essai, sauf la marque de doute : `markDoubts`). Invariant : « L'id d'app gardé pour une mission ne désigne
+ * jamais une autre discussion que celle que le lancement de cette mission a ouverte : il n'est écrit qu'une fois, depuis
+ * la réponse de start_session de ce lancement, jamais deviné ni recalculé, et dans le doute (valeur hors forme, deux
+ * valeurs différentes, lecture ratée) il est absent. »
+ */
+export function noteLaunchApp($: any, prompt: unknown, result: unknown, isMain: boolean, isError = false): Promise<CardWriteState | 'skipped'> {
+  const launches = launchesOfPrompt(prompt)
+  if (launches.length === 0) return Promise.resolve('skipped')
+  const app = isMain && !isError && launches.length === 1 ? appOfResult(result) : null
+  if (app === null) {
+    for (const l of launches) appsDoubted.add(l)
+    return queued(async (): Promise<CardWriteState | 'skipped'> => {
+      if ((await copyNow($)) !== 'ok') return 'skipped'
+      for (const l of launches) await markDoubtNow($, l)
+      return 'skipped'
+    })
+  }
+  const launch = launches[0]!
+  // Le doute d'un second id se note tout de suite, hors de la file : une lecture entre-temps (`appOfNow`) le voit.
+  const seen = appsSeen.get(launch)
+  if (seen === undefined) appsSeen.set(launch, app)
+  else if (seen !== app) appsDoubted.add(launch)
+  return queued(async (): Promise<CardWriteState | 'skipped'> => {
+    const copied = await copyNow($)
+    if (copied !== 'ok') return copied
+    const got = await readCards($)
+    if (got.state === 'unread') return 'unread'
+    const card = got.cards.find(c => c.launch?.id === launch)
+    if (!card?.launch || card.of !== undefined || card.launch.appDoubt === true) return 'skipped'
+    const was = card.launch.app
+    if (was !== undefined && was !== app) appsDoubted.add(launch)
+    // Le doute d'abord, quelle que soit l'heure : la marque ne fait que retirer.
+    if (appsDoubted.has(launch)) return markDoubtNow($, launch)
+    if (was === app) return 'none'
+    if (isRecordStale(card.launch, await $.clock.now())) return 'skipped'
+    // Sur la liste relue à l'écriture : la même carte, à la même date, avec ce lancement, sans doute ni id d'app.
+    const expect = (fresh: readonly LaunchCard[]) => fresh.some(c => c.id === card.id && c.at === card.at && c.launch?.id === launch && c.launch.appDoubt !== true && c.launch.app === undefined)
+    return (await writeNow($, { kind: 'set', id: card.id, card: { ...card, launch: { ...card.launch, app } }, expect })).state
   })
 }
 

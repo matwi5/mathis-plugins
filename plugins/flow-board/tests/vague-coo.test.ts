@@ -242,6 +242,90 @@ test('chez le manager : un envoi refusé annule les liens, le dit, et la vague n
   expect(w.prompts.filter(p => /Confie/.test(p))).toHaveLength(0)
 })
 
+
+// Une exception de la préparation de la vague, après la pose des liens (la table des commandes relue hors forme, null,
+// que le brief lit : un hook de test qui lève est écarté par le moteur, l'état en mémoire répondant dessous) : les liens que
+// cet appel a posés s'annulent, la vague le dit par son toast et ne se rejoue pas. Invariant : un groupe n'est jamais
+// laissé lié à un worker qu'aucune demande de lancement n'a suivi, et un lien qu'un autre chemin a posé n'est jamais
+// annulé à sa place.
+
+/**
+ * La table des commandes (clé `commands`, lue par le brief) relue null une fois, dès qu'un board écrit porte un lien
+ * de groupe : le brief lève ; `race` : avant, un autre envoi a lié A à une autre date (le board relu le porte, comme
+ * « Annuler » puis « ↗ Worker » l'écriraient), jusqu'à ce qu'une écriture le garde.
+ */
+const throwAfterLink = (on: any, race?: { at?: number; activeId?: string }) => {
+  const trap = { isLinked: false, fired: 0, isRacing: false }
+  const raced = (board: any) =>
+    race?.activeId !== undefined
+      ? { ...board, activeId: race.activeId }
+      : { ...board, runs: board.runs.map((r: any) => ({ ...r, groups: r.groups?.map((g: any) => (g.id === 'A' ? { ...g, linked: { ...g.linked, at: race!.at } } : g)) })) }
+  on('state.set', (_$: unknown, e: any, next: any) => {
+    if (e.key === 'board') {
+      const runs: any[] = e.value?.runs ?? []
+      if (runs.some(r => r.groups?.some((g: any) => g.linked !== undefined))) trap.isLinked = true
+      if (trap.isRacing && race?.at !== undefined && runs.some(r => r.groups?.some((g: any) => g.id === 'A' && g.linked?.at === race.at))) trap.isRacing = false
+    }
+    return next(e)
+  })
+  on('state.get', async (_$: unknown, e: any, next: any) => {
+    if (e.key === 'commands' && trap.isLinked && trap.fired === 0) {
+      trap.fired += 1
+      if (race) trap.isRacing = true
+      return { value: { value: null, version: 1 } }
+    }
+    if (e.key === 'board' && trap.isRacing) {
+      const got = await next(e)
+      return got?.value?.value ? { ...got, value: { ...got.value, value: raced(got.value.value) } } : got
+    }
+    return next(e)
+  })
+  return trap
+}
+
+// Une autre mission devenue active pendant la préparation : les annulations n'écrivent rien (elles ne touchent que la
+// mission active), et le toast dit les groupes restés liés, leur mission nommée, sans renvoyer à une ligne d'une autre.
+test('chez le manager : quand l’exception tombe après qu’une autre mission est devenue active, le toast dit les groupes restés liés et leur mission', { timeoutMs: 30000 }, async ($, on) => {
+  const trap = throwAfterLink(on, { activeId: 'mautre0001' })
+  const { clock, w } = await managerWith($, on, ['A', 'B'])
+  const wave = { id: 'cwave0001', kind: 'wave', run: stored(w).runs.find(r => r.title === 'Ici')!.id, at: T0, wave: 'cwaveclic1', groups: ['A', 'B'] }
+  w.coord.text = coordFile([wave])
+  await settle(clock, 6)
+  expect(trap.fired).toBe(1)
+  expect(w.prompts.filter(p => /Confie/.test(p))).toHaveLength(0)
+  expect(w.toasts).toContain('⇉ La vague du COO n’est pas partie. Rien n\'est parti : A, B de « Ici » restent liés sans demande (« Annuler » une fois cette mission reprise ici).')
+})
+
+test('chez le manager : une écriture qui lève après la pose des liens les annule, le dit, et la vague ne se rejoue pas', { timeoutMs: 30000 }, async ($, on) => {
+  const trap = throwAfterLink(on)
+  const { clock, w, here, wave } = await managerWith($, on, ['A', 'B'])
+  w.coord.text = coordFile([wave])
+  await settle(clock, 6)
+  expect(trap.fired).toBe(1)
+  expect(stored(w).runs.find(r => r.id === here.id)!.groups!.every(g => g.linked === undefined)).toBe(true)
+  expect(w.toasts.some(t => /La vague du COO n’est pas partie : A, B restent à lancer/.test(t))).toBe(true)
+  expect(w.prompts.filter(p => /Confie/.test(p))).toHaveLength(0)
+  // Notée appliquée : la relecture suivante ne la rejoue pas.
+  await settle(clock, 11)
+  expect(w.prompts.filter(p => /Confie/.test(p))).toHaveLength(0)
+  expect(w.toasts.filter(t => /La vague du COO n’est pas partie/.test(t))).toHaveLength(1)
+})
+
+test('chez le manager : le lien qu’un autre envoi a posé pendant la préparation reste quand l’exception annule ceux de la vague', { timeoutMs: 30000 }, async ($, on) => {
+  const other = T0 + 777
+  const trap = throwAfterLink(on, { at: other })
+  const { clock, w, here, wave } = await managerWith($, on, ['A', 'B'])
+  w.coord.text = coordFile([wave])
+  await settle(clock, 6)
+  expect(trap.fired).toBe(1)
+  const groups = stored(w).runs.find(r => r.id === here.id)!.groups!
+  // A garde le lien de l'autre envoi ; B, lié par la vague, redevient à lancer.
+  expect(groups.find(g => g.id === 'A')!.linked?.at).toBe(other)
+  expect(groups.find(g => g.id === 'B')!.linked).toBeUndefined()
+  expect(w.prompts.filter(p => /Confie/.test(p))).toHaveLength(0)
+  // Le toast ne dit à lancer que B : A, lié par l'autre envoi, n'a plus de « ↗ Worker » sur sa ligne.
+  expect(w.toasts).toContain('⇉ La vague du COO n’est pas partie : B restent à lancer (« ↗ Worker » sur leur ligne).')
+})
 test('au découpage, la consigne donne les fichiers que les autres missions vont encore toucher, neutralisés et bornés', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)

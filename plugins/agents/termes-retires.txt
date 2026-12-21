@@ -20,3 +20,5 @@
 1.0.2	session autonome
 1.0.2	linked session
 1.0.2	main discussion
+# L'outil advisor ne règle plus les postes : plus aucun spécialiste n'a la phrase qui le lui interdisait.
+1.5.0	N'appelle jamais l'outil `advisor`

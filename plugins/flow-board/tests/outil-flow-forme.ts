@@ -258,6 +258,13 @@ export const TOOL_SHAPE: unknown = {
           },
           "type": "array"
         },
+        "pluginPistes": {
+          "enum": [
+            "prompt",
+            "last"
+          ],
+          "type": "string"
+        },
         "order": {
           "items": {
             "type": "string"
@@ -668,25 +675,44 @@ export const TOOL_SHAPE: unknown = {
     "pistes": {
       "items": {
         "properties": {
+          "context": {
+            "type": "string"
+          },
           "files": {
             "items": {
               "type": "string"
             },
             "type": "array"
           },
+          "forPlugins": {
+            "type": "boolean"
+          },
           "op": {
             "enum": [
               "add",
               "edit",
               "comment",
-              "drop"
+              "drop",
+              "avis-keep",
+              "avis-drop"
             ],
             "type": "string"
           },
           "piste": {
             "type": "string"
           },
+          "plugin": {
+            "type": "string"
+          },
           "reason": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "haute",
+              "moyenne",
+              "basse"
+            ],
             "type": "string"
           },
           "text": {

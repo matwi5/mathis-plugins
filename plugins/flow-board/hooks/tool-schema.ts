@@ -319,6 +319,7 @@ export const TOOL_SCHEMA = {
         toClose: { type: 'array', items: { type: 'string' } },
         discussionsClosed: { type: 'array', items: { type: 'object', properties: { session: { type: 'string' }, state: { type: 'string', enum: [...DISCUSSION_STATES, POSTPONED_STATE] }, why: { type: 'string' } }, required: ['session', 'state'] } },
         order: { type: 'array', items: { type: 'string' } },
+        pluginPistes: { type: 'string', enum: ['prompt', 'last'] },
         unmarked: { type: 'string', enum: [...UNMARKED_ANSWERS] },
         night: { type: 'array', items: { type: 'object', properties: { mission: { type: 'string' }, watch: { type: 'string' }, act: { type: 'string' }, group: { type: 'string' }, running: { type: 'boolean' } }, required: ['mission', 'watch', 'act'] } },
         gleaned: { type: 'array', items: { type: 'object', properties: { mission: { type: 'string' }, added: { type: 'array', items: { type: 'string' } }, attached: { type: 'array', items: { type: 'string' } }, postponed: { type: 'boolean' } }, required: ['mission', 'added', 'attached'] }, description: 'Gleaned closed mission: entry ids added and still attached; "postponed": nothing noted' },
@@ -381,7 +382,7 @@ export const TOOL_SCHEMA = {
     card: {
       type: 'object',
       description:
-        'COO only, alone in its call: a launch card for a new mission, which the user launches with one click (never without it). Start from ask-matt (path in the COO statement). Mode: "auto" by default; "manual" for a judgement task, a change of rules loaded in every session (config/rules/, a CLAUDE.md), or when the user wants to follow the framing. Effort: "high"; for a start where the manager does a worker\'s work (/implement of ready tickets, /tdd, /code-review), the level of « Effort d’un worker de groupe », section 11 in reference/effort-workers.md of flow-board, never xhigh there; "xhigh" only proposed, in manual. Folder: travail/<subject>/, letters, digits and dashes; ask the user when none fits. The same folder again updates the card, unless launching or launched. Texts in the user\'s language',
+        'COO only, alone in its call: a launch card for a new mission, which the user launches with one click (never without it). Start from ask-matt (path in the COO statement). Mode: "manual" for a judgement task, a rule change loaded in every session (config/rules/, CLAUDE.md) or a framing the user follows; else "auto", whatever the default mode. Effort: "high"; for a start where the manager does a worker\'s work (/implement of ready tickets, /tdd, /code-review), the level of « Effort d’un worker de groupe », section 11 in reference/effort-workers.md of flow-board, never xhigh there; "xhigh" only proposed, in manual. Folder: travail/<subject>/, letters, digits and dashes; ask the user when none fits. The same folder again updates the card, unless launching or launched. Texts in the user\'s language',
       properties: {
         title: { type: 'string', description: "The mission's title, 3 to 6 words" },
         idea: { type: 'string', description: 'Id of the roadmap idea it launches, if any' },
@@ -422,11 +423,15 @@ export const TOOL_SCHEMA = {
       items: {
         type: 'object',
         properties: {
-          op: { type: 'string', enum: ['add', 'edit', 'comment', 'drop'] },
+          op: { type: 'string', enum: ['add', 'edit', 'comment', 'drop', 'avis-keep', 'avis-drop'] },
           piste: { type: 'string' },
           text: { type: 'string' },
           files: { type: 'array', items: { type: 'string' } },
           reason: { type: 'string' },
+          forPlugins: { type: 'boolean' },
+          plugin: { type: 'string' },
+          severity: { type: 'string', enum: ['haute', 'moyenne', 'basse'] },
+          context: { type: 'string' },
         },
         required: ['op', 'piste'],
       },

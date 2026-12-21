@@ -212,6 +212,10 @@ export type View = {
   agentsAlert?: boolean | 'lost'
   /** Le réglage « revue de sécurité » du projet, relu à ce rendu ; absent ou `unread` : montré « activée ». Jamais lu par une décision. */
   security?: SecurityReview
+  /** Le bouton « ⚡ Auto » de la mission active est coloré : le mode par défaut se lit « auto », mission ouverte à la main jamais allumée (`autoLeadNow`). */
+  isAutoLead?: boolean
+  /** La mission « Pistes de rétro » qui n'a plus rien à découper, constatée ici (`SuggestOpts`) ; absent ou null : aucune. */
+  nothingToCut?: string | null
   /** Les effacements que cette discussion fait en ce moment (R1, S36) : `run:<id>` ou `session:<id>`, et leur titre. */
   erasing?: readonly { key: string; title: string }[]
   /** Les prix des modèles tirés de ccusage (Q15) ; null tant qu'ils manquent : « coût indisponible ». */
@@ -287,8 +291,8 @@ export type Actions = {
   launchAll: () => unknown
   /** Confie un groupe prêt à un worker ; la mission reste dans cette discussion. */
   launchGroupLinked: (id: string) => unknown
-  /** Le même worker, en xhigh imposé ; `surface` : celle de l'appui (l'app y plafonne l'effort). */
-  launchGroupLinkedXhigh: (id: string, surface?: string) => unknown
+  /** Le même worker, en xhigh imposé. */
+  launchGroupLinkedXhigh: (id: string) => unknown
   /** Le worker Fable (Fable 5.2 high par son mod), imposé sans question, avec son seul brief Fable. */
   launchGroupLinkedFable: (id: string) => unknown
   /** Annule l'envoi d'un groupe à un worker qui n'a pas été lancé. */
@@ -911,7 +915,7 @@ const ticketParts = (run: Run): BarPart[] => {
 const GROUP_COLORS = [C.blue, C.teal, C.magenta, C.coral, C.indigo, C.sand]
 
 /**
- * Où en est le worker d'un groupe : à lancer, arrêté par une erreur (rouge, tant que sa note d'arrêt est son dernier
+ * Où en est le worker d'un groupe : à lancer, arrêté (une erreur, ou une relance après compaction non entrée ; rouge, tant que sa note d'arrêt est son dernier
  * signal et que sa session n'a pas fini depuis : `shownWorkerStop`, un des textes fixes du mod), au travail, ou terminé
  * avec des tickets ouverts (ambre).
  */
@@ -972,12 +976,12 @@ type NextButton = { key: string; label: string; onPress: (press?: { surface?: st
 const nextButton = (k: Kit, b: NextButton): unknown =>
   b.isQuiet ? <k.Button key={b.key} plain={true} dimColor={true} label={b.label} onPress={b.onPress} /> : <k.Button key={b.key} {...(b.isPrimary ? { variant: 'primary' } : {})} label={b.label} onPress={b.onPress} />
 
-/** « ↗ xhigh », discret après « ↗ Worker » : le même groupe, en xhigh imposé ; l'appui donne sa surface. */
+/** « ↗ xhigh », discret après « ↗ Worker » : le même groupe, en xhigh imposé. */
 const xhighOf = (key: string, id: string, act: Actions): NextButton => ({
   key,
   isQuiet: true,
   label: `↗${NB}xhigh`,
-  onPress: press => act.launchGroupLinkedXhigh(id, press?.surface),
+  onPress: () => act.launchGroupLinkedXhigh(id),
 })
 const xhighButton = (k: Kit, key: string, id: string, act: Actions): unknown => nextButton(k, xhighOf(key, id, act))
 
@@ -2638,7 +2642,7 @@ const launchParts = (rec: NextLaunch, act: Actions): { buttons: NextButton[]; no
  * rétro ou qu'il n'y en a pas. Jamais la compaction, la rétro ni « xhigh » ; rien en pleine étape.
  */
 const nextStepOf = (run: Run, view: View, act: Actions): { title: string; note: string; buttons: NextButton[]; lead: NextButton | null; preview: string[]; quota?: string } | null => {
-  const sug = suggestionsFor(run, { hasPullRequests: view.sync.isGitHub !== false, isVersionSet: view.sync.isVersionSet, versionUnits: view.sync.versionUnits, security: view.security ?? 'unread' })
+  const sug = suggestionsFor(run, { hasPullRequests: view.sync.isGitHub !== false, isVersionSet: view.sync.isVersionSet, versionUnits: view.sync.versionUnits, security: view.security ?? 'unread', nothingToCut: view.nothingToCut ?? null })
   const rec = nextLaunchFor(run, outsideOf(view))
   const phase = currentPhase(run)
   if (rec === null && sug.primary === null && !sug.canFinish) return null
@@ -2683,6 +2687,7 @@ const nextStepOf = (run: Run, view: View, act: Actions): { title: string; note: 
     if (phase.status === 'done' && lead === null) lead = buttons.at(-1)!
   }
   if (sug.versionNote) note = sug.versionNote
+  if (sug.note) note = sug.note
   return { title, note, buttons, lead, preview: sug.versionPreview ?? [] }
 }
 
@@ -3166,7 +3171,9 @@ export const autoTickedLine = (labels: readonly string[]): string => `Tranché s
 
 /**
  * Le bouton « ⚡ Auto » de la mission active ici, seul moyen de l'allumer : un premier clic montre ce que l'activation vaut,
- * « Confirmer » l'allume pour cette discussion ; quand il envoie d'ici, le même bouton le coupe d'un clic.
+ * « Confirmer » l'allume pour cette discussion ; quand il envoie d'ici, le même bouton le coupe d'un clic. « ⚡ Auto » est
+ * coloré quand le mode par défaut du projet se lit « auto » pour une mission ouverte à la main jamais allumée
+ * (`view.isAutoLead`) : la couleur seule, les deux clics restent.
  */
 const autoRow = (k: Kit, run: Run, view: View, act: Actions): unknown => {
   const { Box, Button } = k
@@ -3211,7 +3218,7 @@ const autoRow = (k: Kit, run: Run, view: View, act: Actions): unknown => {
     <Box key="auto" flexDirection="row" flexWrap="wrap" alignItems="center" marginTop={1}>
       {state.kind !== 'on' && (
         <Box marginRight={1}>
-          <Button key="auto-on" label={`⚡${NB}Auto`} onPress={() => act.askAuto()} />
+          <Button key="auto-on" label={`⚡${NB}Auto`} {...(view.isAutoLead ? { variant: 'primary' as const } : {})} onPress={() => act.askAuto()} />
         </Box>
       )}
       {canCut && (

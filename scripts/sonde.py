@@ -14,6 +14,7 @@
     python3 scripts/sonde.py --garder        lancer un essai sans nettoyage sous ~/.claude à sa fin
     python3 scripts/sonde.py --nettoyer <sonde-xxxxxxxx>   nettoie après un essai interrompu (kill-session)
     python3 scripts/sonde.py --arriere-plan "<demande>"    une session d'arrière-plan (claude --bg), sans tmux
+    python3 scripts/sonde.py --arriere-plan "<demande>" --reglages '<json>'   la même, avec ces réglages (--settings)
     python3 scripts/sonde.py --arreter <dossier jetable>   claude stop sur la session notée dans ce dossier
     python3 scripts/sonde.py --retirer <dossier jetable>   claude rm sur elle, puis le nettoyage sous ~/.claude
 
@@ -70,7 +71,11 @@ une session tourne encore.
 
 Le mode d'arrière-plan essaie `claude --bg`, `claude stop` et `claude rm` (docs/commandes-claude.md, « Ce que
 laisse une session d'arrière-plan ») : `--arriere-plan "<demande>"` lance `claude --bg` avec cette demande
-(`--model`, `--effort`, `--desktop`) dans un dossier jetable neuf marqué comme les autres, sans la sonde ni
+(`--model`, `--effort`, `--desktop`, et `--reglages '<objet JSON>'`, réécrit en JSON compact et passé comme la
+valeur d'un seul argument `--settings`, sans shell, son journal n'en gardant que les clés de premier niveau, sa clé
+`env` passant le contrôle des `--env` (ni variable d'identité, ni l'id du lanceur) ;
+un texte qui n'est pas un objet JSON, ou `--reglages` sans `--arriere-plan`, est refusé avant tout dossier et
+tout lancement) dans un dossier jetable neuf marqué comme les autres, sans la sonde ni
 tmux (l'environnement de l'appelant ne passe pas à la session), hors de tout dépôt git (un dossier temporaire
 non approuvé répond « Workspace not trusted » : TMPDIR=<un dossier dédié, approuvé, hors de tout dépôt>), et note à
 côté de la marque l'id court de l'unique ligne « backgrounded · <id> » de sa sortie (`.sonde-arriere-plan`) ;
@@ -1170,6 +1175,59 @@ def git_tree_of(path):
     return None
 
 
+def background_settings(text, launcher=None):
+    """`--reglages '<json>'` : None sans réglages ; sinon (le texte à passer en valeur de `--settings`, ses clés
+    pour le journal). Le texte doit se lire comme un objet JSON (ni NaN ni Infinity, ni un nombre qui déborde
+    en infini, comme `1e400`) ; il repart réécrit en JSON compact et en ASCII, si bien qu'aucune forme du
+    texte reçu n'entre telle quelle dans la commande. Sa clé `env`, quand c'est un objet, passe le contrôle
+    des `--env` de tmux (`env_refusal`) : ni variable d'identité, ni valeur qui porte l'id du lanceur. Le
+    journal n'en garde que les clés de premier niveau, chacune écrite en JSON (une clé ne coupe pas sa
+    ligne). Hors de cette forme : SondeError, avant tout dossier et tout lancement."""
+    if text is None:
+        return None
+
+    def refuse(constant):
+        raise ValueError(f"{constant} n'est pas du JSON strict")
+
+    try:
+        if not isinstance(text, str):
+            raise ValueError("pas un texte")
+        data = json.loads(text, parse_constant=refuse)
+    except ValueError as err:
+        raise SondeError(f"--reglages attend un objet JSON ({err}) ; rien n'est lancé") from None
+    if not isinstance(data, dict):
+        raise SondeError(f"--reglages attend un objet JSON, pas {type(data).__name__} ; rien n'est lancé")
+    env = data.get("env")
+    if isinstance(env, dict):
+        # Clés en majuscules : sous Windows, `claude_code_session_id` est la même variable que la clé d'identité.
+        pairs = [f"{key.upper()}={value if isinstance(value, str) else json.dumps(value)}" for key, value in env.items()]
+        refusal = env_refusal(pairs, launcher)
+        if refusal:
+            raise SondeError(f"--reglages, clé env : {refusal}")
+    try:
+        # `allow_nan=False` : un nombre qui a débordé en infini à la lecture (`1e400`) n'est pas réécrit en
+        # `Infinity`, que le JSON de Claude Code refuserait.
+        value = json.dumps(data, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    except ValueError as err:
+        raise SondeError(f"--reglages attend un objet JSON fini ({err}) ; rien n'est lancé") from None
+    keys = ", ".join(json.dumps(key) for key in data) or "aucune"
+    return value, keys
+
+
+def settings_strings(value):
+    """Les textes d'un objet de réglages (valeurs, à toute profondeur), chacun sous sa forme brute et sous sa
+    forme échappée en JSON ASCII, pour masquer une sortie qui en recopierait un."""
+    if isinstance(value, str):
+        # Brute, chacune de ses lignes, échappée en ASCII ou non (la forme de `JSON.stringify`).
+        return {value, *value.splitlines(), json.dumps(value, ensure_ascii=True)[1:-1],
+                json.dumps(value, ensure_ascii=False)[1:-1]} - {""}
+    if isinstance(value, dict):
+        return set().union(*(settings_strings(v) for v in value.values()))
+    if isinstance(value, list):
+        return set().union(*(settings_strings(v) for v in value))
+    return set()
+
+
 def launch_background(args, claude, tmp=None, environ=None):
     """`--arriere-plan "<texte>"` : lance `claude --bg` avec cette demande dans un dossier jetable neuf (sous
     `tmp`, le dossier temporaire par défaut : `TMPDIR` le déplace), marqué comme un lancement dans tmux
@@ -1188,27 +1246,46 @@ def launch_background(args, claude, tmp=None, environ=None):
         raise SondeError(f"{parent} est dans le dépôt git {repo} : une session d'arrière-plan y tournerait dans ce "
                          "dépôt (et une racine git neuve n'est pas approuvée) ; TMPDIR=<un dossier hors de tout dépôt> ; "
                          "rien n'est lancé")
+    settings = background_settings(getattr(args, "reglages", None),
+                                   launcher_id(os.environ if environ is None else environ))
+    if settings and Path(str(claude)).suffix.lower() in (".cmd", ".bat"):
+        # Sous Windows, un `.cmd` passe par cmd.exe, qui relirait le JSON comme une ligne de commande.
+        raise SondeError(f"--reglages : {claude} est un script cmd.exe, pas un exécutable ; les réglages n'y "
+                         "passent pas sans shell ; rien n'est lancé")
     launcher = launcher_mark(os.environ if environ is None else environ)
     folder = Path(tempfile.mkdtemp(prefix="sonde-", dir=parent))
     journals = folder / "journaux"
     journals.mkdir()
     mark_launch(folder, claude, launcher=launcher)
     log_version(journals, claude, "avant")
-    log_line(journals, f"lancement en arrière-plan : claude --bg --model {args.model} --effort {args.effort} <demande> ; "
-                       f"lanceur : {launcher or 'aucun'}")
+    passed = ["--settings", settings[0]] if settings else []
+    shown = f" --settings <réglages, clés : {settings[1]}>" if settings else ""
+    log_line(journals, f"lancement en arrière-plan : claude --bg --model {args.model} --effort {args.effort}{shown} "
+                       f"<demande> ; lanceur : {launcher or 'aucun'}")
     try:
-        res = subprocess.run([str(claude), "--bg", "--model", args.model, "--effort", args.effort, text], cwd=folder,
-                             env=claude_env(environ), capture_output=True, text=True, timeout=120)
+        res = subprocess.run([str(claude), "--bg", "--model", args.model, "--effort", args.effort, *passed, text],
+                             cwd=folder, env=claude_env(environ), capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as err:
-        log_line(journals, f"claude --bg n'a pas abouti : {err}")
-        raise SondeError(f"claude --bg n'a pas abouti ({err}) : aucun id noté dans {folder} ; `claude agents` dit si "
+        # Le texte d'un délai dépassé recopie toute la commande, réglages compris : il ne sort pas.
+        why = "délai de 120 s dépassé" if isinstance(err, subprocess.TimeoutExpired) else err
+        log_line(journals, f"claude --bg n'a pas abouti : {why}")
+        raise SondeError(f"claude --bg n'a pas abouti ({why}) : aucun id noté dans {folder} ; `claude agents` dit si "
                          "une session est partie quand même")
-    for stream, out in (("sortie", res.stdout), ("erreur", res.stderr)):
+    # Dans le doute, masquer : une ligne de sortie qui porte les réglages, ou un de leurs textes sous sa forme
+    # brute ou échappée, n'entre ni au journal ni dans l'échec.
+    secrets = {settings[0], *settings_strings(json.loads(settings[0]))} if settings else set()
+
+    def masked(out):
+        return "\n".join("<ligne masquée : elle porte une valeur des réglages>" if any(s in line for s in secrets)
+                         else line for line in out.splitlines())
+
+    stdout, stderr = masked(res.stdout), masked(res.stderr)
+    for stream, out in (("sortie", stdout), ("erreur", stderr)):
         for line in out.splitlines():
             log_line(journals, f"claude --bg ({stream}) : {line}")
     short = launched_short_id(res.stdout) if res.returncode == 0 else None
     if short is None:
-        said = " ".join((res.stdout + res.stderr).split())[:500] or f"code {res.returncode}, sans sortie"
+        said = " ".join((stdout + stderr).split())[:500] or f"code {res.returncode}, sans sortie"
         hint = ""
         if "Workspace not trusted" in res.stderr:
             # Pas « approuver le dossier temporaire » : tout ce qu'un outil y décompresse hériterait de l'approbation.
@@ -1494,7 +1571,8 @@ def background_ref(ref, tmp=None):
 
 def background_main(args, tmp=None, home=None):
     """Le mode d'arrière-plan : un seul de `--arriere-plan`, `--arreter` et `--retirer`, sans les options de
-    tmux ni du nettoyage (`--model`, `--effort` et `--desktop` seulement, au lancement). Rend le code de sortie."""
+    tmux ni du nettoyage (`--model`, `--effort`, `--desktop` et `--reglages` seulement, au lancement). Rend le code
+    de sortie."""
     gestures = [name for name, value in (("--arriere-plan", args.arriere_plan), ("--arreter", args.arreter),
                                          ("--retirer", args.retirer)) if value is not None]
     others = [name for name, on in (("--dir", args.dir), ("--reprise", args.reprise), ("--titre", args.titre),
@@ -1502,7 +1580,8 @@ def background_main(args, tmp=None, home=None):
                                     ("--nettoyer", args.nettoyer is not None), ("--envoyer", args.envoyer is not None),
                                     ("--voir", args.voir), ("--touches", args.touches),
                                     ("--apres-session", args.apres_session),
-                                    ("--desktop", args.desktop and args.arriere_plan is None)) if on]
+                                    ("--desktop", args.desktop and args.arriere_plan is None),
+                                    ("--reglages", args.reglages is not None and args.arriere_plan is None)) if on]
     if len(gestures) != 1 or others:
         raise SondeError(f"{' et '.join(gestures)} : un seul geste d'arrière-plan à la fois, sans "
                          f"{', '.join(others) or 'autre geste'} ; rien n'est lancé")
@@ -1557,7 +1636,9 @@ def main():
     parser.add_argument("--nettoyer", metavar="NOM",
                         help="nettoie sous ~/.claude ce qu'a laissé l'essai du dossier jetable NOM (sonde-xxxxxxxx), interrompu, et remet le modèle par défaut du poste qu'un /model de l'essai a changé ; un dossier d'avant le 17/11/2026 (marque sans lanceur) n'est plus nettoyé ; un lancement en arrière-plan (--arriere-plan), une fois sa session retirée (--retirer)")
     parser.add_argument("--arriere-plan", metavar="TEXTE",
-                        help="lance une session d'arrière-plan (claude --bg) avec cette demande, dans un dossier jetable marqué, sans tmux ; avec --model, --effort et --desktop seulement")
+                        help="lance une session d'arrière-plan (claude --bg) avec cette demande, dans un dossier jetable marqué, sans tmux ; avec --model, --effort, --desktop et --reglages seulement")
+    parser.add_argument("--reglages", metavar="JSON",
+                        help="avec --arriere-plan : un objet JSON passé à claude --bg comme la valeur d'un seul argument --settings (le journal n'en garde que les clés)")
     parser.add_argument("--arreter", metavar="NOM",
                         help="claude stop sur la seule session d'arrière-plan notée dans le dossier jetable NOM (son nom ou son chemin)")
     parser.add_argument("--retirer", metavar="NOM",
@@ -1575,6 +1656,9 @@ def main():
             sys.exit(background_main(args))
         except SondeError as err:
             sys.exit(f"ÉCHEC : {err}")
+    if args.reglages is not None:
+        # Les réglages ne vont qu'à une session d'arrière-plan : refusés ici, avant tmux et tout dossier.
+        sys.exit("ÉCHEC : --reglages ne va qu'avec --arriere-plan ; rien n'est lancé")
     tmux = shutil.which("tmux")
     # `--nettoyer` d'un lancement en arrière-plan n'a pas de volet tmux à contrôler : il passe sans tmux.
     if not tmux and not (args.nettoyer is not None and not args.apres_session and args.envoyer is None

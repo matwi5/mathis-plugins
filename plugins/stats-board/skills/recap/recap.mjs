@@ -603,15 +603,38 @@ export function countSpecialists(projectsDir, info) {
   }
 }
 
-/** L'id de groupe d'un titre de worker de flow-board, « … > Groupe X · … » (« › » ou « ' » avant la 0.61.0). */
-const WORKER_TITLE = /\s[>›']\s+Groupe\s+([A-Za-z0-9]{1,12})(?![A-Za-z0-9])/
+/**
+ * L'id de groupe d'un titre de worker de flow-board, lu sur le titre tel qu'écrit : « … · Groupe X · … », et
+ * avant lui « … > Groupe X · … » (« › » ou « ' » avant encore). Un titre dont un ancien séparateur, le dernier,
+ * est suivi d'un rôle (« … > Bug · … », « … > Groupe X · … ») est à l'ancienne forme : il se lit comme avant,
+ * même quand le titre de la mission, devant, porte « · Groupe B · ». Sinon, un groupe trouvé après un ancien
+ * séparateur d'abord, comme avant ; puis le premier « · » du titre (le titre de la mission, en tête, n'en porte
+ * pas), suivi de « Groupe X », avec ou sans « (envoi N) », puis de « · », sauf un titre qui commence par un rôle
+ * (« Bug · … », « Groupe A · … » : sans préfixe, il se lit en entier, comme flow-board le lit).
+ */
+const OLD_SEPARATORS = /›|â€º| > | ' /g
+const OLD_WORKER_TITLE = /\s[>›']\s+Groupe\s+([A-Za-z0-9]{1,12})(?![A-Za-z0-9])/
+const NEW_WORKER_TITLE = /^[^·]*?\sÂ?·\s+Groupe\s+([A-Za-z0-9]{1,12})(?![A-Za-z0-9])\s*(?:\(envoi\s+\d+\)\s*)?Â?·/
+const STARTS_WITH_ROLE = /^\s*(?:groupe\s+[^\s·:,()]+(?:\s*\(envoi\s+\d+\))?|bug|pistes)\s*Â?·/i
+const workerGroup = (title) => {
+  const t = String(title ?? '')
+  const old = t.match(OLD_WORKER_TITLE)?.[1]
+  const seps = [...t.matchAll(OLD_SEPARATORS)]
+  const last = seps.at(-1)
+  // Un ancien titre « <mission> > <rôle> · … » : comme avant, quel que soit le titre de la mission.
+  if (last !== undefined && STARTS_WITH_ROLE.test(t.slice(last.index + last[0].length))) return old
+  if (old !== undefined) return old
+  const dotAt = t.search(/Â?·/)
+  if (seps.length > 0 && (dotAt < 0 || seps[0].index < dotAt)) return undefined
+  return STARTS_WITH_ROLE.test(t) ? undefined : t.match(NEW_WORKER_TITLE)?.[1]
+}
 
 /** Le libellé d'un rôle de `--discussions` : « Manager », « Diagnostic », « Worker <id du groupe> ». */
 const roleLabel = (role) => (role === 'manager' ? 'Manager' : role === 'diagnostic' ? 'Diagnostic' : `Worker ${String(role).slice('worker-'.length)}`)
 
 /** Le rôle d'une session retrouvée sans liste de discussions : un worker (son worktree `groupe-*` ou son titre), sinon le manager. */
 function roleOf(r, title) {
-  const group = String(title ?? '').match(WORKER_TITLE)?.[1]
+  const group = workerGroup(title)
   if (group) return { label: `Worker ${group}`, isWorker: true }
   if (r.project.includes(GROUP_WORKTREES)) return { label: 'Worker', isWorker: true }
   return { label: 'Manager', isWorker: false }
@@ -676,21 +699,31 @@ const dayClock = (ms, tz) => new Intl.DateTimeFormat('fr-FR', { timeZone: tz, da
 /** Le marqueur des dossiers de projet des worktrees de groupe : `<clé du projet>--claude-worktrees-groupe-<id>`. */
 const GROUP_WORKTREES = '--claude-worktrees-groupe-'
 
-/** Un titre sans les signes que flow-board retire du titre d'un worker (`linkedPrefix` de `hooks/register.tsx`). */
+/** Un titre sans les signes que flow-board retire du titre d'un worker (`linkedPrefix` de `hooks/closing.ts`). */
 const bareTitle = (s) => String(s ?? '').replace(/["`$\\«»]/g, '').replace(/\s+/g, ' ').trim()
 
 /**
+ * Un titre dont « · » (ou sa forme déformée « Â· »), « › », et « ' » ou « > » précédés d'une espace et suivis d'une
+ * espace ou de la fin deviennent une espace : flow-board les retire du titre de la mission dans celui d'un worker
+ * (`linkedPrefix`), à la fin du titre compris (« Foo ' » donne « Foo · Groupe A · … »).
+ */
+const withoutDot = (s) => s.replace(/Â?·|›/g, ' ').replace(/ ['>](?= |$)/g, ' ').replace(/\s+/g, ' ').trim()
+
+/**
  * Le titre `title` relève-t-il de la mission `prefix` ? Il commence par le préfixe, ou c'est celui d'un worker
- * de flow-board, « <titre de la mission coupé à 28 signes>… > Groupe X · … », dont le début coupé
- * commence le préfixe. Jusqu'à flow-board 0.60.0, le séparateur était « › », que l'app affichait « ' ».
+ * de flow-board, « <titre de la mission coupé à 28 signes>… · Groupe X · … », dont le début coupé
+ * commence le préfixe. Le séparateur et la tête coupée se lisent sur le titre tel qu'écrit : « · », et avant lui
+ * « > » (« › » jusqu'à flow-board 0.60.0, que l'app affichait « ' »). Puis le début se compare au préfixe une
+ * fois « · » remplacé par une espace des deux côtés : flow-board écrit « Foo Bar · Groupe A · … » pour la
+ * mission « Foo · Bar », dont les anciens workers s'appelaient « Foo · Bar > Groupe A · … ».
  */
 function titleMatches(title, prefix) {
   const t = bareTitle(title)
   const p = bareTitle(prefix)
   if (!p) return false
-  if (t.startsWith(p)) return true
-  const head = t.match(/^(.+?)… [>›'] /)?.[1]
-  return !!head && p.startsWith(head)
+  if (t.startsWith(p) || withoutDot(t).startsWith(withoutDot(p))) return true
+  const head = t.match(/^(.+?)… (?:[>›']|Â?·) /)?.[1]
+  return !!head && (p.startsWith(head) || withoutDot(p).startsWith(withoutDot(head)))
 }
 
 /** Une session de la mission : par son titre, ou par son dossier (worktree `groupe-*`, manager). */

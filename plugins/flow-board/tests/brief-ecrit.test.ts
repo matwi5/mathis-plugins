@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { briefFileName, tempDirForm } from '../hooks/closing.ts'
-import { BRIEF_RUBRICS } from '../hooks/decoupage.ts'
+import { BRIEF_RUBRICS, SCRIPT_UNSAFE_WHY } from '../hooks/decoupage.ts'
+import { APP_WORDS, IS_PLAIN, POSED } from './script-pose.ts'
 
 // Rétro « Coordinateur de parcours » (décision : un fichier par lancement, dans le dossier temporaire du système) : chaque lancement faisait rédiger
 // à Claude un brief d'après une consigne d'environ 6 000 signes, et un `sed` sur une apostrophe avait
@@ -87,20 +88,39 @@ const launch = async ($: any, on: any, disk: Disk = {}): Promise<{ text: string;
 
 test('le brief s’écrit dans le dossier temporaire du système, à un nom fait des ids et de l’heure ; la demande cite son chemin et la commande qui le passe', async ($, on) => {
   const { text, written } = await launch($, on, { tmp: `${TMP}/` })
-  const paths = Object.keys(written)
+  // Les briefs seuls : chaque brief a sa fiche de lancement à côté de lui (fiche-lancement.test.ts).
+  const paths = Object.keys(written).filter(path => path.endsWith('.md'))
   // Un seul brief par groupe, l'Opus, hors « ↗ Fable ».
   expect(paths.length).toBe(1)
   // Cité tel que le disque le nomme : le dossier résolu (ici /var → /private/var).
   expect(paths[0]).toMatch(new RegExp(`^/private${TMP}/flow-board-brief-[A-Za-z0-9_-]+-E-${NOW}\\.md$`))
-  // Le chemin cité pour le shell, et la commande qui le passe tel quel (CLI) ou par start_session (app).
-  expect(text).toContain(`brief du groupe E : '${paths[0]}'`)
+  // La seule voie : la commande du script de lancement, écrite en entier et sans guillemets (le chemin posé du script,
+  // le brief tel que le disque le nomme, son fichier d'ajout à côté) ; jamais l'app.
+  for (const word of APP_WORDS) expect([word, text.includes(word)]).toEqual([word, false])
+  expect(text).not.toContain('background : le texte du fichier du brief')
   expect(text).not.toContain('brief Fable')
-  expect(text).toContain(`test -s <brief> && claude --bg`)
-  expect(text).toContain(`"$(cat <brief> '<ajout>')"`)
-  expect(text).toContain('s\'il manque, ne lance pas cette session et dis-le-moi')
-  expect(text).toContain('start_session')
-  expect(text).toContain('background : le texte du fichier du brief, lu par cat, tel quel')
   expect(text).toContain('ne le réécris pas et ne le modifie pas')
+  if (IS_PLAIN) {
+    const addition = `/private${TMP}/flow-board-ajout-${paths[0]!.slice(`/private${TMP}/flow-board-brief-`.length)}`
+    expect(text).toContain(`Commandes de lancement écrites par flow-board (une par groupe, à lancer telle quelle, son fichier d'ajout écrit d'abord) : groupe E : node ${POSED} ${paths[0]} --ajout ${addition}. `)
+    expect(text).toContain("Écris ce qui varie, par l'outil Write, dans le fichier d'ajout du groupe : un fichier neuf, au chemin exact que sa commande nomme après --ajout (liste ci-dessous), de 16 Kio au plus")
+    expect(text).toContain("par la commande de son groupe, telle qu'écrite ci-dessous, sans guillemets : node <script> <brief> --ajout <ajout>.")
+    expect(text).toContain("À la fin de la commande, ajoute seulement : --effort high s'il reste au groupe un choix de conception")
+    expect(text).toContain('--permission-mode <mode> au mode de cette discussion si tu le connais')
+    expect(text).toContain("Le script vérifie lui-même que le brief et sa fiche sont là et en forme : s'il refuse (« REFUS : … »), ne lance pas cette session autrement et dis-le-moi")
+    // Ni guillemet ni substitution dans la demande du script : rien de la commande directe.
+    expect(text).not.toContain('"$(cat')
+    expect(text).not.toContain('test -s')
+    expect(text).not.toContain("'<ajout>'")
+  } else {
+    expect(text).toContain(SCRIPT_UNSAFE_WHY)
+    expect(text).toContain(`brief du groupe E : '${paths[0]}'`)
+  }
+  // Ce qui vaut toujours : ce que le tableau de bord relève, « Workspace not trusted », pas de filet d'inactivité.
+  expect(text).toContain('claude --bg affiche « backgrounded · <id> · <titre> », que le tableau de bord relève : une commande par worker, sans tube ni filtre sur sa sortie, ni redirection')
+  expect(text).toContain("s'il répond « Workspace not trusted », demande-moi de lancer claude une fois dans ce dossier")
+  expect(text).toContain("Le brief dit déjà à la session comment t'écrire par ta référence")
+  expect(text).toContain("Pas de filet d'inactivité : le message final de la session réveille cette discussion")
   // La demande ne fait plus rédiger le brief.
   expect(text).not.toContain('Rédige toi-même le background')
   expect(text).not.toContain("Le brief n'a pas pu être écrit")
@@ -143,6 +163,8 @@ test('le brief écrit porte chaque rubrique, dans l’ordre, et tout ce que la d
   expect(brief).toContain('trouve la ligne qui porte cette référence')
   expect(brief).toContain('tes sœurs')
   expect(brief).toContain('Termine toujours par un message à cette discussion')
+  // Ce que la réponse de l'outil flow apprend au worker sur une référence non confirmée, phrase entière.
+  expect(brief).toContain("La réponse de ton outil flow dit si cette référence n'est pas confirmée (la fin de cette discussion prouvée) ou si le mod ne sait pas si elle tourne et, pour une mission en auto, le texte exact de la notification à m'envoyer une fois par message qui ne l'a pas jointe (« not confirmed read » compris) : suis-la, sans composer ce texte toi-même.")
   // Le message final cite le chemin du relais que l'outil flow a donné au dépôt (piste relai1).
   expect(brief).toContain("la ligne qui renvoie à ton compte rendu déposé au relais, par le chemin que ton outil flow t'a donné.")
   expect(brief.trimEnd().endsWith('dans le message qui suit ce brief)')).toBe(true)

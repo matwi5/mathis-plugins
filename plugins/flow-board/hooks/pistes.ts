@@ -166,7 +166,7 @@ export const soundPiste = (raw: unknown): Piste | null => {
 }
 
 /** L'id d'une piste relue, même hors forme (pour qu'aucune opération ne crée un doublon d'une piste qu'on ne sait pas lire). */
-const rawId = (raw: unknown): string | undefined => {
+export const rawId = (raw: unknown): string | undefined => {
   const id = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>).id : undefined
   return typeof id === 'string' ? id : undefined
 }
@@ -383,14 +383,26 @@ export type PisteOutcome = { kind: 'applied' } | { kind: 'none' } | { kind: 'ref
 
 const sameFiles = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((f, i) => f === b[i])
 
+/** Une raison mise en forme pour être comparée : forme Unicode NFC, blancs resserrés, retirés en tête et en fin. */
+const reasonForm = (reason: string): string => reason.normalize('NFC').replace(/\s+/g, ' ').trim()
+
+/**
+ * Deux raisons d'écart sont-elles la même ? Égalité stricte après la même mise en forme des deux (`reasonForm`) :
+ * d'autres blancs ou une autre forme Unicode ne les distinguent pas, la casse si. Une raison absente n'est la même
+ * que rien.
+ */
+export const sameReason = (a: string | undefined, b: string | undefined): boolean => a !== undefined && b !== undefined && reasonForm(a) === reasonForm(b)
+
 /**
  * Applique un changement d'un auteur (`by` : l'id de la mission déposante, ou `COO_AUTHOR`) à la liste, sans
  * la modifier : rend la nouvelle liste (la même quand rien ne change) et le résultat. Un ajout se fait sous
  * le préfixe de la rétro qui l'écrit seulement ; un ajout d'un id déjà présent est une modification. Une
  * modification garde l'ancien texte et ses fichiers dans l'historique. Un écart ne vaut que pour une piste
  * « pas encore validée » ou « validée ». Une piste en exécution ou faite refuse texte, fichiers, commentaire et
- * écart ; une piste relue hors forme refuse tout. Chaque changement s'écrit par-dessus la piste relue : un
- * champ qu'une version plus récente aurait ajouté reste.
+ * écart ; une piste relue hors forme refuse tout. Un écart d'une piste déjà écartée est sans effet quand sa
+ * raison est la même que la raison gardée au sens de `sameReason` (forme NFC, blancs resserrés), refusé sinon :
+ * la raison, l'auteur et la date gardés ne changent jamais. Chaque changement s'écrit par-dessus la piste
+ * relue : un champ qu'une version plus récente aurait ajouté reste.
  */
 export const applyPisteChange = (list: Waitlist, change: PisteChange, by: string, now: number): { list: Waitlist; outcome: PisteOutcome } => {
   const refuse = (why: string) => ({ list, outcome: { kind: 'refused', why } as PisteOutcome })
@@ -419,7 +431,7 @@ export const applyPisteChange = (list: Waitlist, change: PisteChange, by: string
     if (piste.comments.length >= PISTE_COMMENTS_MAX) return refuse(`the piste already has ${PISTE_COMMENTS_MAX} comments`)
     return put({ ...base, comments: [...piste.comments, { text: change.text!, by, at: now }] })
   }
-  if (piste.state === 'dropped') return piste.reason === change.reason ? { list, outcome: { kind: 'none' } } : refuse('the piste is already dropped')
+  if (piste.state === 'dropped') return sameReason(piste.reason, change.reason) ?{ list, outcome: { kind: 'none' } } : refuse('the piste is already dropped')
   if (piste.state !== 'pending' && piste.state !== 'validated') return refuse(`a piste « ${PISTE_STATE_FR[piste.state]} » is not dropped`)
   return put({ ...base, state: 'dropped', reason: change.reason!, stateBy: by, stateAt: now })
 }
@@ -443,9 +455,33 @@ const REASON_FORM = 'the reason must start with « déjà corrigée par <commit 
 export const missionChangeRefusal = (change: PisteChange, validated: readonly Piste[]): string | null =>
   change.op !== 'drop' ? ONLY_DROPS : !isFixedReason(change.reason ?? '') ? REASON_FORM : !validated.some(p => p.id === change.piste) ? 'not a « validée » piste of this mission’s card in the waitlist read now' : null
 
-/** La réponse de l'outil aux écarts qu'une mission « Pistes de rétro » vient de déposer dans sa boîte. */
-export const missionDropsSaid = (ids: readonly string[]): string =>
-  `Deposited for the COO's dashboard: ${ids.map(id => `drop ${neutralInPrompt(id)}`).join(', ')}; the COO's dashboard applies it, and says it if it refuses (the piste then keeps its state). Tell the user in this turn each piste you dropped, with the commit and the line you read.`
+/**
+ * Plus rien à découper pour la carte `card` : au moins une piste de la liste la porte, et aucune de celles qui la portent
+ * n'est « validée », « en ticket » ni « en exécution » (toutes écartées, ou faites). Aucune piste de la carte : faux.
+ */
+export const isNothingLeftOfCard = (pistes: readonly Piste[], card: string): boolean => {
+  const ofCard = pistes.filter(p => p.card === card)
+  return ofCard.length > 0 && !ofCard.some(p => p.state === 'validated' || p.state === 'ticket' || p.state === 'running')
+}
+
+/**
+ * Plus rien à découper pour la carte `card` une fois appliqués les écarts `dropped` de ses pistes « validée » : la même
+ * règle que `isNothingLeftOfCard`, sur la liste où ces écarts sont posés (une piste « en ticket » ou « en exécution »
+ * de la carte la laisse fausse).
+ */
+export const isNothingLeftAfterDrops = (pistes: readonly Piste[], card: string, dropped: readonly string[]): boolean =>
+  isNothingLeftOfCard(
+    pistes.map(p => (p.card === card && p.state === 'validated' && dropped.includes(p.id) ? { ...p, state: 'dropped' as const } : p)),
+    card,
+  )
+
+/**
+ * La réponse de l'outil aux écarts qu'une mission « Pistes de rétro » vient de déposer dans sa boîte. `isAllDropped` :
+ * une fois ces écarts appliqués, plus rien de sa carte ne reste à découper (`isNothingLeftAfterDrops`) et elle n'a aucun
+ * ticket ; la réponse dit alors qu'il ne restera rien à découper, et le bouton de clôture à faire cliquer à la personne.
+ */
+export const missionDropsSaid = (ids: readonly string[], isAllDropped = false): string =>
+  `Deposited for the COO's dashboard: ${ids.map(id => `drop ${neutralInPrompt(id)}`).join(', ')}; the COO's dashboard applies it, and says it if it refuses (the piste then keeps its state). Tell the user in this turn each piste you dropped, with the commit and the line you read.${isAllDropped ? ' Once the COO\'s dashboard has applied these drops, nothing is left to cut: « ✓ Clore la mission » will show on this mission\'s dashboard (once the breakdown is ended without any ticket); tell the user so.' : ''}`
 
 /**
  * La nature de l'auteur prouvé d'une opération, que le mod du COO donne à l'application : le COO, une rétro, ou une
@@ -465,7 +501,7 @@ export type BoxedOp = { op: PisteOp; session: string; by: string | null; gone?: 
  * Un ajout, une modification, un commentaire ou un écart d'un auteur qui n'est ni le COO ni une rétro : seul son écart
  * d'une piste « validée » que porte la carte de son lancement vivant (`card`), avec une raison en forme, s'applique ;
  * le reste est refusé. Une piste absente ou gardée hors forme suit le refus d'avant ; une piste déjà écartée, la règle
- * d'avant (même raison : sans effet, sinon refusé).
+ * d'`applyPisteChange` (même raison au sens de `sameReason` : sans effet, sinon refusé).
  */
 const applyMissionChange = (list: Waitlist, change: PisteChange, by: string, card: string | undefined, now: number): { list: Waitlist; outcome: PisteOutcome } => {
   const refuse = (why: string) => ({ list, outcome: { kind: 'refused', why } as PisteOutcome })
@@ -531,6 +567,9 @@ export const utf8Length = (text: string): number => {
 /** La taille en octets au-delà de laquelle la liste refuse ce qui la grossit : le moteur ne lit pas un fichier de plus de 4 Mio. */
 const WAITLIST_BYTES_MAX = 3 * 1024 * 1024
 
+/** La liste dépasse-t-elle la taille au-delà de laquelle rien ne la grossit plus (`WAITLIST_BYTES_MAX`) ? */
+export const isWaitlistOverSize = (list: Waitlist): boolean => utf8Length(JSON.stringify(list)) > WAITLIST_BYTES_MAX
+
 /**
  * Applique, dans l'ordre de leur date (une date future ramenée à maintenant), puis de leur session et de leur
  * id, les opérations déposées dont la marque n'est pas encore dans la liste ; chacune est marquée dans la
@@ -595,7 +634,7 @@ export const applyBoxedOps = (list: Waitlist, ops: readonly BoxedOp[], now: numb
           : boxed.author === 'other'
             ? applyMissionChange(out, change, by, boxed.card, orderAt(op, now))
             : applyPisteChange(out, change, by, orderAt(op, now))
-    if (result.outcome.kind === 'applied' && utf8Length(JSON.stringify(result.list)) > WAITLIST_BYTES_MAX) result = { list: out, outcome: { kind: 'refused', why: 'the list is full (its size): nothing more grows it' } }
+    if (result.outcome.kind === 'applied' && isWaitlistOverSize(result.list)) result = { list: out, outcome: { kind: 'refused', why: 'the list is full (its size): nothing more grows it' } }
     out = { ...result.list, applied: [...result.list.applied, mark] }
     if (result.outcome.kind === 'refused') out = { ...out, refused: [...out.refused, { op: mark, piste: op.piste, by: by ?? op.by, why: result.outcome.why, at: now }].slice(-REFUSED_MAX) }
     done.add(mark)

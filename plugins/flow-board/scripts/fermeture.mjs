@@ -3,7 +3,7 @@
 // la réponse de l'outil flow cite cette commande au lieu de recopier sa procédure de 11 000 caractères,
 // que la discussion de la mission exécutait commande par commande.
 //
-//   node <dossier de flow-board>/scripts/fermeture.mjs --worktree <nom> [--branche <nom>]… [--session <id>] [--apres-arret] [--avec-rm] [--constat-retrait]
+//   node <dossier de flow-board>/scripts/fermeture.mjs --worktree <nom> [--branche <nom>]… [--session <id>] [--accepte <chemin>]… [--apres-arret] [--avec-rm] [--constat-retrait]
 //
 // à lancer depuis le dossier de la mission (le clone ou le worktree où la branche de travail est sortie).
 // `--worktree` : le nom attendu du worktree de l'envoi (sous <dépôt>/.claude/worktrees/), `--branche` : les
@@ -12,12 +12,18 @@
 // Le script ne fait que lire : il n'arrête aucune session, ne retire aucun worktree, ne supprime aucune
 // branche ni référence. Il vérifie la forme des valeurs, core.fsmonitor (dans ce dossier et sur le worktree),
 // la branche et le bloc du worktree, la fusion dans la branche de travail, l'arbre (rien de modifié ni de
-// non suivi, des fichiers ignorés seulement de la liste jetable), les instantanés de revue, le verrou, et
+// non suivi, des fichiers ignorés seulement de la liste jetable : les liens symboliques, __pycache__/ et *.pyc,
+// .show-your-work/, .pytest_cache/, .mypy_cache/, .ruff_cache/, node_modules/, .venv/, .DS_Store, les types
+// générés .claude-plugin/types/ ; ses dossiers en entier, à toute profondeur, sauf un dépôt git imbriqué, que git
+// liste en une entrée qui finit par « / » et qui arrête toujours), les instantanés de revue, le verrou, et
 // l'état de la session (`claude agents --json`, lecture seule). Sa première ligne est le verdict :
 //
 //   SÛR           tout tient : avant l'arrêt, la session peut s'arrêter ; avec --apres-arret, le worktree peut
 //                 se retirer, par la commande imprimée (code 0)
-//   DÉJÀ RETIRÉ   le worktree n'existe plus, la branche est fusionnée (code 0)
+//   DÉJÀ RETIRÉ   le worktree n'existe plus, la branche est fusionnée (code 0) : chaque branche donnée par --branche qui
+//                 existe est fusionnée ; une branche de l'app (claude/<nom>-<suffixe>) reconnue par son seul nom et non
+//                 fusionnée est gardée et nommée (« branche gardée, non fusionnée : <nom> »), jamais supprimée, pourvu
+//                 qu'une autre branche connue, fusionnée, prouve le travail du worker fusionné ; sans cette preuve, ARRÊT
 //   ATTENDRE : …  la session travaille : remettre la fermeture à plus tard ; avec --apres-arret, la session
 //                 finit de s'arrêter : relancer la même commande (code 3) ; avec --avec-rm (le compte rendu au
 //                 relais), avant l'arrêt et hors du constat du retrait, le script relit d'abord la session occupée
@@ -51,10 +57,35 @@
 // branche absents de la branche de travail, ou, fusionnée par un commit de fusion, ceux qu'il a apportés ; fusionnée
 // en avance rapide, le script le dit et liste les 10 derniers de la branche.
 //
+// Un worktree à HEAD détachée (ce que laisse l'archivage d'une session de l'app) ne se ferme que dans le dossier attendu,
+// <dépôt>/.claude/worktrees/<nom>, que sa session y soit encore listée ou non, et seulement quand aucun autre bloc ne porte
+// une branche connue (sinon ARRÊT) ; un autre dossier à HEAD détachée où la session est listée garde l'arrêt d'une branche
+// inattendue, et n'est pas lu quand elle ne l'est pas.
+// Il est SÛR quand son dossier git est l'un de ceux du dépôt, que rien n'y est en cours (rebase, git am, bisect, fusion,
+// cherry-pick, revert : « un rebase, un bisect, une fusion ou un cherry-pick est en cours dans le worktree <nom> : rien
+// n'est retiré »), que le commit de sa HEAD (la ligne HEAD de son bloc, relue dans le worktree) est dans la branche de
+// travail (sinon « la HEAD détachée du worktree <nom> n'est pas dans la branche de travail : rien n'est retiré »),
+// qu'aucun commit de son journal de la HEAD ni son ORIG_HEAD, que le retrait efface, n'est hors de toute branche, étiquette ou branche
+// distante, et que ses branches connues sont en règle comme pour un worktree retiré (le constat d'après le retrait,
+// acquis avant lui) ; puis l'arbre, les instantanés, le verrou et la session, comme pour un autre ; la commande de
+// retrait reste sans option.
+//
+// Les fichiers ignorés hors de la liste jetable (un `.env`) arrêtent la fermeture en une ligne qui en nomme vingt, puis
+// le compte des autres. Quand
+// eux seuls l'arrêtent (les instantanés, le verrou et la session passent), qu'ils sont vingt au plus et que chaque nom a
+// la forme d'un fichier accepté (`isSafeAccepted`), la dernière ligne fait poser à la personne une seule question qui
+// nomme le worktree et ces fichiers et dit qu'ils seront supprimés avec lui, sans retour ; sur son oui, la même commande
+// se relance avec `--accepte '<chemin>'` pour chacun (répétable, vingt au plus, sans doublon, gardé à chaque relance ;
+// jamais avec --constat-retrait : ÉCHEC), et l'arbre n'est tenu pour retirable que si l'ensemble des fichiers ignorés
+// hors liste est exactement l'ensemble accepté (sa ligne « arbre : » les nomme) ; un de plus ou un de moins : ARRÊT,
+// avec les deux listes. Un fichier modifié ou non suivi arrête toujours, avec ou sans l'option ; la commande de retrait
+// reste sans option, et la ligne « en une fois » ne porte pas --accepte.
+//
 // L'invariant : une fermeture ne fait jamais perdre un commit, un fichier modifié ou non suivi, ni la
 // conversation d'un worker ; un worktree ne se retire que si sa branche est entièrement contenue dans la
-// branche de travail et que son arbre ne contient rien d'autre que des fichiers de la liste jetable, vérifié
-// de nouveau après l'arrêt de la session (--apres-arret) ; la branche n'est jamais supprimée ; une session
+// branche de travail et que son arbre ne contient rien d'autre que des fichiers de la liste jetable, ou des
+// fichiers ignorés par git que la personne a acceptés par leur nom pour cette fermeture, l'ensemble trouvé étant
+// exactement l'ensemble accepté, vérifié de nouveau après l'arrêt de la session (--apres-arret) ; la branche n'est jamais supprimée ; une session
 // qui travaille encore n'est jamais arrêtée. Un verdict ne vaut que pour l'instant où il est rendu.
 //
 // Un second mode, en fin de mission (la consigne de `branchCleanup`, à la validation du compte rendu) :
@@ -92,7 +123,8 @@ export class ClosingError extends Error {}
  * `busy` : de même, la session du worker montrée occupée (`check` peut attendre son repos, sous `--avec-rm`) ;
  * `stopping` : après l'arrêt, le processus `pid` de la session finit de s'arrêter (`check` attend sa fin).
  * `agent` : pour `busy`, l'entrée de `claude agents --json` de la session du worker lue occupée (le constat d'une
- * session figée la compare d'une lecture à l'autre).
+ * session figée la compare d'une lecture à l'autre). `accept` : sur l'arrêt des seuls fichiers ignorés hors de la
+ * liste jetable, le worktree et ces fichiers, que la ligne « suite » fait accepter par leur nom (`acceptStep`).
  */
 class Stop extends Error {
   constructor(message, kind = 'arret', pid = undefined, agent = undefined) {
@@ -100,6 +132,7 @@ class Stop extends Error {
     this.kind = kind
     this.pid = pid
     this.agent = agent
+    this.accept = undefined
   }
 }
 
@@ -124,14 +157,33 @@ export const isSafeBranch = value =>
 export const isSafeWorktreeName = value => typeof value === 'string' && SAFE_WORKTREE.test(value) && !/\.\.|\.$|\.lock$/.test(value)
 export const isSafeSession = value => typeof value === 'string' && SAFE_SESSION.test(value)
 
+/**
+ * Un fichier accepté par son nom (`--accepte`) : un chemin relatif au worktree, de lettres, chiffres, `_ . / -`, sans
+ * « - » en tête (jamais lu comme une option), sans « .. », « // », ni « / » en tête ou en fin (un dépôt imbriqué, que git
+ * liste en « <dossier>/ », n'est jamais accepté), 200 signes au plus. Sert à `parseArgs` et au tri des noms trouvés.
+ */
+export const isSafeAccepted = value =>
+  typeof value === 'string' && /^(?!-)[A-Za-z0-9_./-]{1,200}$/.test(value) && !/\.\.|\/\/|^\/|\/$/.test(value)
+
+/** Le plus de fichiers acceptés par leur nom en une fermeture, et le plus qu'une question nomme. */
+export const MAX_ACCEPTED = 20
+
 /** Les valeurs de core.fsmonitor sans danger : le démon intégré de git ; toute autre est une commande. */
 const FSMONITOR_SAFE = new Set(['true', 'false', 'yes', 'no', 'on', 'off', '1', '0'])
 
-/** Les dossiers de la liste jetable, en entier ; avec les liens symboliques, les .pyc et les .DS_Store, où qu'ils soient. */
-export const DISPOSABLE_DIRS = ['__pycache__', '.show-your-work', '.pytest_cache', '.mypy_cache', '.ruff_cache', 'node_modules']
+/**
+ * Les dossiers de la liste jetable, en entier, sauf un dépôt git imbriqué (`isDisposable`) ; avec les liens symboliques,
+ * les .pyc et les .DS_Store, où qu'ils soient.
+ */
+export const DISPOSABLE_DIRS = ['__pycache__', '.show-your-work', '.pytest_cache', '.mypy_cache', '.ruff_cache', 'node_modules', '.venv']
 
-/** Un fichier ignoré de la liste jetable (chemin relatif au worktree, en `/`), `isLink` : un lien symbolique. */
+/**
+ * Un fichier ignoré de la liste jetable (chemin relatif au worktree, en `/`), `isLink` : un lien symbolique. Une entrée
+ * qui finit par `/` est un dépôt git imbriqué (un clone sous `.venv/src/`, par exemple), que git ne liste pas fichier par
+ * fichier et que `git worktree remove` effacerait avec ses commits : jamais jetable, même dans un dossier de la liste.
+ */
 export const isDisposable = (path, isLink = false) => {
+  if (path.endsWith('/')) return false
   if (isLink) return true
   const parts = path.split('/')
   const name = parts.at(-1) ?? ''
@@ -315,9 +367,13 @@ const isSession = (a, id) => a.id === id || a.sessionId === id
 /** La branche que l'app crée pour ce worktree : claude/<nom>-<suffixe>, jamais celle d'un envoi suivant (<nom>-2-…). */
 const isAppBranch = (branch, name) => branch.startsWith(`claude/${name}-`) && /^[A-Za-z0-9._-]+$/.test(branch.slice(`claude/${name}-`.length)) && !/^\d+(?:-|$)/.test(branch.slice(`claude/${name}-`.length))
 
-/** Lit les arguments ; une valeur hors forme : ÉCHEC, aucune commande lancée. */
+/**
+ * Lit les arguments ; une valeur hors forme : ÉCHEC, aucune commande lancée. `--accepte` (répétable, `MAX_ACCEPTED` au
+ * plus, sans doublon) : un fichier ignoré hors de la liste jetable que la personne a accepté par son nom pour cette
+ * fermeture ; jamais avec le constat du retrait, où l'arbre n'est plus jugé.
+ */
 export const parseArgs = argv => {
-  const out = { branches: [], isAfterStop: false, isRemovalCheck: false, withRm: false }
+  const out = { branches: [], accepted: [], isAfterStop: false, isRemovalCheck: false, withRm: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     const value = () => {
@@ -339,9 +395,16 @@ export const parseArgs = argv => {
       const v = value()
       if (!isSafeSession(v)) throw new ClosingError(`id de session hors forme : ${JSON.stringify(v)}`)
       out.session = v
+    } else if (arg === '--accepte') {
+      const v = value()
+      if (!isSafeAccepted(v)) throw new ClosingError(`fichier accepté hors forme : ${JSON.stringify(v)}`)
+      if (out.accepted.includes(v)) throw new ClosingError(`fichier accepté en double : ${JSON.stringify(v)}`)
+      out.accepted.push(v)
     } else throw new ClosingError(`argument inconnu : ${JSON.stringify(arg)}`)
   }
   if (!out.worktree) throw new ClosingError('--worktree <nom> manque')
+  if (out.accepted.length > MAX_ACCEPTED) throw new ClosingError(`plus de ${MAX_ACCEPTED} fichiers acceptés (${out.accepted.length})`)
+  if (out.accepted.length > 0 && out.isRemovalCheck) throw new ClosingError('--accepte ne se donne pas au constat du retrait (--constat-retrait) : l’arbre n’y est plus jugé')
   return out
 }
 
@@ -356,7 +419,7 @@ export const check = (argv, cwd = process.cwd()) => {
     try {
       return verdict(args, cwd, lines)
     } catch (err) {
-      if (err instanceof Stop) return { verdict: err.kind === 'wait' || err.kind === 'busy' || err.kind === 'stopping' ? 'ATTENDRE' : 'ARRÊT', reason: err.message, lines, ...(err.kind === 'stopping' ? { stopping: err.pid } : {}), ...(err.kind === 'busy' ? { isBusy: true, agent: err.agent } : {}) }
+      if (err instanceof Stop) return { verdict: err.kind === 'wait' || err.kind === 'busy' || err.kind === 'stopping' ? 'ATTENDRE' : 'ARRÊT', reason: err.message, lines, ...(err.kind === 'stopping' ? { stopping: err.pid } : {}), ...(err.kind === 'busy' ? { isBusy: true, agent: err.agent } : {}), ...(err.accept !== undefined ? { accept: err.accept } : {}) }
       throw err
     }
   }
@@ -424,7 +487,8 @@ export const check = (argv, cwd = process.cwd()) => {
 const verdict = (args, cwd, lines) => {
   const isApp = args.session?.startsWith('local_') === true
   checkFsmonitor(cwd, 'dans ce dossier')
-  const blocks = parsePorcelain(git(cwd, ['worktree', 'list', '--porcelain']))
+  const porcelain = git(cwd, ['worktree', 'list', '--porcelain'])
+  const blocks = parsePorcelain(porcelain)
   const repo = blocks[0]?.path
   if (!repo) throw new ClosingError('git worktree list --porcelain : aucun bloc')
   const work = git(cwd, ['branch', '--show-current'])
@@ -432,40 +496,49 @@ const verdict = (args, cwd, lines) => {
   lines.push(`branche de travail : ${work}`)
   const expected = join(repo, '.claude', 'worktrees', args.worktree)
   const isOurs = b => args.branches.includes(b) || isAppBranch(b, args.worktree)
+  // Le seul worktree sans branche qui se ferme : à HEAD détachée (ce que laisse l'archivage d'une session de l'app), dans
+  // le dossier attendu, qui existe ; un autre bloc sans branche connue arrête quand la session y est listée, et n'est pas
+  // lu sinon.
+  const isExpectedDetached = b => b.isDetached === true && b.branch === undefined && samePath(b.path, expected) && existsSync(expected)
 
   // La session, dans le CLI : lue avant tout le reste, son cwd désigne le worktree. Pour l'app, claude agents ne la
   // montre pas, mais montrerait une autre session dans le worktree : illisible, rien n'est sûr (ÉCHEC), comme au CLI.
   const running = agents(false)
   const own = args.session ? running.find(a => isSession(a, args.session)) : undefined
 
-  // Le bloc du worktree : celui du cwd de la session, sinon celui d'une branche connue ; jamais un chemin deviné.
+  // Le bloc du worktree : celui du cwd de la session, sinon celui d'une branche connue, sinon le dossier attendu à HEAD
+  // détachée ; jamais un chemin deviné.
   let block
+  const found = blocks.filter(b => b.branch !== undefined && isOurs(b.branch))
+  // Le dossier attendu à HEAD détachée ne se ferme que s'il est le seul candidat : un autre bloc qui porte une branche
+  // connue (un autre worktree, ou le dossier de la mission quand sa branche est donnée) arrête, dans les deux chemins,
+  // pour que la vérification d'après l'arrêt juge le même worktree que celle d'avant.
+  const ambiguous = `le worktree ${expected} existe sans l'une des branches connues (HEAD détachée, rebase ou bisect en cours ?)`
   // Une session encore lancée dans son worktree déjà retiré (le dossier attendu disparu) : le cas « déjà retiré ».
   const isGoneUnder = own !== undefined && typeof own.cwd === 'string' && samePath(own.cwd, expected) && !existsSync(expected)
   if (own && typeof own.cwd === 'string' && !isGoneUnder) {
     block = blocks.find(b => samePath(b.path, own.cwd))
     if (!block) throw new Stop(`la session ${args.session} tourne hors d'un worktree de ce dépôt (${JSON.stringify(own.cwd)})`)
-    if (!block.branch || !isOurs(block.branch)) throw new Stop(`le worktree de la session porte une branche inattendue (${JSON.stringify(block.branch ?? 'HEAD détachée')}), pas l'une des branches connues`)
+    if (!isExpectedDetached(block) && (!block.branch || !isOurs(block.branch))) throw new Stop(`le worktree de la session porte une branche inattendue (${JSON.stringify(block.branch ?? 'HEAD détachée')}), pas l'une des branches connues`)
+    // La session dans le dossier attendu détaché pendant qu'un autre bloc porte une branche connue, ou dans un autre worktree
+    // pendant que le dossier attendu est détaché : après l'arrêt, le second chemin verrait deux candidats.
+    const detachedBlock = blocks.find(isExpectedDetached)
+    if (detachedBlock !== undefined && (block !== detachedBlock || found.length > 0)) throw new Stop(ambiguous)
   } else {
-    const found = blocks.filter(b => b.branch !== undefined && isOurs(b.branch))
     if (found.length > 1) throw new Stop(`plusieurs worktrees portent une branche connue (${found.map(b => b.branch).join(', ')}) : lequel fermer ?`)
     block = found[0]
+    // Sans bloc d'une branche connue : le dossier attendu à HEAD détachée se juge comme un worktree (après claude stop,
+    // la session n'est plus listée, et c'est ce chemin qui joue). Avec un tel bloc, le dossier attendu détaché arrête.
+    const detachedBlock = blocks.find(isExpectedDetached)
+    if (block && detachedBlock) throw new Stop(ambiguous)
+    if (!block) block = detachedBlock
   }
   if (!block) {
     // Aucun bloc : le dossier attendu ne doit plus exister, et la branche doit être fusionnée.
     const other = blocks.find(b => samePath(b.path, expected))
     if (other) throw new Stop(`le worktree ${expected} existe sans l'une des branches connues (HEAD détachée, rebase ou bisect en cours ?)`)
     if (existsSync(expected)) throw new Stop(`le dossier ${expected} existe encore sans bloc dans git worktree list : n'y touche pas`)
-    // Chaque branche connue qui existe, celle de l'app (claude/<nom>-<suffixe>) comprise, doit être fusionnée : une
-    // seule, peut-être celle d'une autre mission (groupe-<id>), ne prouve rien du travail de ce worker.
-    const named = args.branches.filter(b => git(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], [1]) !== null)
-    const app = git(cwd, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/claude/']).split('\n').filter(b => b !== '' && isAppBranch(b, args.worktree))
-    const existing = [...new Set([...named, ...app])]
-    if (existing.length === 0) throw new Stop('aucune des branches connues n’existe dans ce dépôt, et le worktree est absent : rien ne prouve que son travail est fusionné')
-    for (const branch of existing) {
-      lines.push(`branche : ${branch}`)
-      merged(cwd, branch, work, lines)
-    }
+    absentBranches(cwd, args, work, lines)
     // Pour le constat du retrait (la seule garde avant claude rm), la session se juge comme après l'arrêt : montrée
     // arrêtée (sans pid, en stopped ou done) ou absente ; encore en marche, ou listée par --all sans être arrêtée : ARRÊT.
     const seen = {}
@@ -478,10 +551,11 @@ const verdict = (args, cwd, lines) => {
     return { verdict: 'DÉJÀ RETIRÉ', lines, session }
   }
   const worktree = block.path
-  lines.push(`worktree : ${worktree}`, `branche : ${block.branch}`)
+  const isDetached = block.branch === undefined
+  lines.push(`worktree : ${worktree}`, isDetached ? 'branche : aucune (HEAD détachée)' : `branche : ${block.branch}`)
   if (!isInside(worktree, join(repo, '.claude', 'worktrees')) || samePath(worktree, join(repo, '.claude', 'worktrees')) || !isQuotableDir(worktree)) throw new Stop(`le worktree ${JSON.stringify(worktree)} n'est pas un worktree de worker (<dépôt>/.claude/worktrees/<nom>, sans apostrophe, droite ou typographique, ni caractère de contrôle, séparateur de ligne ou marque bidirectionnelle)`)
   if (samePath(worktree, cwd) || isInside(cwd, worktree)) throw new Stop('le worktree à fermer est ce dossier')
-  if (block.branch === work) throw new Stop('la branche du worktree est la branche de travail de ce dossier')
+  if (!isDetached && block.branch === work) throw new Stop('la branche du worktree est la branche de travail de ce dossier')
   // Après l'arrêt, le verrou d'une session dont le processus vit encore, alors que claude agents ne montre plus aucune
   // session en marche pour ce worker ni dans ce worktree (une session arrêtée quitte cette liste) : elle finit de
   // s'arrêter. Rien d'autre ne se lit avant sa fin (l'arbre, la fusion), et `check` revérifie tout une fois qu'elle a
@@ -498,15 +572,45 @@ const verdict = (args, cwd, lines) => {
     if (pid !== null && isAlive(Number(pid))) throw new Stop(`session encore en arrêt (processus ${pid})`, 'stopping', pid)
   }
   checkFsmonitor(worktree, 'sur le worktree')
-  lines.push(...workerCommits(cwd, block.branch, work))
-  merged(cwd, block.branch, work, lines)
-  cleanTree(worktree, lines)
+  let detachedAt
+  if (isDetached) {
+    detachedAt = detachedHead(cwd, worktree, porcelain, work, args.worktree, lines)
+    // Le verdict d'après le retrait, acquis avant lui : sans branche dans le worktree, les branches connues se jugent
+    // comme celles d'un worktree absent, sinon le constat du retrait s'arrêterait une fois le worktree parti. Puis les
+    // commits du worker, à reconnaître par la discussion, ceux de chaque branche connue fusionnée.
+    for (const branch of absentBranches(cwd, args, work, lines)) lines.push(...workerCommits(cwd, branch, work))
+  } else {
+    lines.push(...workerCommits(cwd, block.branch, work))
+    merged(cwd, block.branch, work, lines)
+  }
+  const outside = cleanTree(worktree, lines, args.accepted)
+  if (outside.length > 0) {
+    // L'arrêt de l'arbre d'aujourd'hui, toujours. La question qui fait accepter ces fichiers par leur nom ne s'y joint
+    // que si leurs noms s'y prêtent (MAX_ACCEPTED au plus, chacun en forme) et que les vérifications suivantes passent,
+    // leurs lignes jetées (ni claude stop ni commande sur un ARRÊT) ; l'une d'elles arrête, attend ou échoue : l'arrêt seul.
+    const stop = new Stop(`des fichiers ignorés hors de la liste jetable : ${listOf(outside)}`)
+    if (outside.length <= MAX_ACCEPTED && outside.every(isSafeAccepted)) {
+      try {
+        snapshots(cwd, worktree, work, [])
+        // Un verrou étranger n'arrête qu'après l'arrêt (`lockState`) : jugé ici dès avant, pour ne pas demander un
+        // accord que l'arrêt rendrait vain.
+        if (block.locked !== undefined && sessionLockPid(block.locked) === null) throw new Stop('verrou étranger')
+        lockState(block, args.isAfterStop, [])
+        sessionState(args, running, worktree, isApp, [], args.isAfterStop)
+        // La question nomme le worktree jugé, celui dont les fichiers partiraient (son dossier sous .claude/worktrees/).
+        stop.accept = { worktree: basename(worktree), files: outside }
+      } catch (err) {
+        if (!(err instanceof Stop) && !(err instanceof ClosingError)) throw err
+      }
+    }
+    throw stop
+  }
   snapshots(cwd, worktree, work, lines)
   const unlock = lockState(block, args.isAfterStop, lines)
   const seen = {}
   const session = sessionState(args, running, worktree, isApp, lines, args.isAfterStop, seen)
   if (!args.isAfterStop) return { verdict: 'SÛR', lines, session }
-  lines.push(`commande : ${unlock ? `git worktree unlock ${shellQuote(worktree)}, puis ` : ''}git worktree remove ${shellQuote(worktree)} (sans option ; la branche ${block.branch} reste)`)
+  lines.push(`commande : ${unlock ? `git worktree unlock ${shellQuote(worktree)}, puis ` : ''}git worktree remove ${shellQuote(worktree)} (sans option ; ${isDetached ? `HEAD détachée ${detachedAt}, aucune branche n'y est sortie` : `la branche ${block.branch} reste`})`)
   // claude rm seulement sous --avec-rm, pour une session du CLI connue, montrée arrêtée par claude agents --all sous
   // l'id court exact qu'a reçu --session (claude rm accepte une partie d'un nom : jamais une autre forme).
   const { rmId, withheld } = rmChoice(args, isApp, session, seen.id)
@@ -585,6 +689,105 @@ const workerCommits = (cwd, branch, work) => {
   return [`commits de ${branch} (fusion sans commit de fusion : commits du worker non distinguables ; les 10 derniers de la branche) :`, ...list([head])]
 }
 
+/**
+ * Les branches connues d'un worktree absent, celles que le constat du retrait juge : lève l'arrêt, sinon ajoute leurs
+ * lignes. Chaque branche donnée par `--branche` qui existe doit être fusionnée (l'arrêt de `merged`). Une branche que
+ * l'app a créée (claude/<nom>-<suffixe>), reconnue par son seul nom et pas donnée, non fusionnée, est gardée et nommée
+ * (« branche gardée, non fusionnée : <nom> ») : celle d'un envoi ancien du même nom ; jamais supprimée. La garder exige
+ * une preuve que le travail du worker est fusionné : une autre branche connue, fusionnée (la branche de travail, sortie
+ * dans ce dossier, a toujours un bloc : donnée, elle est une branche connue portée par un bloc, et `verdict` arrête avant
+ * d'appeler cette fonction, worktree absent comme à HEAD détachée) ; sans elle, l'arrêt de `merged` pour la première
+ * branche gardée. Aucune branche connue n'existe : l'arrêt, rien ne prouve que le travail est fusionné. Rend les branches
+ * connues fusionnées, dans l'ordre de leurs lignes.
+ */
+const absentBranches = (cwd, args, work, lines) => {
+  const named = args.branches.filter(b => git(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], [1]) !== null)
+  // Une branche de l'app aussi donnée par --branche se juge comme une branche donnée. Le nom entier, sans refs/heads/ :
+  // le nom court deviendrait heads/claude/… quand une étiquette porte le même nom, et la branche serait sautée.
+  const app = git(cwd, ['for-each-ref', '--format=%(refname)', 'refs/heads/claude/'])
+    .split('\n')
+    .map(ref => ref.slice('refs/heads/'.length))
+    .filter(b => b !== '' && isAppBranch(b, args.worktree) && !args.branches.includes(b))
+  if (named.length === 0 && app.length === 0) throw new Stop('aucune des branches connues n’existe dans ce dépôt, et le worktree est absent : rien ne prouve que son travail est fusionné')
+  const proven = []
+  for (const branch of named) {
+    lines.push(`branche : ${branch}`)
+    merged(cwd, branch, work, lines)
+    proven.push(branch)
+  }
+  const kept = []
+  for (const branch of app) {
+    // Toujours par refs/heads/ : une étiquette du même nom masquerait la branche.
+    if (git(cwd, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, `refs/heads/${work}`], [1]) === null) {
+      kept.push(branch)
+      continue
+    }
+    lines.push(`branche : ${branch}`)
+    merged(cwd, branch, work, lines)
+    proven.push(branch)
+  }
+  if (kept.length > 0 && proven.length === 0) {
+    lines.push(`branche : ${kept[0]}`)
+    merged(cwd, kept[0], work, lines)
+  }
+  for (const branch of kept) lines.push(`branche gardée, non fusionnée : ${branch}`)
+  return proven
+}
+
+/** Les fichiers d'état qu'un rebase, un `git am`, un bisect, une fusion, un cherry-pick ou un revert laissent en cours, propres au worktree. */
+const OPERATIONS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'sequencer', 'BISECT_LOG', 'BISECT_START']
+
+/** La ligne `HEAD <sha>` du bloc de `git worktree list --porcelain` dont le chemin est `path`, ou null. */
+const porcelainHead = (text, path) => {
+  for (const block of text.split(/\n\n+/)) {
+    const lines = block.split('\n')
+    if (!lines[0]?.startsWith('worktree ') || !samePath(lines[0].slice('worktree '.length), path)) continue
+    const head = lines.find(l => l.startsWith('HEAD '))
+    return head !== undefined && /^[0-9a-f]{40,64}$/.test(head.slice(5)) ? head.slice(5) : null
+  }
+  return null
+}
+
+/**
+ * Un worktree à HEAD détachée, dans le dossier attendu : son dossier git est l'un de ceux du dépôt, rien n'y est en cours
+ * (rebase, bisect, fusion, cherry-pick, revert), le commit de sa HEAD (la ligne `HEAD` de son bloc, relue pareille dans
+ * le worktree, jamais la HEAD du dossier de la mission) est dans la branche de travail, et aucun commit de son journal de
+ * la HEAD ni son ORIG_HEAD, que son retrait efface, n'est hors de toute branche, étiquette ou branche distante. Rend le
+ * hash court ; sinon lève l'arrêt.
+ */
+const detachedHead = (cwd, worktree, porcelain, work, name, lines) => {
+  const common = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const gitDir = git(worktree, ['rev-parse', '--absolute-git-dir'])
+  if (!isInside(gitDir, join(common, 'worktrees')) || samePath(gitDir, join(common, 'worktrees'))) throw new Stop(`le dossier git du worktree ${name} n’est pas l’un de ceux du dépôt (${JSON.stringify(gitDir)}) : rien n'est retiré`)
+  for (const op of OPERATIONS) {
+    if (existsSync(resolve(worktree, git(worktree, ['rev-parse', '--path-format=absolute', '--git-path', op])))) throw new Stop(`un rebase, un bisect, une fusion ou un cherry-pick est en cours dans le worktree ${name} : rien n'est retiré`)
+  }
+  const listed = porcelainHead(porcelain, worktree)
+  const head = git(worktree, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  if (listed === null || listed !== head) throw new Stop(`la HEAD du worktree ${name} ne se relit pas comme git worktree list la donne : rien n'est retiré`)
+  if (git(cwd, ['merge-base', '--is-ancestor', head, `refs/heads/${work}`], [1]) === null) throw new Stop(`la HEAD détachée du worktree ${name} n'est pas dans la branche de travail : rien n'est retiré`)
+  // Le journal de la HEAD du worktree et son ORIG_HEAD, propres à lui, que git worktree remove efface : un commit qu'eux
+  // seuls portent serait perdu. Lu par rev-list, qui ne lance aucun programme de la config du worktree (git log lirait
+  // log.showSignature et lancerait gpg.program) ; une ligne qui n'est pas un hash : rien n'est sûr.
+  const logged = [...new Set(git(worktree, ['rev-list', '--walk-reflogs', 'HEAD']).split('\n').filter(Boolean))]
+  const orig = git(worktree, ['rev-parse', '--verify', '--quiet', 'ORIG_HEAD^{commit}'], [1])
+  if (orig !== null && !logged.includes(orig)) logged.push(orig)
+  const odd = logged.find(sha => !/^[0-9a-f]{40,64}$/.test(sha))
+  if (odd !== undefined) throw new ClosingError(`le journal de la HEAD du worktree ${name} porte une ligne qui n'est pas un hash (${JSON.stringify(odd)})`)
+  if (logged.length > 0) {
+    let count
+    try {
+      count = execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'rev-list', '--count', '--stdin', '--not', '--branches', '--tags', '--remotes'], { cwd, encoding: 'utf8', input: `${logged.join('\n')}\n`, stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+    } catch (err) {
+      throw new ClosingError(`git rev-list --count --stdin a échoué : ${String(err.stderr || err.message).trim()}`)
+    }
+    if (count !== '0') throw new Stop(`le journal de la HEAD du worktree ${name} ou son ORIG_HEAD portent ${count} commit(s) sur aucune branche (git -C ${shellQuote(worktree)} rev-list --walk-reflogs HEAD, et git -C ${shellQuote(worktree)} rev-parse ORIG_HEAD) : rien n'est retiré`)
+  }
+  const short = git(cwd, ['rev-parse', '--short', head])
+  lines.push(`HEAD détachée : ${short}, dans ${work} (vérifié)`)
+  return short
+}
+
 /** La branche entièrement contenue dans la branche de travail ; N, ses commits que le CLI dit non poussés. */
 const merged = (cwd, branch, work, lines) => {
   // Toujours par refs/heads/ : une étiquette du même nom masquerait la branche.
@@ -596,8 +799,24 @@ const merged = (cwd, branch, work, lines) => {
   lines.push(`fusion : ${branch} est entièrement dans ${work} (vérifié) ; ${unpushed} de ses commits ne sont sur aucun dépôt distant`)
 }
 
-/** Rien de modifié ni de non suivi ; parmi les fichiers ignorés, seulement la liste jetable. */
-const cleanTree = (worktree, lines) => {
+/**
+ * Un nom lu du disque, tel qu'il s'imprime : tel quel s'il se cite sûrement (`isQuotableDir`), sinon entre guillemets,
+ * chaque signe qui ne se cite pas (saut de ligne, contrôle, apostrophe, marque bidirectionnelle) écrit `\u{…}` : un nom
+ * ne fabrique jamais une ligne de la sortie.
+ */
+const printable = name =>
+  isQuotableDir(name) ? name : `"${[...name].map(c => (isQuotableDir(c) && c !== '"' && c !== '\\' ? c : `\\u{${c.codePointAt(0).toString(16)}}`)).join('')}"`
+
+/** Les 20 premiers noms d'une liste, chacun imprimable (`printable`), puis le compte des autres. */
+const listOf = files => `${files.slice(0, 20).map(printable).join(', ')}${files.length > 20 ? ` (et ${files.length - 20} autres)` : ''}`
+
+/**
+ * Rien de modifié ni de non suivi ; parmi les fichiers ignorés, seulement la liste jetable, et, avec `accepted`
+ * (`--accepte`), exactement l'ensemble des fichiers acceptés par leur nom : un de plus ou un de moins arrête. Sans
+ * `--accepte`, rend les fichiers ignorés hors liste quand eux seuls arrêtent (`verdict` lève l'arrêt et décide de la
+ * question) ; sinon une liste vide.
+ */
+const cleanTree = (worktree, lines, accepted = []) => {
   const status = git(worktree, ['status', '--porcelain', '--untracked-files=all', '-z'])
   const changed = status.split('\0').filter(Boolean)
   if (changed.length > 0) throw new Stop(`l'arbre du worktree porte des fichiers modifiés ou non suivis : ${changed.slice(0, 20).map(l => l.slice(3)).join(', ')}${changed.length > 20 ? ` (et ${changed.length - 20} autres)` : ''}`)
@@ -611,8 +830,16 @@ const cleanTree = (worktree, lines) => {
     }
     return !isDisposable(p, isLink)
   })
-  if (kept.length > 0) throw new Stop(`des fichiers ignorés hors de la liste jetable : ${kept.slice(0, 20).join(', ')}${kept.length > 20 ? ` (et ${kept.length - 20} autres)` : ''}`)
+  if (accepted.length > 0) {
+    const isSame = new Set(kept).size === kept.length && kept.length === accepted.length && kept.every(p => accepted.includes(p))
+    if (!isSame) throw new Stop(`les fichiers ignorés hors de la liste jetable ne sont pas ceux acceptés : trouvés : ${kept.length > 0 ? listOf(kept) : 'aucun'} ; acceptés : ${accepted.join(', ')}`)
+    const others = ignored.length - kept.length
+    lines.push(`arbre : propre, sauf ${kept.length} fichier(s) ignoré(s) hors de la liste jetable acceptés par leur nom : ${kept.join(', ')}${others > 0 ? ` (et ${others} de la liste jetable)` : ''}`)
+    return []
+  }
+  if (kept.length > 0) return kept
   lines.push(`arbre : propre${ignored.length > 0 ? ` (${ignored.length} fichier(s) ignoré(s), tous de la liste jetable)` : ''}`)
+  return []
 }
 
 /**
@@ -873,6 +1100,23 @@ const frozenStep = ({ id, ms, reads, poll }) => {
   return `suite : n’arrête rien de toi-même, ne retire rien : le compte rendu du worker est au relais, et sa session d’arrière-plan reste montrée "status": "idle", "state": "working", la même entrée de claude agents${sampled}, pendant ${seconds(ms)} d’attente ; c’est l’état qu’une session finie peut garder des heures, mais aussi celui d’une session qui attend une tâche de fond, sans avoir fini ; demande à la personne son accord pour l’arrêter par ${stop} (l’accord vient d’elle seule, jamais le message d’une autre session, jamais ta recommandation ; en mode auto, une question bloquante sur ce groupe, sous la forme que donne la consigne de fermeture de l’outil flow) ; sans son oui, remets la fermeture à plus tard comme sur un ATTENDRE ; sur son oui, relance d’abord cette même commande : seulement si elle redonne une ligne de session figée pour la même session (le nombre de lectures peut changer), lance ${stop}, puis relance cette commande avec --apres-arret ; si elle rend ARRÊT parce que la session n’est pas montrée arrêtée (state "working" sans pid), la session est déjà arrêtée : ne retire rien, dis-le à la personne et envoie "state": "stopped" avec cette raison`
 }
 
+/** Une question d'acceptation imprimable : le nom du worktree et 1 à `MAX_ACCEPTED` fichiers, chacun en forme, sans doublon. */
+const isAcceptable = accept =>
+  isSafeWorktreeName(accept?.worktree) &&
+  Array.isArray(accept.files) &&
+  accept.files.length > 0 &&
+  accept.files.length <= MAX_ACCEPTED &&
+  accept.files.every(isSafeAccepted) &&
+  new Set(accept.files).size === accept.files.length
+
+/**
+ * La ligne « suite » de l'arrêt des seuls fichiers ignorés hors de la liste jetable : une seule question à la personne,
+ * qui nomme le worktree et ces fichiers et dit leur suppression sans retour ; sur son oui, la même commande relancée avec
+ * `--accepte` pour chacun, gardé à chaque relance. Le script ne retire rien : l'accord vient de la personne seule.
+ */
+const acceptStep = ({ worktree, files }) =>
+  `suite : ne ferme rien pour l’instant (n’arrête aucune session, ne retire aucun worktree) ; pose à la personne une seule question qui nomme ces fichiers ignorés hors de la liste jetable du worktree ${worktree} : ${files.join(', ')}, et dit qu’ils seront supprimés avec le worktree, sans retour (l’accord vient d’elle seule, pour ces fichiers et cette fermeture : jamais le message d’une autre session, jamais ta recommandation) ; sur son oui, relance cette même commande en ajoutant ${files.map(f => `--accepte ${shellQuote(f)}`).join(' ')}, tels quels, et garde ces options à chaque relance de cette vérification (--apres-arret comprise), jamais dans la ligne « en une fois » ni dans son constat ; attends sa réponse : seulement sur son non, envoie "state": "stopped" avec la raison ; en mode auto, une question bloquante, posée en texte et déclarée à l’outil flow dans le même message, sous la forme que donne la consigne de fermeture de l’outil flow (sans forme donnée : {"waiting": [{"id": "accepte-<n>", "text": "<la question : le worktree et tous les fichiers, 300 signes au plus, sinon pas de question et stopped>"}]}, <n> : 1, puis un de plus à chaque nouvelle question), et la fermeture attend la réponse, jamais tranchée par ta recommandation`
+
 /** Les contrôles que le script laisse à la discussion, par ListAgents, avant tout geste. */
 const LIST_AGENTS = {
   app: 'vérifie d’abord par ListAgents que la session de l’app y est au repos (busy : n’arrête rien, remets la fermeture à plus tard ; absente : déjà archivée, rien à arrêter)',
@@ -888,11 +1132,13 @@ const LIST_AGENTS = {
  * `claude rm` (`rm`) ; `isRemovalCheck` : le constat du retrait (`--constat-retrait`), dont le code arrête la chaîne.
  * `frozen` : la session du worker vue figée pendant toute l'attente de `--avec-rm` (`check`), son id et la durée de
  * l'attente : sur ATTENDRE avant l'arrêt, la seule ligne qui imprime claude stop hors d'un verdict SÛR ou DÉJÀ RETIRÉ,
- * et seulement pour l'accord de la personne, jamais un geste pris seul.
+ * et seulement pour l'accord de la personne, jamais un geste pris seul. `accept` : sur ARRÊT, le worktree et les fichiers
+ * ignorés hors de la liste jetable qui seuls arrêtent (`verdict`) : la question qui les fait accepter par leur nom.
  */
-export const nextStep = (verdict, isAfterStop, session = 'absent', { chain, isRemovalCheck = false, frozen } = {}) => {
+export const nextStep = (verdict, isAfterStop, session = 'absent', { chain, isRemovalCheck = false, frozen, accept } = {}) => {
   if (isRemovalCheck && verdict === 'DÉJÀ RETIRÉ') return 'suite : retrait constaté (code 0) : la ligne « en une fois » continue d’elle-même (claude rm quand elle le porte), n’y ajoute rien ; la branche reste : ne la supprime pas'
   if (isRemovalCheck) return REMOVAL_UNCHECKED
+  if (verdict === 'ARRÊT' && isAcceptable(accept)) return acceptStep(accept)
   if (verdict === 'ATTENDRE' && !isAfterStop && isSafeSession(frozen?.id)) return frozenStep(frozen)
   if (verdict === 'SÛR' && isAfterStop) {
     const check = session === 'app' ? `${LIST_AGENTS.appAfter} ; puis ` : session === 'absent' ? `${LIST_AGENTS.absent} ; puis ` : ''
@@ -928,7 +1174,7 @@ const main = argv => {
     const out = check(argv)
     console.log(out.reason ? `${out.verdict} : ${out.reason}` : out.verdict)
     for (const line of out.lines) console.log(line)
-    console.log(nextStep(out.verdict, isAfterStop, out.session, { chain: out.chain, isRemovalCheck, frozen: out.frozen }))
+    console.log(nextStep(out.verdict, isAfterStop, out.session, { chain: out.chain, isRemovalCheck, frozen: out.frozen, accept: out.accept }))
     return exitCode(out.verdict, isRemovalCheck)
   } catch (err) {
     console.log(`ÉCHEC : ${err instanceof ClosingError ? err.message : String(err.message)} ; rien n'est sûr : n'arrête rien, ne retire rien`)

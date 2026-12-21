@@ -172,3 +172,9 @@ test('encore au-delà une fois les sections réduites (hors des volumes prévus)
   expect(head).toMatch(/STILL OVER the cap of 50000 characters after reducing every section that may be reduced/)
   expect((text.match(/question « Q\d+ »/g) ?? []).length).toBe(140)
 })
+
+test('relevé réduit : la ligne du mode par défaut des missions y reste, entière', () => {
+  const text = statementText(heavy({ ...crowded({ cards: 60, waves: 5, earlier: 5, holds: 5 }), defaultMode: 'manual' }))
+  expect(text).toMatch(/Launch cards not launched yet: 60, reduced/)
+  expect(text).toContain("Default mission mode of this project (the user's setting, page « Réglages » of the Coordination view): manual. « Lancer en manuel » comes first on every ready card, whatever its mode: never tell the user that a card puts auto first. Keep writing \"auto\" unless something calls for manual. Only the user's click in that page writes this setting: never write it yourself.")
+})

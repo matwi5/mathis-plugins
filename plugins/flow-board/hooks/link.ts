@@ -14,7 +14,7 @@ import type { Board, ClosedLink, Closing, FlowItem, FlowPhase, GroupLink, Linked
 import { SKILLS } from './catalog.ts'
 import { activeRun, addedCount, clip, clone, currentPhase, formText, hasGroupReview, hasUnreadableCounts, isoMinute, isTime, log, noFx, type Outcome, reviewTimeOf, sentGroupOf, setStep, shownGroupId, str, bugsText, isReopened, mayBeReopened, reopenDateOf } from './basics.ts'
 import { hasSeparator, type LinkedSession, ownPart } from './linked.ts'
-import { branchFate, type CloseTarget, groupWorktree, isNotedWorktree, isSafeBranch, isSafeId, isSessionId, isWorktreePath, linkedPrefix, neutralRelayed, readClosing, type SendName, sendNumber } from './closing.ts'
+import { branchFate, type CloseTarget, groupWorktree, isNotedWorktree, isSafeBranch, isSafeId, isSessionId, isWorktreePath, workerMissionHead, neutralRelayed, readClosing, type SendName, sendNumber } from './closing.ts'
 import { declaredGroup, isRelay, keepDecisions, relayedDecisions, relayForGroup, UNREADABLE_COUNT } from './relay.ts'
 import { maxOf } from './timeline.ts'
 
@@ -83,14 +83,14 @@ export const linkedSessionsOf = (run: Run): { count: number; ids: string[] } => 
 /**
  * Le worker est lancé : son id, relevé dans la réponse de start_session ou dans la sortie
  * de `claude --bg`, est gardé, et les éléments passent « en cours ». Une session dont le titre
- * nomme un groupe ou un bug (« … > Groupe A · », « … > Bug · ») n'est pas celle des éléments.
+ * nomme un groupe ou un bug (« … · Groupe A · », « … · Bug · », ou « > » avant « · ») n'est pas celle des éléments.
  */
 export const linkSession = (board: Board, session: string, now: number, title = ''): Outcome => {
   const run0 = activeRun(board)
   if (!run0 || run0.status !== 'active') return null
   const phase0 = currentPhase(run0)
   if (!phase0.linked || phase0.linked.session !== undefined || linkedInFlight(phase0).length === 0) return null
-  // Après le dernier séparateur (« > », ou un ancien) ; une page de code peut déformer « · » en « Â· ».
+  // Après le séparateur (« · », ou un ancien) ; une page de code peut déformer « · » en « Â· ».
   const own = ownPart(title)
   if (/^\s*(?:groupe\s+\S+|bug)\s*(?:Â)?·/i.test(own)) return null
   const b = clone(board)
@@ -268,9 +268,9 @@ export const previousSecurityText = (sec: SecurityCheck | undefined): string => 
 }
 
 /**
- * Un worker est lancé : son id va au groupe que son titre nomme (« <mission> > Groupe A · … »),
+ * Un worker est lancé : son id va au groupe que son titre nomme (« <mission> · Groupe A · … »),
  * sinon au seul groupe confié qui n'a pas encore de session. Rien quand on ne sait pas lequel. Seule
- * compte la partie après le dernier séparateur : le titre de la mission, en tête, peut lui-même dire
+ * compte la partie après le séparateur (`ownPart`) : le titre de la mission, en tête, peut lui-même dire
  * « groupe … ».
  */
 export const linkGroupSession = (board: Board, title: string, session: string, now: number): Outcome => {
@@ -279,7 +279,7 @@ export const linkGroupSession = (board: Board, title: string, session: string, n
   // Un envoi marqué (`sessionClash`) n'attend plus de session : plus d'une candidate, aucun id n'y est noté.
   const pending = (run0.groups ?? []).filter(g => isAwaitingSession(g.linked))
   if (pending.length === 0) return null
-  // Après le dernier séparateur : le titre de la mission, devant, ne nomme pas le groupe de la session.
+  // Après le séparateur : le titre de la mission, devant, ne nomme pas le groupe de la session.
   const own = ownPart(title)
   const named = [...own.matchAll(/\bgroupe\s+([^\s·:,()]+)/gi)].map(m => m[1]!.toLowerCase())
   const target =
@@ -401,7 +401,7 @@ export const linkRelaySessions = (board: Board, relay: Relay | null | undefined,
 }
 
 /**
- * Ce que la réponse au tour dit d'une commande `claude --bg` dont la sortie porte moins de lignes « backgrounded »
+ * Ce que la réponse au tour dit d'un lancement (`claude --bg`, ou la commande du script de lancement) dont la sortie porte moins de lignes « backgrounded »
  * que la commande n'a de lancements (`filtered` : un tube, un filtre, une redirection, ou un lancement raté) ou n'est
  * pas lue (`background` : la commande tourne en arrière-plan), quand des envois de groupe attendent encore leur
  * session après les notes de ce lancement ; '' sinon.
@@ -413,8 +413,8 @@ export const unnotedLaunchNotice = (run: Run | null | undefined, why: 'filtered'
   if (pending.length === 0) return ''
   const cause =
     why === 'background'
-      ? 'this claude --bg command was run in the background, so its output is not read'
-      : 'the output of this claude --bg command has fewer « backgrounded · <id> · <title> » lines than it has launches (filtered by a pipe such as | tail, | head or | grep, or redirected to a file; or a launch failed)'
+      ? 'this launch command (claude --bg, or the launch script) was run in the background, so its output is not read'
+      : 'the output of this launch command (claude --bg, or the launch script) has fewer « backgrounded · <id> · <title> » lines than it has launches (filtered by a pipe such as | tail, | head or | grep, or redirected to a file; or a launch failed or was refused)'
   return `flow-board: ${cause}: the session of ${pending.length > 1 ? `groups ${pending.join(', ')} is` : `group ${pending[0]} is`} still not noted. Check with claude agents --json that each worker runs; its first flow call ("delegate") then ties its session through the relay. Launch one command per worker, with nothing on its output (no pipe, no filter, no redirection).`
 }
 
@@ -434,7 +434,9 @@ const titleKey = (text: string): string => text.normalize('NFKC').toLowerCase().
  * nomme une autre mission (son début ne répond pas au préfixe de celle-ci), un lancement d'avant la mission.
  */
 export const offRequestLaunches = (run: Run, launches: readonly LinkedLaunch[], sessions: readonly LinkedSession[]): OffRequestLaunch[] => {
-  const prefix = titleKey(linkedPrefix(run))
+  // Le titre de la mission tel que ses workers le portent, même sans préfixe écrit (un titre qui n'est qu'un rôle) :
+  // un ancien titre « <rôle> > Groupe A · … » se compare encore à lui.
+  const prefix = titleKey(workerMissionHead(run))
   const out: OffRequestLaunch[] = []
   for (const l of launches) {
     if (typeof l?.id !== 'string' || typeof l.title !== 'string' || !isTime(l.at) || l.at < run.startedAt) continue

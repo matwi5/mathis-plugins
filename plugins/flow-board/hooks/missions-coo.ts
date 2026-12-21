@@ -8,17 +8,17 @@
 
 import { read, atom } from 'claude-code'
 import type { Board, FlowItem, Relay, Run } from '../types'
-import { DELIVERY, type DeliveredResult, LOT_KEY, type OutsideHold, type RetroBoxes, PLAN_UNREAD_TEXT, type ProjectUnit, openQuestions } from './model.ts'
+import { DELIVERY, type DeliveredResult, isDeliveryOver, isReportShipped, LOT_KEY, type OutsideHold, type RetroBoxes, PLAN_UNREAD_TEXT, type ProjectUnit, openQuestions } from './model.ts'
 import { isRelay, relayedReports } from './relay.ts'
 import { isTicketReadHeld, readNamedTicketsWithin, ticketReadsText, ticketsToRead } from './externes.ts'
 import { activeRun, clip, isReportValidated, normRoot } from './basics.ts'
 import { asciiJson, isSafeId, neutralInPrompt, neutralLine } from './closing.ts'
 import { type DecisionsSeen, contradictionQuestionId, parseSeen } from './oppositions.ts'
-import { type Delivery, type DeliveryKey, isShipped } from './delivery.ts'
+import { type Delivery, type DeliveryKey, isDeliveryOpen, isShipped } from './delivery.ts'
 import { AUTO_ON_KEY_PREFIX, LAUNCH_KEY_PREFIX, type LaunchRecord, askMattCandidates, isRecordStale, launchKey, newLaunchId, soundAutoOnRecord, soundRecord } from './launch.ts'
 import { type BoxedOp, PISTE_BOX_MAX, type PisteBoxRead, type PisteOutcome, type TicketLink, WAITLIST_REPO_FILE, type Waitlist, type WaitlistRead, type WaitlistWhere, isPisteId, keepsOps, opMark, parsePisteBox, parsePistesLine, parseWaitlist, soundPisteOp } from './pistes.ts'
 import { type CoordInstruct, ROUND_FORM, isOneLine, isReportPrint, isRound, reportPrint, COORD_UNREAD, type CoordEntry, soundApplied } from './coordination.ts'
-import { type ToClose, UNMARKED_MAX, discussionsToClose, discussionsToCloseBoth, mergeToClose } from './discussions.ts'
+import { type AppOf, type ToClose, TO_CLOSE_MAX, UNMARKED_MAX, discussionsToClose, discussionsToCloseBoth, mergeToClose } from './discussions.ts'
 import { BOX_MAX, type BoxRead, type SetAside, keepsItems, parseBox, soundSetAside } from './a-reprendre.ts'
 import { SEAT_UNREAD, mergeSeat } from './seat.ts'
 import { claudeHome, quietly } from './socle-session.ts'
@@ -423,6 +423,13 @@ export type WaitlistClick = { list: Waitlist; viaTicket?: ReadonlySet<string>; s
 /** Ce que la ligne « Pistes : » des tickets n'a pas rattaché, déjà dit au manager (une fois par avertissement et par mission). */
 export const pistesWarned = new Set<string>()
 
+/**
+ * Le fait « plus rien à découper », constaté par la surveillance de la discussion d'une mission « Pistes de rétro »
+ * (`watchPistesMission`, toutes les 5 s) et gardé en mémoire : l'id de la mission, ou null (pas constaté, ou retombé).
+ * Jamais écrit ailleurs ; perdu à un rechargement des plugins jusqu'au constat suivant.
+ */
+export const pistesCut: { nothingToCut: string | null } = { nothingToCut: null }
+
 /** Ce qui reste à dire au manager, à la fin de la prochaine réponse de l'outil `flow` dans cette discussion. */
 export let pistesToWarn: string[] = []
 
@@ -486,22 +493,77 @@ export const neutralQuoted = (text: string): string => `« ${neutralInPrompt(cli
 /** Les réveils de jour déjà partis de ce processus (`<mission qui écrit>/<unité>><mission réveillée>`) : un par unité finie et par mission. */
 export const dayWoken = new Set<string>()
 
-/** Les consignes de repli des réveils que le mod n'a pas pu envoyer : dites par la réponse du prochain appel de l'outil flow d'ici (ce processus seulement). */
-export let dayWakeNotes: string[] = []
+/**
+ * Un message de réveil de jour reçu par le fil principal de cette discussion (mémoire du mod seulement, rien d'écrit) :
+ * la prochaine réponse de l'outil flow du fil principal dit pourquoi la mission a été réveillée, puis l'oublie. Il ne
+ * croit du message que son arrivée : la réponse ne nomme que les retenues qu'elle calcule. `isLifted` : le dernier
+ * message reçu était le second texte (ce qui la retenait est levé), pas le « terminé ».
+ */
+export const dayWakeHeard = { is: false, isLifted: false }
 
-/** Rend, une fois, les consignes de repli en attente (fil principal de la discussion seulement). */
-export const takeDayWakeNotes = (): string => {
+/**
+ * Un réveil de jour à faire : la mission qui a écrit, son unité finie, la mission à réveiller (des ids seulement) ;
+ * `lift`, un second réveil (« ce qui retenait ta mission est levé ») : sa clé est `dayLiftKey`, son unité vide, et il
+ * tombe quand la mission réveillée est de nouveau retenue par `writer`, pas quand une unité n'est plus finie ; `coo`,
+ * envoyé par le COO pour une mission close ou archivée (`writer`), seulement tant que sa discussion tient le siège.
+ */
+export type DayWake = { writer: string; group: string; run: string; lift?: 'writer' | 'coo' }
+
+/**
+ * Les seconds réveils déjà partis de ce processus (`dayLiftKey`) : un par levée et par mission réveillée. Une marque
+ * tombe quand une écriture suivante d'ici montre la mission réveillée de nouveau retenue par la même mission, pour
+ * qu'une nouvelle levée réveille encore. Mémoire du processus seulement, comme `dayWoken`.
+ */
+export const dayLifted = new Map<string, { writer: string; run: string }>()
+
+/**
+ * Les retenues (`dayLiftKey`) que la mission tenue ici posait sur une mission réveillable dans une copie écrite pour de
+ * bon dans le fichier des missions par ce processus : la mission retenue ne les connaît que par lui. Une levée neuve
+ * compte si sa paire y est (ou si le fichier relu la montre encore) ; elle en sort quand son réveil part. Mémoire du
+ * processus seulement.
+ */
+export const savedHolds = new Set<string>()
+
+/** La clé d'un second réveil : la mission qui levait la retenue, la mission réveillée. */
+export const dayLiftKey = (writer: string, run: string): string => `${writer}>levée>${run}`
+
+/**
+ * Les réveils de jour dus (mémoire du mod : ce processus seulement, perdus à un `/reload-plugins` ; clés de
+ * `dayWoken`) : nés d'une écriture qui n'a pas tenu dans le fichier des missions, retentés à la prochaine écriture
+ * d'ici qui tient. L'adresse et le caractère réveillable se relisent à chaque essai.
+ */
+export const dayWakesDue = new Map<string, DayWake>()
+
+/** Une consigne de repli d'un réveil que le mod n'a pas pu envoyer, avec le titre relu de la mission à réveiller. */
+export type DayWakeNote = { text: string; title: string }
+
+/**
+ * Les consignes de repli en attente (ce processus seulement) : dites une fois, par la réponse du prochain appel de
+ * l'outil flow du fil principal ou au contexte de son prochain tour, sinon, à la fin de la discussion, par la
+ * notification « à rouvrir » que lève le mod.
+ */
+let dayWakeNotes: DayWakeNote[] = []
+
+export const pushDayWakeNote = (note: DayWakeNote): void => {
+  dayWakeNotes.push(note)
+}
+
+/** Rend, une fois, les consignes de repli en attente, et les retire. */
+export const takeDayWakeNoteList = (): DayWakeNote[] => {
   const notes = dayWakeNotes
   dayWakeNotes = []
-  return notes.map(n => ` · ${n}`).join('')
+  return notes
 }
+
+/** Rend, une fois, les consignes de repli en attente, pour la réponse de l'outil (fil principal de la discussion seulement). */
+export const takeDayWakeNotes = (): string => takeDayWakeNoteList().map(n => ` · ${n.text}`).join('')
 
 /**
  * Les discussions à fermer d'après une copie (`stored` null) ou les deux copies du fichier des missions, sans plafond, et,
  * `withUnmarked` (le tour du oui à la demande unique), celles des missions archivées sans marque, réunies (`mergeToClose`).
  */
-export const closable = (local: readonly Run[], stored: readonly Run[] | null, entries: readonly CoordEntry[], here: string, only: ReadonlySet<string> | undefined, withUnmarked: boolean): ToClose[] => {
-  const list = (unmarked: boolean) => (stored === null ? discussionsToClose(local, entries, here, unmarked, only, Number.POSITIVE_INFINITY) : discussionsToCloseBoth(local, stored, entries, here, unmarked, only, Number.POSITIVE_INFINITY))
+export const closable = (local: readonly Run[], stored: readonly Run[] | null, entries: readonly CoordEntry[], here: string, only: ReadonlySet<string> | undefined, withUnmarked: boolean, appOf?: AppOf): ToClose[] => {
+  const list = (unmarked: boolean) => (stored === null ? discussionsToClose(local, entries, here, unmarked, only, Number.POSITIVE_INFINITY, appOf) : discussionsToCloseBoth(local, stored, entries, here, unmarked, only, Number.POSITIVE_INFINITY, appOf))
   const marked = list(false)
   if (!withUnmarked) return marked
   // Les discussions sans marque : au plus celles que la demande nomme (`unmarkedNamed` : les `UNMARKED_MAX` premières de
@@ -516,9 +578,9 @@ export const closable = (local: readonly Run[], stored: readonly Run[] | null, e
  * une discussion que la section « discussions à fermer » porte déjà (une mission marquée la désigne aussi : le clic vaut
  * accord pour elle), `UNMARKED_MAX` au plus, dans l'ordre du fichier ; `total` : combien il y en a en tout.
  */
-export const unmarkedNamed = (local: readonly Run[], entries: readonly CoordEntry[], here: string): ToClose[] & { total?: number } => {
+export const unmarkedNamed = (local: readonly Run[], entries: readonly CoordEntry[], here: string, appOf?: AppOf): ToClose[] & { total?: number } => {
   const marked = new Set(discussionsToClose(local, entries, here, false, undefined, Number.POSITIVE_INFINITY).map(d => d.session))
-  const all = discussionsToClose(local, entries, here, true, undefined, Number.POSITIVE_INFINITY).filter(d => !marked.has(d.session))
+  const all = discussionsToClose(local, entries, here, true, undefined, Number.POSITIVE_INFINITY, appOf).filter(d => !marked.has(d.session))
   return Object.assign(all.slice(0, UNMARKED_MAX), { total: all.length })
 }
 
@@ -715,6 +777,24 @@ export const isDeliveringHere = (run: Run): boolean => run.phases.some(p => DELI
  */
 export const isPushed = (d: Delivery): boolean => (d.finishedAt !== undefined || isShipped(d)) && d.steps.some(s => s.key === 'push' && s.status === 'done')
 
+/**
+ * Les missions que la livraison retient hors de « ✓ Archiver » et de la fin d'une rétro : toutes celles d'une livraison
+ * encore ouverte ; d'une livraison poussée (`isPushed`), celles présentes dans `runs` dont la clôture comme livrée n'est
+ * pas encore écrite (`isDeliveryOver` faux) et dont le travail est encore celui que la livraison a emporté
+ * (`isReportShipped` avec le `validatedAt` gardé) : une mission relancée depuis le rapport livré n'est plus visée par
+ * cette livraison (le rattrapage des clôtures et la clôture par le COO la sautent, et son travail relancé se livre à son
+ * tour) ; aucune sinon.
+ */
+export const deliveryHeldIds = (d: Delivery | null, runs: readonly Run[]): string[] => {
+  if (d === null) return []
+  if (isDeliveryOpen(d)) return d.missions.map(m => m.id)
+  if (!isPushed(d)) return []
+  return d.missions.flatMap(m => {
+    const run = runs.find(r => r.id === m.id)
+    return run !== undefined && !isDeliveryOver(run) && isReportShipped(run, m.validatedAt) ? [m.id] : []
+  })
+}
+
 /** Le plus de commits listés par la carte ; au-delà, elle dit combien d'autres partiront. */
 export const PREVIEW_MAX = 60
 
@@ -872,10 +952,17 @@ export const ARCHIVE_LIST_CHANGED = "La liste a changé depuis : rien n'est arch
 
 /**
  * Ce que dit un toast quand la procédure de fermeture de `count` discussions n'est pas envoyée d'ici : rien n'est perdu,
- * la section « discussions à fermer » du relevé suivant la porte ; rien pour aucune.
+ * la section « discussions à fermer » du relevé suivant la porte ; rien pour aucune. Au-delà de `TO_CLOSE_MAX`, la tâche
+ * suivante n'en nomme que `TO_CLOSE_MAX` : le toast dit combien, et que les autres viennent ensuite.
  */
 export const unaskedText = (count: number): string =>
-  count === 0 ? '' : count > 1 ? ' Le COO fermera leurs discussions à son prochain tour.' : ' Le COO fermera sa discussion à son prochain tour.'
+  count === 0
+    ? ''
+    : count > TO_CLOSE_MAX
+      ? ` Le COO fermera ${TO_CLOSE_MAX} de leurs ${count} discussions à son prochain tour, les autres ensuite.`
+      : count > 1
+        ? ' Le COO fermera leurs discussions à son prochain tour.'
+        : ' Le COO fermera sa discussion à son prochain tour.'
 
 /**
  * Ce que rend `archiveShown` ; `unasked` : le nombre de discussions à fermer de ces missions (celles que sa demande nomme,

@@ -8,7 +8,7 @@ import { refOf, wakeTarget } from '../hooks/coordination.ts'
 // une session dont le titre continue par « > » ; le texte envoyé reste le texte fixe, et sans session trouvée
 // rien ne part qu'une notification au texte fixe. »
 
-const TITLE_STEP = 'the session of ListAgents titled « Revue du lot » (never a session whose title starts with it followed by « > »)'
+const TITLE_STEP = 'the session of ListAgents titled « Revue du lot » (never a session whose title starts with it followed by « · » or « > »)'
 
 test('wakeTarget, référence absente : la session au titre neutralisé, jamais une dont le titre continue par « > »', () => {
   expect(wakeTarget({ ref: null, title: 'Revue du lot' })).toBe(TITLE_STEP)

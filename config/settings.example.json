@@ -15,7 +15,6 @@
       "effortLevel": "high"
     }
   },
-  "advisorModel": "fable",
   "statusLine": {
     "type": "command",
     "command": "bash ~/.claude/plugins/marketplaces/mathis-plugins/config/statusline.sh"

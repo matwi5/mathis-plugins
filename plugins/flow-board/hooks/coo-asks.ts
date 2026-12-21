@@ -1,7 +1,8 @@
 // Les demandes du tableau de bord au Claude du COO qui gardent une marque contre un second clic, envoyées par le chemin
 // des autres demandes de la vue Coordination (refus pendant un tour, refus hors du siège : `cooDo`, `register.tsx`) :
 // le bouton « ✦ Proposer les missions » de la ligne « Au départ » (page « Vue d'ensemble »), une consigne fixe sans aucune
-// valeur lue ailleurs (`PROPOSE_ASK`) ; le clic « Lancer en auto » d'une carte dont le tour d'intention
+// valeur lue ailleurs (`PROPOSE_ASK`) ; le bouton « ✦ Avis du COO » du titre « Pistes en attente » (page « Pistes »), lui
+// aussi une consigne fixe, sans aucune piste (`PISTES_ADVICE_ASK`) ; le clic « Lancer en auto » d'une carte dont le tour d'intention
 // (`travail/<dossier>/demande.md`) manque : la carte reste prête, et une demande qui ne porte que l'id et le dossier de la
 // carte, à la forme contrôlée, part au COO (`intentAsk`, `isIntentMissing`).
 //
@@ -18,6 +19,14 @@ export const PROPOSE_ASK =
 
 /** Le message montré après un clic du bouton dont la consigne est partie. */
 export const PROPOSE_SENT = '◆ Demande envoyée au COO : il relit les idées et les choses à reprendre.'
+/**
+ * La consigne du bouton « ✦ Avis du COO » de la section « Pistes en attente », mot pour mot : un texte fixe, sans aucune
+ * piste ni valeur lue ailleurs (le COO relit la liste lui-même), qui finit par la garde du siège.
+ */
+export const PISTES_ADVICE_ASK =
+  "◆ COO : donne-moi ton avis sur les pistes en attente. Suis la section « L'avis sur les pistes » de tes consignes (/flow-board:coo) : pour chaque piste « pas encore validée » de la liste d'attente des rétros, dis-moi en tableau si tu la gardes ou si tu l'écartes, ta raison, et le ticket où tu la rangerais. N'écris rien dans la liste et ne coche rien avant ma réponse. Si ta dernière ligne « COO seat » dit que tu ne tiens plus le siège, n'écris rien."
+/** Le message montré après un clic « ✦ Avis du COO » dont la consigne est partie. */
+export const PISTES_ADVICE_SENT = '◆ Demande envoyée au COO : il relit les pistes en attente.'
 /** Le message montré après un clic « Lancer en auto » dont la demande du tour d'intention est partie. */
 export const INTENT_SENT = "◆ Tour d'intention demandé au COO : réponds-lui, puis reclique."
 
@@ -76,7 +85,7 @@ const ASK_ALREADY_SENT = '◆ Demande déjà envoyée au COO.'
 /** Le message d'un clic pendant un tour (celui des autres gestes de la vue). */
 const TURN_OPEN = '◆ Claude travaille : reclique quand il a fini son tour.'
 /** Le message d'une demande qui n'est pas partie (celui des autres demandes de la vue). */
-const ASK_MISSED = '◆ La demande n’est pas partie : reclique.'
+export const ASK_MISSED = '◆ La demande n’est pas partie : reclique.'
 
 /** La durée d'une marque « demande envoyée » : une minute après le clic. */
 const ASK_MARK_MS = 60_000

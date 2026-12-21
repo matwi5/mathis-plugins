@@ -24,19 +24,21 @@ const SURFACES = {
   'config/reference/revues.md': repoFile('config/reference/revues.md'),
   'config/rules/agents.md': repoFile('config/rules/agents.md'),
   'reference/procedure-groupe.md': read('reference/procedure-groupe.md'),
+  'reference/procedure-groupe-ticket.md': read('reference/procedure-groupe-ticket.md'),
   'reference/procedure-groupe-fin.md': read('reference/procedure-groupe-fin.md'),
   'reference/procedure-groupe-sans-git.md': read('reference/procedure-groupe-sans-git.md'),
   'reference/procedure-groupe-autonome.md': read('reference/procedure-groupe-autonome.md'),
   'reference/procedure-groupe-cas.md': read('reference/procedure-groupe-cas.md'),
   'reference/effort-workers.md': read('reference/effort-workers.md'),
   // La procédure entière (noyau et annexes), pour une consigne dont les mots-clés se partagent entre eux.
-  'reference/procedure-groupe*.md': ['procedure-groupe.md', 'procedure-groupe-fin.md', 'procedure-groupe-cas.md', 'procedure-groupe-sans-git.md', 'procedure-groupe-autonome.md', 'effort-workers.md'].map(f => read(`reference/${f}`)).join('\n'),
+  'reference/procedure-groupe*.md': ['procedure-groupe.md', 'procedure-groupe-ticket.md', 'procedure-groupe-fin.md', 'procedure-groupe-cas.md', 'procedure-groupe-sans-git.md', 'procedure-groupe-autonome.md', 'effort-workers.md'].map(f => read(`reference/${f}`)).join('\n'),
   'reference/revue-securite.md': read('reference/revue-securite.md'),
   'reference/consignes-revue.md': read('reference/consignes-revue.md'),
   'reference/prompt-relecteur.md': read('reference/prompt-relecteur.md'),
   'reference/relecture-fond-forme.md': read('reference/relecture-fond-forme.md'),
   'agents/researcher.md': repoFile('plugins/agents/agents/researcher.md'),
   'agents/explorer.md': repoFile('plugins/agents/agents/explorer.md'),
+  'agents/consultant.md': repoFile('plugins/agents/agents/consultant.md'),
   'agents/README.md': repoFile('plugins/agents/README.md'),
   'README.md': read('README.md'),
   // Avec les consignes qui en sont sorties (`decoupage.ts`, `auto-consignes.ts`, la demande de lancement de `launch.ts`) et les modules de sa découpe par domaine, lues comme une seule surface.
@@ -44,6 +46,8 @@ const SURFACES = {
   // La description et le schéma de l'outil `flow`, sortis de register.tsx.
   'hooks/tool-schema.ts': read('hooks/tool-schema.ts'),
   'hooks/catalog.ts': read('hooks/catalog.ts'),
+  'hooks/registry.ts': read('hooks/registry.ts'),
+  'hooks/coo.ts': read('hooks/coo.ts'),
   'hooks/compaction.ts': read('hooks/compaction.ts'),
   'hooks/effort.ts': read('hooks/effort.ts'),
   'hooks/view.tsx': read('hooks/view.tsx'),
@@ -57,6 +61,7 @@ const SURFACES = {
   'implement/SKILL.md': repoFile('plugins/mattpocock-skills/skills/engineering/implement/SKILL.md'),
   'diagnosing-bugs/SKILL.md': repoFile('plugins/mattpocock-skills/skills/engineering/diagnosing-bugs/SKILL.md'),
   'grilling/SKILL.md': repoFile('plugins/mattpocock-skills/skills/productivity/grilling/SKILL.md'),
+  'retro/SKILL.md': repoFile('plugins/mattpocock-skills/skills/engineering/retro/SKILL.md'),
   'docs/evenements-moteur.md': repoFile('docs/evenements-moteur.md'),
   'asana-board/suivi-asana/SKILL.md': repoFile('plugins/asana-board/skills/suivi-asana/SKILL.md'),
 }
@@ -68,10 +73,46 @@ const SURFACES = {
  */
 const CONSIGNES = [
   {
+    // Les pistes pour mathis-plugins trouvées dans un autre projet : la rétro de l'auteur les classe à part et les dépose
+    // avec la marque, jamais dans la liste d'attente du projet ; la règle des pistes d'une rétro le dit en exception.
+    name: 'les pistes pour mathis-plugins de l’auteur, dans le skill de rétro',
+    keywords: ['is a piste for mathis-plugins: present it apart from the project\'s candidates, never deposit it in the project\'s retro waitlist, never write it in the project\'s repository nor in a private folder of the app', '"forPlugins": true', 'in a « Pistes pour mathis-plugins » section of your report'],
+    surfaces: ['retro/SKILL.md'],
+  },
+  {
+    // Pour qui n'est pas l'auteur, l'issue publique ne porte aucune donnée du projet et n'est publiée que sur son oui.
+    name: 'l’issue sur mathis-plugins de qui n’est pas l’auteur, dans le skill de rétro',
+    keywords: ["no code, path, project, employer or client name, transcript excerpt or secret from the user's project", "Publish only on the user's explicit yes"],
+    surfaces: ['retro/SKILL.md'],
+  },
+  {
+    // Le refus du mod renvoie à la section du compte rendu que nomme le skill de rétro.
+    name: 'la section « Pistes pour mathis-plugins » du compte rendu, dans le skill de rétro et le mod',
+    keywords: ['write them in full in a « Pistes pour mathis-plugins » section of your report'],
+    surfaces: ['retro/SKILL.md', 'hooks/register.tsx'],
+  },
+  {
+    // L'étape d'attente d'une rétro suivie et la réponse de la liste d'attente redisent l'exception du skill de rétro.
+    name: 'une piste pour mathis-plugins jamais dans la liste d’attente, dans les consignes d’une rétro suivie',
+    keywords: ['"forPlugins": true'],
+    surfaces: ['hooks/catalog.ts', 'hooks/coo.ts'],
+  },
+  {
+    // Le COO apprend par son skill ce que sont les pistes pour mathis-plugins, le bouton et la demande par l'outil.
+    name: 'les pistes pour mathis-plugins, dans le skill du COO',
+    keywords: ['vivent à part de la liste d\'attente', '« 📋 Pistes pour mathis-plugins (N) »', '`{"coordinate": {"pluginPistes": "prompt"}}`, seul dans son appel', '`"last"` redonne le dernier prompt transmis, sans rien changer'],
+    surfaces: ['skills/coo/SKILL.md'],
+  },
+  {
+    name: 'l’exception des pistes pour mathis-plugins, dans la règle des pistes d’une rétro',
+    keywords: ['Exception : les pistes pour mathis-plugins qu\'une rétro trouve dans un autre projet vivent à part, dans leur fichier sous `~/.claude`, que seul le mod du COO écrit, et un bouton du COO en donne le prompt à transmettre.'],
+    surfaces: ['config/rules/flow-board.md'],
+  },
+  {
     // Un ticket sensible ou très sensible n'a que l'axe Spec, en high : l'axe Standards refait sa passe « bogues ».
     name: "le relecteur de l'axe Spec seul d'un ticket sensible",
     keywords: ['axe Spec seul'],
-    surfaces: ['config/rules/flow-board.md', 'config/reference/revues.md', 'config/rules/agents.md', 'reference/procedure-groupe.md', 'README.md'],
+    surfaces: ['config/rules/flow-board.md', 'config/reference/revues.md', 'config/rules/agents.md', 'reference/procedure-groupe-ticket.md', 'README.md'],
   },
   { name: "le relecteur de l'axe Spec seul, en anglais", keywords: ['the Spec axis alone'], surfaces: ['hooks/catalog.ts'] },
   {
@@ -137,7 +178,7 @@ const CONSIGNES = [
     // Trois questions vérifient le classement d'un ticket, au découpage puis avant chaque ticket.
     name: 'les trois questions du classement',
     keywords: ['trois questions', 'valeur lue ailleurs', 'supprime'],
-    surfaces: ['config/rules/flow-board.md', 'reference/procedure-groupe.md', 'README.md'],
+    surfaces: ['config/rules/flow-board.md', 'reference/procedure-groupe-ticket.md', 'README.md'],
   },
   { name: 'les trois questions du classement, en anglais', keywords: ['three questions'], surfaces: ['hooks/register.tsx'] },
   {
@@ -145,7 +186,7 @@ const CONSIGNES = [
     // défaut qui revient se corrige partout d'un coup.
     name: 'la classe de défaut corrigée partout',
     keywords: ['classe de défaut', 'dès la première fois'],
-    surfaces: ['config/rules/flow-board.md', 'config/reference/revues.md', 'reference/procedure-groupe.md', 'README.md'],
+    surfaces: ['config/rules/flow-board.md', 'config/reference/revues.md', 'reference/procedure-groupe-ticket.md', 'README.md'],
   },
   {
     name: "l'effort d'une session de groupe",
@@ -168,20 +209,12 @@ const CONSIGNES = [
   },
   { name: "l'option fusion, dans la demande de lancement", keywords: ['Sonnet high, sans logique', 'Un groupe annoncé « Sonnet high » part sur Sonnet'], surfaces: ['hooks/effort.ts'] },
   {
-    // Un worker sur Sonnet garde le moment (c) de l'advisor : l'advisor (Fable) relit un modèle moins fort que lui.
-    name: "le moment (c) de l'advisor pour un worker sur Sonnet",
-    keywords: ['worker sur Sonnet', 'moment (c)'],
-    surfaces: ['config/rules/general.md', 'reference/procedure-groupe*.md', 'README.md'],
-    // La raison d'avant, l'advisor étant désormais sur Fable.
-    old: ["l'advisor (Opus) relit un modèle moins fort que lui", "l'advisor relit un modèle moins fort que lui"],
-  },
-  {
-    // Un worker Fable (son mod réécrit ses requêtes sur Fable 5.2) confie toutes ses revues à un relecteur Opus, sans moment (c).
+    // Un worker Fable (son mod réécrit ses requêtes sur Fable 5.2) confie toutes ses revues à un relecteur Opus.
     name: 'les revues du worker Fable sur un relecteur Opus',
     keywords: ['worker Fable', 'relecteur'],
     surfaces: ['reference/procedure-groupe.md', 'reference/procedure-groupe-fin.md', 'reference/procedure-groupe-autonome.md', 'config/reference/revues.md', 'README.md'],
   },
-  { name: 'les revues du worker Fable, en Opus explicite', keywords: ['worker Fable', 'modèle opus passé explicitement', 'moment (c)'], surfaces: ['reference/procedure-groupe-cas.md', 'README.md'] },
+  { name: 'les revues du worker Fable, en Opus explicite', keywords: ['worker Fable', 'modèle opus passé explicitement'], surfaces: ['reference/procedure-groupe-cas.md', 'README.md'] },
   {
     // Le mod impose l'effort du COO (medium) et du manager selon sa phase (medium pendant le suivi des groupes).
     name: "l'effort du COO et du manager selon la phase",
@@ -218,7 +251,7 @@ const CONSIGNES = [
   // retiré : le relecteur le rend comme une question, et la session cherche son sujet avant de l'appliquer.
   { name: 'un correctif contre une série du fichier de décisions, dans la consigne des relecteurs', keywords: ['un correctif qui changerait ce qu\'une série du fichier de décisions a tranché se rend comme une question (« contredit la série », suivi de son numéro et de ce qu\'elle dit), jamais comme un correctif'], surfaces: ['reference/consignes-revue.md'] },
   { name: 'un correctif contre une série du fichier de décisions, en anglais', keywords: ['a fix that would change what a series of the decisions file settled is given as a question (« contredit la série », followed by its number and what it says), never as a fix'], surfaces: ['hooks/catalog.ts'] },
-  { name: 'un correctif de revue cherché dans le fichier de décisions avant de s’appliquer', keywords: ['Avant d\'appliquer un correctif de revue, chercher son sujet dans le fichier de décisions de la mission (son index « Décisions en vigueur » d\'abord)', 'un correctif qui contredit une série en vigueur ne s\'applique pas, il devient une question (au manager, pour un worker)'], surfaces: ['reference/procedure-groupe.md'] },
+  { name: 'un correctif de revue cherché dans le fichier de décisions avant de s’appliquer', keywords: ['Avant d\'appliquer un correctif de revue, chercher son sujet dans le fichier de décisions de la mission (son index « Décisions en vigueur » d\'abord)', 'un correctif qui contredit une série en vigueur ne s\'applique pas, il devient une question (au manager, pour un worker)'], surfaces: ['reference/procedure-groupe-ticket.md'] },
   // Un rapport de relecteur perdu à la compaction avait été cherché à la main dans le transcript, en cinq appels :
   // la procédure et la consigne de compaction d'un worker renvoient au même script, avec le préfixe du relecteur.
   { name: 'un rapport de relecteur relu après une compaction', keywords: ['scripts/rapports-specialistes.mjs <transcript', '--prefixe "<'], surfaces: ['reference/procedure-groupe.md', 'hooks/compaction.ts'] },
@@ -252,7 +285,7 @@ const CONSIGNES = [
   {
     name: 'la relecture du fond et de la forme',
     keywords: ['Lecteur', 'relecture-fond-forme.md', 'fond et de la forme'],
-    surfaces: ['config/rules/flow-board.md', 'config/reference/revues.md', 'reference/procedure-groupe.md', 'README.md', 'hooks/register.tsx'],
+    surfaces: ['config/rules/flow-board.md', 'config/reference/revues.md', 'reference/procedure-groupe*.md', 'README.md', 'hooks/register.tsx'],
   },
   {
     // La liste des zones sensibles : la commande ou le chemin construit d'une valeur lue ailleurs y est partout
@@ -278,14 +311,14 @@ const CONSIGNES = [
     // définie dans la règle des revues, et la procédure la cite par son nom (aux deux passes qu'elle saute).
     name: 'la dispense d’un changement sans effet sur le comportement',
     keywords: ['« Changement sans effet sur le comportement »', 'sans effet sur le comportement'],
-    surfaces: ['config/reference/revues.md', 'reference/procedure-groupe.md'],
+    surfaces: ['config/reference/revues.md', 'reference/procedure-groupe-ticket.md'],
   },
   { name: 'la dispense d’un changement sans effet, ailleurs', keywords: ['sans effet sur le comportement'], surfaces: ['config/rules/flow-board.md', 'README.md'] },
   { name: 'la dispense d’un changement sans effet, en anglais', keywords: ['no effect on behaviour', '« Changement sans effet sur le comportement »'], surfaces: ['hooks/catalog.ts'] },
   {
     name: 'la plage de la passe unique, dans la procédure',
     keywords: ['une seule passe high', 'depuis son instantané', '<hash d\'un nouvel instantané>'],
-    surfaces: ['reference/procedure-groupe.md'],
+    surfaces: ['reference/procedure-groupe-ticket.md'],
   },
   {
     // Un texte qui fait agir Claude (une règle, une procédure, un skill) est « Logique : oui » : la règle des lots, le README, et la consigne de découpage en anglais.
@@ -325,7 +358,7 @@ const CONSIGNES = [
     // fichier par fichier, fusions exclues (rétro « Coordinateur de parcours ») : la procédure et sa copie anglaise.
     name: 'la référence d’instantané supprimée fichier par fichier',
     keywords: ['fusions exclues, pas forcément le même pour tous', 'juste avant le `git add` des correctifs'],
-    surfaces: ['reference/procedure-groupe.md'],
+    surfaces: ['reference/procedure-groupe-ticket.md'],
     old: ["si un commit de la branche depuis le parent de l'instantané porte chaque fichier", 'only once a commit of the branch carries every file of the snapshot', '`--clean` compare le commit à ce dernier instantané'],
   },
   { name: 'la référence d’instantané supprimée fichier par fichier, au README', keywords: ['fichier par fichier, fusions exclues', 'juste avant le `git add` des correctifs'], surfaces: ['README.md'] },
@@ -336,7 +369,7 @@ const CONSIGNES = [
     // sa variante sans git), la consigne du mod et le README.
     name: 'le plafond de constats de la passe « bogues »',
     keywords: ['--max-findings all', '10 constats en high et 15 en xhigh'],
-    surfaces: ['config/reference/revues.md', 'reference/procedure-groupe.md', 'README.md'],
+    surfaces: ['config/reference/revues.md', 'reference/procedure-groupe-ticket.md', 'README.md'],
   },
   { name: 'le plafond de constats de la passe « bogues », en anglais', keywords: ['<level> --max-findings all', '10 findings in high and 15 in xhigh'], surfaces: ['hooks/catalog.ts'] },
   {
@@ -344,7 +377,7 @@ const CONSIGNES = [
     // 27 des pistes de rétro) : la règle des revues, le point 5 de la procédure et le README.
     name: 'une /code-review à la fois',
     keywords: ["ne se lance qu'une fois la précédente revenue (sa notification reçue)", 'passe au premier plan', 'la seconde se confie à un spécialiste relecteur', 'qui la lance lui-même'],
-    surfaces: ['config/reference/revues.md', 'reference/procedure-groupe.md', 'README.md'],
+    surfaces: ['config/reference/revues.md', 'reference/procedure-groupe-ticket.md', 'README.md'],
   },
   { name: 'une /code-review à la fois, en anglais', keywords: ['only once the previous one is back (its notification received)', 'goes to the foreground', 'which launches it itself'], surfaces: ['hooks/catalog.ts'] },
   {
@@ -362,7 +395,7 @@ const CONSIGNES = [
     keywords: ["Une violation de l'invariant que trouve encore la passe high d'après les correctifs de la passe « bogues », corrigée de la façon la plus prudente, s'écrit en test et part en une ligne d'information, déclarée comme une reco prise « Zone sensible : … », pas en question"],
     surfaces: ['config/rules/flow-board.md'],
   },
-  { name: 'la violation corrigée au plus prudent, en mode auto, ailleurs', keywords: ["corrigée de la façon la plus prudente", "une ligne d'information"], surfaces: ['README.md', 'reference/procedure-groupe.md'] },
+  { name: 'la violation corrigée au plus prudent, en mode auto, ailleurs', keywords: ["corrigée de la façon la plus prudente", "une ligne d'information"], surfaces: ['README.md', 'reference/procedure-groupe-ticket.md'] },
   { name: 'la violation corrigée au plus prudent, en mode auto, en anglais', keywords: ['fixed in the most prudent way, is written as a test and goes out as one line of information'], surfaces: ['hooks/register.tsx'] },
   {
     // Le choix sensible tranché en auto se reconnaît à son texte, et le compte rendu le range à part.
@@ -563,20 +596,42 @@ const CONSIGNES = [
     surfaces: ['docs/evenements-moteur.md'],
   },
   {
-    // Les trois moments de l'advisor valent pour une discussion ; un spécialiste ne le consulte jamais, puisque
-    // la discussion qui le lance relit son rapport (21 % de la dépense, surtout des relecteurs avant leur rapport).
-    name: "l'advisor réservé aux discussions, dans la règle commune",
-    keywords: ['dans une discussion (COO, manager, worker, discussion ordinaire)', "Un spécialiste ne consulte jamais l'advisor"],
+    // Les trois moments du consultant valent pour une discussion ; ni un spécialiste ni le consultant ne le lancent,
+    // puisque la discussion qui les lance relit leur rapport.
+    name: 'le consultant réservé aux discussions, dans la règle commune',
+    keywords: ['dans une discussion (COO, manager, worker, discussion ordinaire)', 'Seule une discussion le lance : ni un spécialiste, ni le consultant lui-même'],
     surfaces: ['config/rules/general.md'],
   },
   {
-    // Chaque relecteur porte la ligne dans ce qu'il lit d'abord : le bloc de ses consignes (fork de /code-review
-    // compris), son prompt, sa méthode, et la consigne du mod qui le lance (catalog.ts, importée par register.tsx).
-    name: "la ligne « Ne consulte pas l'advisor » des relecteurs",
-    keywords: ["Ne consulte pas l'advisor : la discussion qui t'a lancé relit ton rapport."],
-    surfaces: ['reference/consignes-revue.md', 'reference/prompt-relecteur.md', 'reference/revue-securite.md', 'reference/relecture-fond-forme.md', 'hooks/catalog.ts'],
+    // Le consultant se nomme par son agent de la règle à l'agent : la règle commune, la règle des spécialistes, le README
+    // d'agents, la consigne générée, la procédure d'un worker et le README. Les formulations de l'advisor, refusées partout.
+    name: 'le consultant nommé de la règle à l’agent',
+    keywords: ['agents:consultant'],
+    surfaces: ['config/rules/general.md', 'config/rules/agents.md', 'agents/README.md', 'hooks/catalog.ts', 'reference/procedure-groupe-autonome.md', 'README.md'],
+    old: ["Consulter l'advisor", "consulter l'advisor", 'consult the advisor', "Ne consulte pas l'advisor", "N'appelle jamais l'outil `advisor`", 'disallowedTools: advisor', "guidée par l'advisor", "Un spécialiste ne consulte jamais l'advisor"],
   },
-  { name: "la ligne de l'advisor, dans les consignes du mod qui lancent un relecteur", keywords: ['NO_ADVISOR_LINE'], surfaces: ['hooks/register.tsx'] },
+  {
+    // Le modèle et l'effort du consultant, fixés dans son en-tête, dans la règle des spécialistes.
+    name: 'le modèle et l’effort du consultant',
+    keywords: ['`agents:consultant` : Fable 5.2, effort medium, fixés dans son en-tête'],
+    surfaces: ['config/rules/agents.md'],
+  },
+  {
+    // L'exception de Fable : le consultant est le seul spécialiste que Claude lance de lui-même sur Fable.
+    name: 'l’exception de Fable pour le consultant',
+    keywords: ['seul spécialiste que Claude lance de lui-même sur Fable'],
+    surfaces: ['config/rules/agents.md', 'reference/effort-workers.md'],
+  },
+  {
+    // L'onglet Agents range « Autre » un spécialiste dont la description commence par « Consultant · » (registry.ts) :
+    // chaque texte qui fait écrire cette description garde le même séparateur. Dans le code, des mots-clés qu'aucun
+    // commentaire ne porte : le commentaire de tête qui cite le préfixe ne suffit pas à garder le code.
+    name: 'la description « Consultant · » des textes à l’onglet Agents',
+    keywords: ['Consultant · '],
+    surfaces: ['reference/procedure-groupe-autonome.md', 'reference/procedure-groupe-cas.md', 'agents/README.md', 'README.md'],
+  },
+  { name: 'le préfixe « Consultant · » que l’onglet Agents range « Autre »', keywords: ["startsWith('Consultant · ')"], surfaces: ['hooks/registry.ts'] },
+  { name: 'la description « Consultant · » des consignes générées', keywords: ['its description is « Consultant · '], surfaces: ['hooks/catalog.ts', 'hooks/register.tsx'] },
   {
     // Une passe « bogues » avait classé Mineur une exception levée sur une entrée qui passait avant, faute
     // de violer l'invariant : la régression est Important, et chaque règle des pistes l'excepte.
@@ -612,7 +667,7 @@ const CONSIGNES = [
     // en high ; la passe d'après les correctifs avait encore trouvé 7 constats.
     name: 'la passe « bogues » en xhigh pour un ticket qui décide ou garde une suppression',
     keywords: ['décide ou garde une suppression'],
-    surfaces: ['config/rules/agents.md', 'config/reference/revues.md', 'reference/procedure-groupe.md', 'reference/revue-securite.md', 'README.md'],
+    surfaces: ['config/rules/agents.md', 'config/reference/revues.md', 'reference/procedure-groupe-ticket.md', 'reference/revue-securite.md', 'README.md'],
   },
   {
     name: 'la passe « bogues » en xhigh pour un ticket qui décide ou garde une suppression, en anglais',
@@ -641,7 +696,7 @@ const CONSIGNES = [
     // et rien ne le dit) est Important et se corrige, même sans violer l'invariant.
     name: 'le critère manqué sans signal, Important',
     keywords: ['un constat sur le code du lot qui fait manquer un critère du ticket sans signal (le comportement promis ne se produit pas, et rien ne le dit'],
-    surfaces: ['config/rules/flow-board.md', 'config/reference/revues.md', 'reference/procedure-groupe.md', 'reference/consignes-revue.md'],
+    surfaces: ['config/rules/flow-board.md', 'config/reference/revues.md', 'reference/procedure-groupe-ticket.md', 'reference/consignes-revue.md'],
   },
   {
     name: 'le critère manqué sans signal, Important, en anglais',
@@ -692,16 +747,22 @@ const CONSIGNES = [
   { name: 'la ligne du compte rendu de la revue désactivée', keywords: ['revue de sécurité désactivée pour ce projet ; ', 'touchait :'], surfaces: ['hooks/model.ts', 'hooks/catalog.ts', 'skills/compte-rendu/SKILL.md'] },
   { name: 'la ligne du compte rendu de la revue désactivée, pour un groupe et pour un lot', keywords: ['le groupe touchait :', 'le lot touchait'], surfaces: ['skills/compte-rendu/SKILL.md'] },
   {
-    // Les agents de plugin refusent l'outil dans leur en-tête, et leur consigne le dit.
-    name: "l'advisor refusé aux agents de plugin",
-    keywords: ['disallowedTools: advisor', "N'appelle jamais l'outil `advisor`"],
-    surfaces: ['agents/researcher.md', 'agents/explorer.md'],
-  },
-  {
     // Un explorateur, pourtant en lecture seule, avait redirigé une sortie vers un fichier (`> /tmp/none`).
     name: "l'explorateur sans redirection vers un fichier",
     keywords: ['aucune redirection vers un fichier (`>`, `>>`, `tee`), seulement `2>/dev/null` pour taire les erreurs'],
     surfaces: ['agents/explorer.md'],
+  },
+  {
+    // Le consultant tourne sur Fable 5.2 medium, en lecture seule, sans les CLAUDE.md : son en-tête le fixe.
+    name: "l'en-tête du consultant",
+    keywords: ['model: fable', 'effort: medium', 'tools: Read, Grep, Glob, Bash', 'omitClaudeMd: true'],
+    surfaces: ['agents/consultant.md'],
+  },
+  {
+    // Le README d'agents le range dans son tableau et donne le texte dit quand son lancement échoue deux fois.
+    name: "le consultant dans le README d'agents",
+    keywords: ['| `agents:consultant` |', 'Consultant indisponible : relu par moi-même.'],
+    surfaces: ['agents/README.md'],
   },
   {
     // Le README d'agents décrit la même règle : il la suit quand elle change.
@@ -714,6 +775,36 @@ const CONSIGNES = [
     name: 'la question de grilling lisible seule',
     keywords: ['Each question reads on its own: it restates in one or two sentences the fact or the finding it rests on'],
     surfaces: ['grilling/SKILL.md'],
+  },
+  {
+    // Le tour entier avait été redonné à chaque rapport de sous-agent : trois exemplaires des mêmes questions.
+    name: 'le rapport de sous-agent pendant un tour de grilling',
+    keywords: ["When a sub-agent's report arrives while a round is open, give a short note of what the report brings to the open questions", 'only when the report changes it'],
+    surfaces: ['grilling/SKILL.md'],
+  },
+  {
+    // Une réponse « oui au 3 » était ambiguë : chaque tour demande une réponse par question, avec sa forme.
+    name: 'une réponse par question à la fin d’un tour de grilling',
+    keywords: ['Answer each question by its number, for example "1: a, 2: <name>, 3: b".', 'ask again, for the questions left without a sure answer only'],
+    surfaces: ['grilling/SKILL.md'],
+  },
+  {
+    // Dans un projet qui interdit les étiquettes, « Q<n> » s'écrivait quand même dans chaque question.
+    name: 'le sujet de la question à la place de « Q<n> » quand le projet interdit les étiquettes',
+    keywords: ['the subject of the question replaces "Q<n>" in the detail of each question', 'the table keeps its simple numbers'],
+    surfaces: ['grilling/SKILL.md'],
+  },
+  {
+    // Une carte de lancement écrivait des identifiants nus (un jalon, des entrées) dans un projet qui interdit ces étiquettes.
+    name: 'la carte de lancement nomme les choses par leur nom',
+    keywords: ['une chose se nomme par son nom (le jalon par son intitulé, une entrée par son sujet)', "son identifiant ne s'écrit que dans `entries`"],
+    surfaces: ['skills/coo/SKILL.md'],
+  },
+  {
+    // Une carte faisait lire en entier un dossier de référence de 56 Ko et nommait un dossier de notes sans son fichier.
+    name: 'la carte de lancement donne le chemin exact d’un document',
+    keywords: ["donne son chemin exact jusqu'au fichier et les sections à lire (leurs titres)", 'un fichier de note destiné à la mission se nomme par son chemin, pas par le dossier qui le porte'],
+    surfaces: ['skills/coo/SKILL.md'],
   },
   {
     // Le cadrage d'une mission passe sur Fable 5.2 medium par le mod, jusqu'à la fin du découpage ; un `/model` tapé l'arrête.
@@ -764,23 +855,24 @@ const CONSIGNES = [
   },
   { name: 'le chemin des tickets de jugement au compte rendu, en anglais', keywords: ['run in xhigh while in progress, or on Fable 5.2 high when their group was launched by « ↗ Fable »'], surfaces: ['hooks/model.ts'] },
   {
-    // L'advisor en auto, avant de coder une décision prise seul hors cadrage, une fois par décision : la règle « Mode auto »,
+    // L'avis du consultant en auto, avant de coder une décision prise seul hors cadrage, une fois par décision : la règle « Mode auto »,
     // la section « Worker autonome » de la procédure et le README.
-    name: 'l’advisor en auto avant une décision prise seul',
-    keywords: ['de coder', 'une fois par décision', 'changement de conception'],
+    name: 'l’avis du consultant en auto avant une décision prise seul',
+    keywords: ['de coder', 'une fois par décision', 'changement de conception', "l'avis du consultant"],
     surfaces: ['config/rules/flow-board.md', 'reference/procedure-groupe-autonome.md', 'README.md'],
   },
-  { name: 'l’advisor en auto avant une décision prise seul, en anglais', keywords: ['Before coding a decision you take alone outside the framing', 'once per decision'], surfaces: ['hooks/register.tsx'] },
+  { name: 'l’avis du consultant en auto avant une décision prise seul, en anglais', keywords: ['Before coding a decision you take alone outside the framing', 'once per decision', "ask the consultant's opinion"], surfaces: ['hooks/register.tsx'] },
   {
-    // Un ticket qui bute après trois approches : la définition d'un essai, dans la règle et la procédure d'un worker.
-    name: 'le ticket qui bute : la définition d’un essai',
-    keywords: ['un essai est une approche de correction, pas un lancement de tests', 'troisième approche qui suit son avis', '« bloqué »'],
+    // Un ticket qui bute après trois approches : la définition d'un essai, le replan écrit dans le ticket et l'avis du
+    // consultant avant la troisième approche, dans la règle et la procédure d'un worker.
+    name: 'le ticket qui bute : la définition d’un essai et le replan',
+    keywords: ['un essai est une approche de correction, pas un lancement de tests', 'un replan dans le ticket', 'troisième approche qui suit cet avis', '« bloqué »'],
     surfaces: ['config/rules/flow-board.md', 'reference/procedure-groupe-cas.md'],
   },
   {
     // Sa relance au retour du groupe, dans la section 11 et la consigne du mode auto ; dans un lot sans groupes, « 🐞 Bug · worker ».
     name: 'le ticket qui bute : sa relance par « ↗ Fable » ou « ↗ xhigh »',
-    keywords: ["Le ticket <id> bute après trois approches, la dernière guidée par l'advisor. Pour le relancer : « ↗ Fable » (recommandé) ou « ↗ xhigh » sur le groupe <G>.", 'bute-<id>', 'replanifier-<id>', '🐞 Bug · worker'],
+    keywords: ["Le ticket <id> bute après trois approches, la dernière sur l'avis du consultant. Pour le relancer : « ↗ Fable » (recommandé) ou « ↗ xhigh » sur le groupe <G>.", 'bute-<id>', 'replanifier-<id>', '🐞 Bug · worker'],
     surfaces: ['reference/effort-workers.md', 'hooks/register.tsx'],
   },
   {
@@ -817,14 +909,8 @@ const CONSIGNES = [
     // dans le commit des correctifs de la revue du groupe, sinon dans un commit de clôture fait par le worker.
     name: 'le statut « fait » du dernier ticket d’un groupe',
     keywords: ['commit de clôture du groupe', 'jamais « done » dans un projet qui écrit « fait »'],
-    surfaces: ['config/rules/flow-board.md', 'reference/procedure-groupe.md', 'README.md'],
+    surfaces: ['config/rules/flow-board.md', 'reference/procedure-groupe-ticket.md', 'README.md'],
     old: ['jamais à un commit de statut seul.', 'jamais dans un commit de statut seul.'],
-  },
-  {
-    // Trois appels à l'advisor placés à côté d'un autre outil n'avaient rien rendu (16-17/11).
-    name: 'l’advisor appelé seul dans son message',
-    keywords: ["L'appeler seul dans son message, jamais avec un autre outil : placé à côté d'un autre appel, il ne rend rien et l'appel est à refaire."],
-    surfaces: ['config/rules/general.md'],
   },
   {
     // Deux explorateurs avaient lu le même chemin, sur six explorations (cadrage de « Signal de vie »).
@@ -947,7 +1033,7 @@ const CONSIGNES = [
     // de validation en « nommant » son relecteur. « Spec · <ticket> » est sa description.
     name: 'le relecteur « Spec · <ticket> » désigné par sa description',
     keywords: ['description « Spec · <ticket> »'],
-    surfaces: ['config/rules/flow-board.md', 'reference/procedure-groupe.md'],
+    surfaces: ['config/rules/flow-board.md', 'reference/procedure-groupe-ticket.md'],
     old: ['nommé « Spec · <ticket> »', 'Nom du spécialiste : « Spec'],
   },
   {
@@ -959,10 +1045,6 @@ const CONSIGNES = [
   { name: 'la ligne « Jugement » décidée par la liste de critères que nomme le projet, dans /to-tickets', keywords: ['A « Jugement » line follows the criteria the project names', 'by that list\'s title'], surfaces: ['to-tickets/SKILL.md'] },
 ]
 
-test("la ligne de l'advisor est dans les deux variantes du prompt du relecteur de ticket", () => {
-  const line = "Ne consulte pas l'advisor : la discussion qui t'a lancé relit ton rapport."
-  assert.equal(SURFACES['reference/prompt-relecteur.md'].split(line).length - 1, 2)
-})
 
 for (const consigne of CONSIGNES) {
   test(`${consigne.name} : chaque surface qui la recopie en porte les mots-clés`, () => {
@@ -999,6 +1081,9 @@ const AUTO_ALLOWED = [
   // 20/11/2026 avec les six phrases des règles communes, mot pour mot.
   "En mode auto, quand la case d'autonomie « Invariant d'un ticket » est cochée, la session qui découpe écrit elle-même l'invariant d'un ticket en zone concurrence ou suppression et celui d'un ticket très sensible, et le déclare (règle « Mode auto ») ; elle n'affaiblit ni ne réécrit jamais un invariant déjà validé.",
   "ou après elle et avant la livraison dans une mission en mode auto dont la case d'autonomie « Relecture après la fusion » est cochée",
+  // Le moment (c) de la règle « Demander l'avis du consultant », validé par Mathis le 19/12/2026 avec les phrases des
+  // règles communes (question TEXTES), mot pour mot.
+  'dans une mission flow-board en mode auto (règle « Mode auto »)',
 ]
 
 test('les règles communes ne recopient pas les exceptions du mode auto, hors de la règle « Mode auto »', () => {
@@ -1025,4 +1110,22 @@ test('le README cite la note à Claude telle que la rend sentNote', () => {
   const line = read('README.md').split('\n').find(l => l.startsWith('**Ce que Claude sait de ses requêtes'))
   assert.ok(line, 'paragraphe « Ce que Claude sait de ses requêtes » absent du README')
   assert.ok(line.includes(`« ${note} »`), `le README ne cite pas la note : ${note}`)
+})
+
+// L'appel que le skill de rétro fait faire pour une piste pour mathis-plugins est rejoué contre le mod par
+// `pistes-plugins-skill.test.ts`, sur sa copie mot pour mot : ce test vérifie que le skill porte bien cette copie.
+test('le skill de rétro dicte l’appel que rejoue pistes-plugins-skill.test.ts, mot pour mot', () => {
+  const skill = SURFACES['retro/SKILL.md']
+  if (skill === null) return
+  const copied = /const SKILL_CALL = `([^`]*)`/.exec(read('tests/pistes-plugins-skill.test.ts'))
+  assert.ok(copied, 'SKILL_CALL introuvable dans pistes-plugins-skill.test.ts')
+  assert.ok(skill.includes(`\`${copied[1]}\``), `le skill de rétro ne dicte pas cet appel : ${copied[1]}`)
+})
+
+// L'appel que le skill du COO dicte pour le prompt des pistes pour mathis-plugins est celui que rejoue
+// `pistes-plugins-prompt.test.ts`, tel quel.
+test('le skill du COO dicte l’appel « pluginPistes » que rejoue pistes-plugins-prompt.test.ts', () => {
+  const call = '{"coordinate": {"pluginPistes": "prompt"}}'
+  assert.ok(read('skills/coo/SKILL.md').includes(`\`${call}\``), 'le skill du COO ne dicte pas cet appel')
+  assert.ok(read('tests/pistes-plugins-prompt.test.ts').includes(`JSON.parse('${call}')`), 'pistes-plugins-prompt.test.ts ne rejoue pas cet appel tel quel')
 })

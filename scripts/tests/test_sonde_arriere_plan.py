@@ -445,13 +445,90 @@ class BackgroundFinishTest(BackgroundEssai):
 
 
 class LaunchBackgroundTest(Essai):
-    def args(self, text="Réponds seulement : ok"):
-        return argparse.Namespace(arriere_plan=text, model="haiku", effort="low")
+    def args(self, text="Réponds seulement : ok", reglages=None):
+        return argparse.Namespace(arriere_plan=text, model="haiku", effort="low", reglages=reglages)
 
-    def launch(self, fake, tmp=None, text="Réponds seulement : ok"):
+    def launch(self, fake, tmp=None, text="Réponds seulement : ok", reglages=None):
         with mock.patch.object(sonde.subprocess, "run", side_effect=fake):
-            return sonde.launch_background(self.args(text), sys.executable, tmp=tmp or self.tmp,
+            return sonde.launch_background(self.args(text, reglages), sys.executable, tmp=tmp or self.tmp,
                                            environ={"CLAUDE_CODE_SESSION_ID": LAUNCHER, "PATH": "/bin"})
+
+    def bg_command(self, fake):
+        return next(c for c, _ in fake.calls if c[1] == "--bg")
+
+    def test_les_reglages_partent_comme_la_valeur_d_un_seul_argument_settings(self):
+        fake = Fake(bg=mock.Mock(returncode=0, stdout="backgrounded · 8cfebb73\n", stderr=""))
+        folder, _ = self.launch(fake, reglages='{"disableClaudeAiConnectors": true, "env": {"CLE_X": "valeur-cachee"}}')
+        cmd = self.bg_command(fake)
+        self.assertEqual(cmd.count("--settings"), 1)
+        value = cmd[cmd.index("--settings") + 1]
+        self.assertEqual(json.loads(value), {"disableClaudeAiConnectors": True, "env": {"CLE_X": "valeur-cachee"}})
+        self.assertEqual(cmd[:2], [sys.executable, "--bg"])
+        self.assertEqual(cmd[-1], "Réponds seulement : ok", "la demande reste le dernier argument")
+        log = (folder / "journaux" / sonde.LOG_NAME).read_text(encoding="utf-8")
+        self.assertIn("disableClaudeAiConnectors", log)
+        self.assertIn("env", log)
+        for hidden in ("valeur-cachee", "CLE_X", "true"):
+            self.assertNotIn(hidden, log, "le journal ne garde des réglages que leurs clés")
+
+    def test_des_reglages_qui_ne_sont_pas_un_objet_json_sont_refuses_sans_rien_creer(self):
+        for reglages in ("", "{", "[]", "1", '"x"', "null", "true", '{"a": NaN}', '{"a": Infinity}', "{} {}",
+                         '{"a": 1e400}', '{"a": [-1e400]}',
+                         '{"env": {"CLAUDE_CODE_SESSION_ID": "x"}}', '{"env": {"CLAUDECODE": "1"}}',
+                         '{"env": {"claude_code_session_id": "x"}}', '{"env": {"ClaudeCode": "1"}}',
+                         f'{{"env": {{"AUTRE": "{LAUNCHER.upper()}"}}}}', f'{{"env": {{"AUTRE": 1, "B": "{LAUNCHER}"}}}}',
+                         "chemin/vers/reglages.json", "--help", 42, *(f'{{"a": 1}}{p}' for p in PIECES if p.strip())):
+            fake = Fake(bg=mock.Mock(returncode=0, stdout="backgrounded · 8cfebb73\n", stderr=""))
+            with self.subTest(reglages=repr(reglages)), self.assertRaises(sonde.SondeError) as caught:
+                self.launch(fake, reglages=reglages)
+            self.assertIn("--reglages", str(caught.exception))
+            self.assertEqual(fake.calls, [])
+        self.assertEqual(self.new_folders(), [], "rien n'est créé")
+
+    def test_la_valeur_des_reglages_ne_sort_ni_au_journal_ni_dans_l_echec(self):
+        secret = "jéton-très-secret"
+        reglages = f'{{"env": {{"API_TOKEN": "{secret}"}}}}'
+
+        version = mock.Mock(returncode=0, stdout="2.1.346 (Claude Code)\n", stderr="")
+
+        def timeout(cmd, **kwargs):
+            if "--bg" not in cmd:
+                return version
+            raise sonde.subprocess.TimeoutExpired(cmd, 120)
+
+        def echo(cmd, **kwargs):
+            if "--bg" not in cmd:
+                return version
+            value = cmd[cmd.index("--settings") + 1]
+            return mock.Mock(returncode=1, stdout=f"settings: {value}\n", stderr=f"invalid {value}\n")
+
+        def one_value(cmd, **kwargs):
+            # Claude ne recopie qu'une valeur, sous sa forme brute (non ASCII), dans un message à lui.
+            if "--bg" not in cmd:
+                return version
+            return mock.Mock(returncode=1, stdout="", stderr=f'Invalid settings: env.API_TOKEN "{secret}"\n')
+
+        for fake in (timeout, echo, one_value):
+            with self.subTest(fake=fake.__name__), self.assertRaises(sonde.SondeError) as caught:
+                self.launch(fake, reglages=reglages)
+            self.assertNotIn(secret, str(caught.exception))
+        for folder in self.new_folders():
+            self.assertNotIn(secret, (folder / "journaux" / sonde.LOG_NAME).read_text(encoding="utf-8"))
+
+    def test_des_reglages_vers_un_claude_cmd_sont_refuses_sans_rien_creer(self):
+        fake = Fake(bg=mock.Mock(returncode=0, stdout="backgrounded · 8cfebb73\n", stderr=""))
+        for claude in ("C:/npm/claude.cmd", "C:/npm/CLAUDE.BAT"):
+            with self.subTest(claude=claude), mock.patch.object(sonde.subprocess, "run", side_effect=fake), \
+                    self.assertRaises(sonde.SondeError):
+                sonde.launch_background(self.args(reglages="{}"), claude, tmp=self.tmp, environ={"PATH": "/bin"})
+        self.assertEqual(fake.calls, [])
+        self.assertEqual(self.new_folders(), [])
+
+    def test_sans_reglages_la_commande_est_celle_d_avant(self):
+        fake = Fake(bg=mock.Mock(returncode=0, stdout="backgrounded · 8cfebb73\n", stderr=""))
+        self.launch(fake)
+        self.assertEqual(self.bg_command(fake),
+                         [sys.executable, "--bg", "--model", "haiku", "--effort", "low", "Réponds seulement : ok"])
 
     def new_folders(self):
         return sorted(p for p in self.tmp.iterdir() if p not in (self.folder, self.neighbour))
@@ -536,7 +613,7 @@ class BackgroundMainTest(unittest.TestCase):
     def args(self, **kw):
         base = dict(arriere_plan=None, arreter=None, retirer=None, dir=None, reprise=False, titre=None, env=[],
                     plugin=[], garder=False, nettoyer=None, envoyer=None, voir=False, touches=[], apres_session=False,
-                    desktop=False, model="haiku", effort="low")
+                    desktop=False, model="haiku", effort="low", reglages=None)
         base.update(kw)
         return argparse.Namespace(**base)
 
@@ -551,6 +628,25 @@ class BackgroundMainTest(unittest.TestCase):
                 with self.assertRaises(sonde.SondeError):
                     sonde.background_main(self.args(**kw))
                 run.assert_not_called()
+
+    def test_reglages_sans_arriere_plan_est_refuse_avant_tout_lancement(self):
+        for kw in ({"arreter": "sonde-abcd1234", "reglages": "{}"}, {"retirer": "sonde-abcd1234", "reglages": "{}"}):
+            with self.subTest(kw=kw), mock.patch.object(sonde.subprocess, "run") as run:
+                with self.assertRaises(sonde.SondeError) as caught:
+                    sonde.background_main(self.args(**kw))
+                self.assertIn("--reglages", str(caught.exception))
+                run.assert_not_called()
+
+    def test_reglages_sans_arriere_plan_dans_tmux_est_refuse_sans_rien_creer(self):
+        with mock.patch.object(sys, "argv", ["sonde.py", "--reglages", "{}"]), \
+                mock.patch.object(sonde.subprocess, "run") as run, \
+                mock.patch.object(sonde.tempfile, "mkdtemp") as mkdtemp, \
+                mock.patch.object(sonde.shutil, "which", return_value="/usr/bin/tmux"), \
+                self.assertRaises(SystemExit) as caught:
+            sonde.main()
+        self.assertIn("--reglages", str(caught.exception.code))
+        run.assert_not_called()
+        mkdtemp.assert_not_called()
 
 
 if __name__ == "__main__":

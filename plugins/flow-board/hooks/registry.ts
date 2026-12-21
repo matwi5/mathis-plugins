@@ -1024,14 +1024,18 @@ const BY_SUBAGENT_TYPE: Record<string, AgentType> = {
   'agents:worker': 'implement',
   plan: 'plan',
   teammate: 'other',
+  'agents:consultant': 'other',
 }
 
 /**
- * Le type d'un spécialiste (Q9), dans l'ordre : son `subagent_type` ; ce que flow-board a lui-même
- * demandé (`asked` : revue de sécurité, revue du groupe, implémenteur, merger, rétro des
- * workers) ; des mots-clés de sa description ; sinon « Autre » (coéquipiers d'une équipe d'agents compris).
+ * Le type d'un spécialiste (Q9), dans l'ordre : « Autre » pour un consultant, que sa description
+ * commence par « Consultant · » (l'agent du plugin comme son repli general-purpose, quels que soient son
+ * sujet et l'étape) ; son `subagent_type` ; ce que flow-board a lui-même demandé (`asked` : revue de
+ * sécurité, revue du groupe, implémenteur, merger, rétro des workers) ; des mots-clés de sa description ;
+ * sinon « Autre » (coéquipiers d'une équipe d'agents compris).
  */
 export const agentTypeOf = (subagentType: string | undefined, asked: AgentType | undefined, description: string): AgentType => {
+  if (description.startsWith('Consultant · ')) return 'other'
   const byType = subagentType !== undefined ? BY_SUBAGENT_TYPE[subagentType.toLowerCase()] : undefined
   if (byType !== undefined) return byType
   if (asked !== undefined) return asked

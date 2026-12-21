@@ -9,7 +9,7 @@
 import type { Board } from '../types'
 import { isBoard, isFableMark } from './model.ts'
 import { activeRun, clip, normRoot } from './basics.ts'
-import { closingScript, isVersionForm, neutralInPrompt } from './closing.ts'
+import { closingScript, isVersionForm, launchScript, neutralInPrompt } from './closing.ts'
 import { TOOL_SCHEMA } from './tool-schema.ts'
 import { setMethodPaths } from './decoupage.ts'
 
@@ -138,6 +138,9 @@ export const REPORTS_SCRIPT_FILE = 'scripts/rapports-specialistes.mjs'
 /** Le script des vérifications d'une fermeture, que cite la procédure de fermeture (`closingScript`). */
 const CLOSING_SCRIPT_FILE = 'scripts/fermeture.mjs'
 
+/** Le script de lancement d'un worker de groupe, dont la commande est reconnue comme un lancement (`launchScript`). */
+const LAUNCH_SCRIPT_FILE = 'scripts/lancer-worker.mjs'
+
 /**
  * Leurs chemins, tirés de `$.plugin.root` au premier hook qui construit une consigne qui les cite ; ceux des
  * deux fichiers de méthode des relectures vivent dans `decoupage.ts` (`setMethodPaths`).
@@ -158,6 +161,8 @@ export function noteReferences($: any) {
     reportsScript = `${root}/${REPORTS_SCRIPT_FILE}`
     // Un chemin hors forme (apostrophe, relatif…) est ignoré par la procédure, qui se recopie alors en entier.
     closingScript.path = `${root}/${CLOSING_SCRIPT_FILE}`
+    // À barres obliques, comme la commande l'écrit sur tous les postes ; un chemin hors forme n'est reconnu nulle part.
+    launchScript.path = `${root}/${LAUNCH_SCRIPT_FILE}`
   } catch {
     // Racine inconnue : les chemins relatifs au mod.
   }

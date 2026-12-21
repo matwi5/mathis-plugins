@@ -158,8 +158,9 @@ test('la section « Autonomie du mode auto » : sa phrase, les cinq cases dans l
   ]
   expect(order.map(at).every(i => i >= 0)).toBe(true)
   expect(order.map(at)).toEqual([...order.map(at)].sort((a, b) => a - b))
-  // Après les réglages existants.
-  expect(at('Revue de sécurité de ce projet')).toBeLessThan(at('Autonomie du mode auto'))
+  // Après les réglages existants : la revue de sécurité, puis le mode par défaut des missions.
+  expect(at('Revue de sécurité de ce projet')).toBeLessThan(at('Mode par défaut des missions'))
+  expect(at('Mode par défaut des missions')).toBeLessThan(at('Autonomie du mode auto'))
   expect(await ticks($)).toEqual(['☐', '☐', '☐', '☐', '☐'])
   expect(all).not.toContain('Cases illisibles : toutes décochées.')
 })

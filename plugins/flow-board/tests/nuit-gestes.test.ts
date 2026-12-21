@@ -460,3 +460,34 @@ test('chez la mission : un groupe qu’une question de la personne bloque ne par
   await settle(clock, 6)
   expect(confie(w).filter(p => /Groupe B/.test(p))).toHaveLength(1)
 })
+
+// Un geste de nuit dont la préparation lève après la pose du lien : le lien que cet appel a posé s'annule, et le
+// résultat « refused » (« texte non entré ») s'écrit une fois. Un hook de test qui lève est écarté par le moteur (l'état
+// en mémoire répond dessous) : l'exception vient du mod, sur une table des commandes relue hors forme (null), lue par le
+// brief juste après la pose du lien.
+test('chez la mission : un geste « wave » dont la préparation lève après la pose du lien l’annule, et son résultat le dit une fois', { timeoutMs: 30000 }, async ($, on) => {
+  const trap = { isLinked: false, fired: 0 }
+  on('state.set', (_$: unknown, e: any, next: any) => {
+    if (e.key === 'board') trap.isLinked = (e.value?.runs ?? []).some((r: any) => r.groups?.some((g: any) => g.linked !== undefined))
+    return next(e)
+  })
+  on('state.get', (_$: unknown, e: any, next: any) => {
+    if (e.key === 'commands' && trap.isLinked && trap.fired === 0) {
+      trap.fired += 1
+      return { value: { value: null, version: 1 } }
+    }
+    return next(e)
+  })
+  const { clock, w, here } = await manager($, on)
+  putWatch(w)
+  w.coord.text = coordFile([night(here.id, 'wave', { group: 'A' })])
+  await settle(clock, 6)
+  expect(trap.fired).toBe(1)
+  expect(confie(w)).toHaveLength(0)
+  expect(stored(w).runs.find(r => r.id === here.id)!.groups!.every(g => g.linked === undefined)).toBe(true)
+  expect(results(w)).toEqual([expect.objectContaining({ entry: 'cnight0001', act: 'wave', group: 'A', result: 'refused', why: 'texte non entré' })])
+  // Notée appliquée : la relecture suivante ne rejoue pas le geste.
+  await settle(clock, 11)
+  expect(confie(w)).toHaveLength(0)
+  expect(results(w)).toHaveLength(1)
+})

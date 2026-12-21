@@ -153,6 +153,22 @@ test('Boîte de sa discussion absente : rien n’attend, l’archivage se fait (
   expect(runOf(w, r.id).log.filter(l => l.text.startsWith(RETRO_END_TEXT))).toHaveLength(1)
 })
 
+test('Mission étudiée relancée depuis la dernière livraison poussée, close de nouveau sans livraison : la fin de sa rétro archive les deux, marque « rétro »', { timeoutMs: 30000 }, async ($, on) => {
+  // Partie dans la livraison avec son rapport validé, puis l'Implémentation refaite et finie depuis, le compte rendu
+  // laissé de côté : ce que la livraison a emporté n'est plus ce que porte la mission.
+  const report = T0 - 800_000
+  const base = studiedRun({ reportValidatedAt: report } as Partial<Run>)
+  const impl = { ...base.phases[0]!, status: 'done' as const, finishedAt: T0 - 650_000 }
+  const cr = { ...base.phases[0]!, skill: 'compte-rendu', status: 'skipped' as const, startedAt: T0 - 820_000, finishedAt: report, steps: [], items: [] }
+  // Sa phase « Version et push » restée à faire : sans elle, la mission se lirait close comme livrée.
+  const v = newRun('project:version', base.startedAt, 'v').phases[0]!
+  const version = { ...v, status: 'pending' as const, startedAt: undefined, steps: v.steps.map(st => ({ id: st.id, status: 'pending' as const })) }
+  const s = { ...base, phases: [impl, cr, version], cursor: 1 } as Run
+  const r = retroRun(s.id)
+  const delivery = { v: 1, id: 'd1', missions: [{ id: s.id, title: s.title, validatedAt: report }], steps: [{ key: 'version', status: 'done', detail: '0.80.0' }, { key: 'push', status: 'done', detail: 'main' }, { key: 'project', status: 'done' }], startedAt: T0 - 780_000, finishedAt: T0 - 770_000 }
+  const { w } = await coo($, on, [s, r], w => { w.mem['coo-delivery:'] = delivery })
+  for (const id of [s.id, r.id]) expect(archiveMarkOf(runOf(w, id))).toBe('retro')
+})
 test('Boîte ou liste d’attente illisible : rien ; relisible, l’archivage se fait', { timeoutMs: 30000 }, async ($, on) => {
   const s = studiedRun()
   const r = retroRun(s.id)

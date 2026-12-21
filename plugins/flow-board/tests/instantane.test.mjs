@@ -14,7 +14,8 @@ import { isSafeJobDir, isSafeTicket } from '../scripts/snapshot.mjs'
 import { ch, CORPUS, LINE_BREAKERS, NON_TEXT } from './corpus.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/snapshot.mjs', import.meta.url))
-const procedure = readFileSync(new URL('../reference/procedure-groupe.md', import.meta.url), 'utf8')
+// La section 2 de la procédure (chaque ticket), où vivent l'instantané et ses commandes : sortie du noyau dans son annexe.
+const procedure = readFileSync(new URL('../reference/procedure-groupe-ticket.md', import.meta.url), 'utf8')
 // Le correctif dans un fichier que le ticket suivant a déjà modifié : sorti du noyau dans cette annexe.
 const cas = readFileSync(new URL('../reference/procedure-groupe-cas.md', import.meta.url), 'utf8')
 
@@ -493,7 +494,7 @@ test('--remplace refuse un chemin dont un dossier est illisible, sans rien écri
 test('la procédure cite les deux modes du script d’instantané par une commande simple', () => {
   assert.ok(cas.includes('node <dossier de flow-board>/scripts/snapshot.mjs --staged <id du ticket> <les fichiers du correctif>'), 'la procédure ne cite pas --staged')
   assert.ok(cas.includes('node <dossier de flow-board>/scripts/snapshot.mjs --remplace <fichier> <ancien> <nouveau>'), 'la procédure ne cite pas --remplace')
-  assert.ok(procedure.includes("jamais d'indexation de blocs à la main : ses commandes (`snapshot.mjs --remplace`, puis `--staged`) sont dans `procedure-groupe-cas.md`."), 'le noyau ne renvoie pas à l’annexe')
+  assert.ok(procedure.includes("jamais d'indexation de blocs à la main : ses commandes (`snapshot.mjs --remplace`, puis `--staged`) sont dans `procedure-groupe-cas.md`."), 'la section 2 ne renvoie pas à l’annexe des cas')
   assert.ok(procedure.includes('le README et les tests partagés comptent comme fichiers du ticket'), 'la procédure ne dit pas que le README et les tests partagés sont du ticket')
 })
 
@@ -1462,14 +1463,28 @@ test('les trois gabarits nomment le dossier du relecteur comme seul lieu d’éc
   assert.ok(securite.includes('Tes seules écritures (copies extraites, notes) vont dans le dossier du relecteur que donne ton fichier de consignes'), 'revue-securite.md')
   assert.ok(securite.includes('`snapshot.mjs --dossier securite-<id du groupe>`'))
   // Les trois disent où est le dossier (le dossier temporaire de la session, où l'outil Write passe, sinon
-  // le dossier git du worktree) et comment y faire un essai.
+  // celui que donne `--tmp`, sinon le dossier git du worktree) et comment y faire un essai. Une passe
+  // « bogues » d'un ticket qui supprimait des données avait renoncé à tout essai, l'écriture refusée dans le
+  // dossier git : un relecteur refusé écrit ses essais dans son propre dossier temporaire, et ne rend un
+  // scénario en texte que sans aucun dossier où écrire.
   const essai = 'se fait par un script écrit dans ce dossier par l\'outil Write, puis lancé par une commande simple, jamais par un heredoc ni une commande composée, et n\'écrit que dans ce dossier'
-  assert.ok(consignes.includes(`un essai (un scénario à rejouer, une commande git d'essai) ${essai} ; si l'outil Write y est refusé, rendre le scénario d'essai en texte`), 'consignes-revue.md : l’essai')
-  assert.ok(consignes.includes('dans le dossier temporaire de la session quand elle en a un (`CLAUDE_JOB_DIR`, une session de fond), où l\'outil Write passe, sinon dans le dossier git du worktree'), 'consignes-revue.md : l’endroit')
-  assert.equal(prompt.split(`Un essai (un scénario à rejouer, une commande git d'essai) ${essai}. Sans dossier où écrire (ou si l'outil Write y est refusé), n'écris rien : lis par \`git show\` et \`git diff\`, et rends ton scénario d'essai en texte.`).length - 1, 2, 'prompt-relecteur.md : l’essai, dans les deux variantes')
-  assert.equal(prompt.split('(dans le dossier temporaire de la session quand elle en a un, sinon dans le dossier git du worktree ; hors de l\'arbre suivi)').length - 1, 2, 'prompt-relecteur.md : l’endroit')
-  assert.ok(securite.includes(`Un essai (un scénario à rejouer, une commande git d'essai) ${essai} ; sans dossier où écrire (ou si l'outil Write y est refusé), rends ton scénario d'essai en texte.`), 'revue-securite.md : l’essai')
-  assert.ok(securite.includes('dans le dossier temporaire de la session quand elle en a un (`CLAUDE_JOB_DIR`, une session de fond), où l\'outil Write passe, sinon dans le dossier git du worktree (`git rev-parse --git-path flow-board/revue-securite-<id du groupe>`)'), 'revue-securite.md : l’endroit')
+  assert.ok(consignes.includes(`un essai (un scénario à rejouer, une commande git d'essai) ${essai} ; si l'outil Write y est refusé, écrire ses essais dans son propre dossier temporaire (celui que ses instructions lui donnent, même sous \`/tmp\`), dans un sous-dossier à son nom, jamais dans l'arbre de travail, et ne rendre le scénario d'essai en texte que sans aucun dossier où écrire`), 'consignes-revue.md : l’essai')
+  assert.ok(consignes.includes('dans le dossier temporaire de la session quand elle en a un (`CLAUDE_JOB_DIR`, une session de fond), où l\'outil Write passe, sinon dans celui que donne `--tmp` (le dossier temporaire que donnent les instructions d\'une session sans `CLAUDE_JOB_DIR`), sinon dans le dossier git du worktree'), 'consignes-revue.md : l’endroit')
+  assert.equal(prompt.split(`Un essai (un scénario à rejouer, une commande git d'essai) ${essai}. Si l'outil Write est refusé dans ce dossier, écris tes essais dans ton propre dossier temporaire (celui que tes instructions te donnent, même sous \`/tmp\`), dans un sous-dossier à ton nom, jamais dans l'arbre de travail ; sans aucun dossier où écrire, lis par \`git show\` et \`git diff\`, et rends ton scénario d'essai en texte.`).length - 1, 2, 'prompt-relecteur.md : l’essai, dans les deux variantes')
+  assert.equal(prompt.split('(dans le dossier temporaire de la session quand elle en a un, sinon dans celui que donne `--tmp`, sinon dans le dossier git du worktree ; hors de l\'arbre suivi)').length - 1, 2, 'prompt-relecteur.md : l’endroit')
+  assert.ok(securite.includes(`Un essai (un scénario à rejouer, une commande git d'essai) ${essai} ; si l'outil Write y est refusé, écris tes essais dans ton propre dossier temporaire (celui que tes instructions te donnent, même sous \`/tmp\`), dans un sous-dossier à ton nom, jamais dans l'arbre de travail ; sans aucun dossier où écrire, lis par \`git show\` et \`git diff\`, et rends ton scénario d'essai en texte.`), 'revue-securite.md : l’essai')
+  // L'interdit de `/tmp` et d'« ailleurs » nomme ce repli, sans quoi un relecteur dont le dossier temporaire est sous `/tmp` renonçait encore.
+  assert.equal(prompt.split('jamais dans `/tmp`, l\'arbre de travail ni ailleurs, hors du repli qui suit pour une écriture refusée').length - 1, 2, 'prompt-relecteur.md : l’exception à l’interdit')
+  assert.ok(securite.includes('ni ailleurs, hors du repli dit plus bas pour une écriture refusée'), 'revue-securite.md : l’exception à l’interdit')
+  assert.ok(consignes.includes('que sans aucun dossier où écrire ; hors de ce repli, jamais `/tmp`'), 'consignes-revue.md : l’exception à l’interdit')
+  assert.ok(securite.includes('dans le dossier temporaire de la session quand elle en a un (`CLAUDE_JOB_DIR`, une session de fond), où l\'outil Write passe, sinon dans celui que donne `--tmp` (le dossier temporaire que donnent les instructions d\'une session sans `CLAUDE_JOB_DIR`), sinon dans le dossier git du worktree (`git rev-parse --git-path flow-board/revue-securite-<id du groupe>`)'), 'revue-securite.md : l’endroit')
+  // La procédure dit le dossier donné par `--tmp` quand `CLAUDE_JOB_DIR` manque (section 3), le même pour les deux
+  // scripts (section 2, points 6 et 7), et `--depuis-status` pour un ticket qui crée un dossier.
+  const noyau = readFileSync(new URL('../reference/procedure-groupe.md', import.meta.url), 'utf8')
+  assert.ok(noyau.includes('Sans `CLAUDE_JOB_DIR` (une session de l\'app), le dossier temporaire est celui que donnent les instructions de la session, et il se passe aux scripts `snapshot.mjs` et `consignes.mjs` par `--tmp <dossier>`'), 'le noyau ne dit pas --tmp')
+  assert.ok(procedure.includes('sans `CLAUDE_JOB_DIR`, avec `--tmp <dossier temporaire de la session>` en tête de la commande, le même dossier que pour `consignes.mjs` (point 7)'), 'la section 2 ne dit pas --tmp pour l’instantané')
+  assert.ok(procedure.includes('`--depuis-status <id du ticket> [<chemin>…]` à la place des fichiers nommés, la liste qu\'il imprime relue avant de lancer la revue'), 'la section 2 ne dit pas --depuis-status')
+  assert.ok(procedure.includes('avec `--tmp <dossier temporaire de la session>` quand `CLAUDE_JOB_DIR` manque, le même dossier que pour l\'instantané'), 'la section 2 ne dit pas --tmp pour les consignes')
   for (const [name, text] of [['consignes-revue.md', consignes], ['prompt-relecteur.md', prompt], ['revue-securite.md', securite]]) assert.ok(!text.includes('propre à ce worktree'), `${name} dit encore « propre à ce worktree »`)
   assert.ok(procedure.includes('`--relecteur <id du ticket>`, qui crée le dossier du relecteur'), 'la procédure ne cite pas --relecteur')
   assert.ok(procedure.includes('`node <dossier de flow-board>/scripts/snapshot.mjs --dossier <id>`'), 'la procédure ne cite pas --dossier')
@@ -1487,5 +1502,439 @@ test('l’instantané crée aussi le dossier du relecteur du ticket et imprime s
     assert.match(out.stdout, /Dossier du relecteur : .+revue-T08 \(/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// --tmp <dossier> : le dossier temporaire d'une session sans `CLAUDE_JOB_DIR` (un manager dans l'app de bureau),
+// où va le dossier du relecteur, tel quel (`<dossier>/revue-<id>`). Son invariant : « un dossier donné par --tmp
+// n'est jamais utilisé sans avoir passé les mêmes contrôles que CLAUDE_JOB_DIR (forme, dossier existant, hors
+// de l'arbre de travail, sans lien sur son chemin), et rien n'y est jamais effacé ni écrasé ».
+
+test('--tmp, sans variable : le dossier du relecteur va sous le dossier donné, tel quel, pour --dossier, l’instantané et --staged', () => {
+  const { dir, wt } = worktree()
+  const tmp = jobDir()
+  try {
+    const out = snap(wt, '--tmp', tmp, '--dossier', 'T07')
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(out.stderr, '')
+    assert.equal(printedDir(out), join(tmp, 'revue-T07'))
+    assert.ok(statSync(join(tmp, 'revue-T07')).isDirectory())
+    assert.ok(!existsSync(join(gitDirOf(wt), 'flow-board')), 'un dossier a aussi été créé dans le dossier git')
+    writeFileSync(join(wt, 'a.txt'), 'a modifié\n')
+    const posed = snap(wt, '--tmp', tmp, 'T08', 'a.txt')
+    assert.equal(posed.status, 0, posed.stderr)
+    assert.equal(printedDir(posed), join(tmp, 'revue-T08'))
+    git(wt, 'add', 'a.txt')
+    const staged = snap(wt, '--tmp', tmp, '--staged', 'T09', 'a.txt')
+    assert.equal(staged.status, 0, staged.stderr)
+    assert.equal(printedDir(staged), join(tmp, 'revue-T09'))
+    // Variable vide : comme absente.
+    assert.equal(printedDir(snapJob(wt, '', '--tmp', tmp, '--dossier', 'T10')), join(tmp, 'revue-T10'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('--tmp : un dossier donné par un lien sert par son chemin réel, et un revue-<id> déjà là garde ce qu’il porte', () => {
+  const { dir, wt } = worktree()
+  const base = jobDir()
+  try {
+    mkdirSync(join(base, 'vrai', 'revue-T07'), { recursive: true })
+    writeFileSync(join(base, 'vrai', 'revue-T07', 'notes.md'), 'notes\n')
+    symlinkSync(join(base, 'vrai'), join(base, 'lien'))
+    const out = snap(wt, '--tmp', join(base, 'lien'), '--dossier', 'T07')
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(printedDir(out), join(base, 'vrai', 'revue-T07'))
+    assert.equal(readFileSync(join(base, 'vrai', 'revue-T07', 'notes.md'), 'utf8'), 'notes\n')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('--tmp, variable utilisable : la variable passe avant, à l’octet près ; variable inutilisable : --tmp prend le relais et l’avis le dit', () => {
+  const { dir, wt } = worktree()
+  const job = jobDir()
+  const tmp = jobDir()
+  try {
+    const withTmp = snapJob(wt, job, '--tmp', tmp, '--dossier', 'T07')
+    const without = snapJob(wt, job, '--dossier', 'T07')
+    assert.equal(withTmp.status, 0, withTmp.stderr)
+    assert.equal(withTmp.stdout, without.stdout)
+    assert.equal(withTmp.stderr, '')
+    assert.deepEqual(readdirSync(tmp), [])
+    const missing = join(job, 'absent')
+    const relayed = snapJob(wt, missing, '--tmp', tmp, '--dossier', 'T08')
+    assert.equal(relayed.status, 0, relayed.stderr)
+    assert.equal(printedDir(relayed), join(tmp, 'revue-T08'))
+    assert.match(relayed.stderr, /^Avis : CLAUDE_JOB_DIR ignorée \(elle ne désigne pas un dossier existant\) ; le dossier du relecteur va dans le dossier donné par --tmp\.\n$/)
+    assert.ok(!existsSync(join(gitDirOf(wt), 'flow-board')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(job, { recursive: true, force: true })
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+/** Le lancement a refusé --tmp : code 1, la raison dite sans la valeur, ni instantané ni dossier. */
+const assertTmpRefused = (out, reason, value) => {
+  assert.equal(out.status, 1, out.stdout)
+  assert.match(out.stderr, /^ÉCHEC : --tmp refusé \(/)
+  assert.ok(out.stderr.includes(reason), out.stderr)
+  // Une valeur courte (« tmp », « / ») se retrouve dans tout message : seules les longues se cherchent.
+  if (value !== undefined && value.length > 8) assert.ok(!out.stderr.includes(value), 'le message recopie la valeur')
+  assert.equal(out.stdout, '')
+}
+
+test('--tmp refusé par chaque contrôle : rien n’est créé ni posé, même quand la variable est utilisable', () => {
+  const { dir, wt } = worktree()
+  const base = jobDir()
+  const job = jobDir()
+  const outside = jobDir()
+  try {
+    writeFileSync(join(wt, 'a.txt'), 'a modifié\n')
+    // Forme : les valeurs refusées de la variable, et le corpus hostile commun là où il fait refuser la forme.
+    const hostile = ['relatif', 'tmp', `${base}\nsuite`, `${base}${ch(0x07)}`, `${base}${ch(0x2028)}x`, `${base}/../${base.split('/').at(-1)}`, `${base}/.`, `${base}'x`, `${base}$x`, '/',
+      ...Object.values(CORPUS).filter(c => !c.includes(String.fromCharCode(0)) && !isSafeJobDir(`${base}/a${c}b`)).map(c => `${base}/a${c}b`)]
+    for (const value of hostile) {
+      assertTmpRefused(snap(wt, '--tmp', value, 'T07', 'a.txt'), 'hors forme', value)
+      assertTmpRefused(snapJob(wt, job, '--tmp', value, '--dossier', 'T07'), 'hors forme', value)
+    }
+    // Dossier absent, ou un fichier.
+    assertTmpRefused(snap(wt, '--tmp', join(base, 'absent'), 'T07', 'a.txt'), 'ne désigne pas un dossier existant')
+    writeFileSync(join(base, 'fichier'), 'pas un dossier\n')
+    assertTmpRefused(snap(wt, '--tmp', join(base, 'fichier'), '--dossier', 'T07'), 'ne désigne pas un dossier existant')
+    // Chemin réel hors forme (un lien de bonne forme vers un dossier à apostrophe).
+    mkdirSync(join(base, "l'autre"))
+    symlinkSync(join(base, "l'autre"), join(base, 'apostrophe'))
+    assertTmpRefused(snap(wt, '--tmp', join(base, 'apostrophe'), '--dossier', 'T07'), 'le chemin réel du dossier donné est hors forme')
+    // Dans l'arbre de travail.
+    mkdirSync(join(wt, 'dedans'))
+    assertTmpRefused(snap(wt, '--tmp', join(realpathSync(wt), 'dedans'), 'T07', 'a.txt'), "le dossier donné est dans l'arbre de travail")
+    assertTmpRefused(snap(wt, '--tmp', realpathSync(wt), '--dossier', 'T07'), "le dossier donné est dans l'arbre de travail")
+    // Le dossier du relecteur y est un lien ou un fichier.
+    mkdirSync(join(base, 'ok'))
+    symlinkSync(outside, join(base, 'ok', 'revue-T07'))
+    assertTmpRefused(snap(wt, '--tmp', join(base, 'ok'), 'T07', 'a.txt'), 'revue-T07 y est un lien')
+    // Même quand la variable utilisable passe avant lui.
+    assertTmpRefused(snapJob(wt, job, '--tmp', join(base, 'ok'), '--dossier', 'T07'), 'revue-T07 y est un lien')
+    assert.deepEqual(readdirSync(outside), [])
+    writeFileSync(join(base, 'ok', 'revue-T08'), 'un fichier\n')
+    assertTmpRefused(snap(wt, '--tmp', join(base, 'ok'), '--dossier', 'T08'), 'revue-T08 y est un lien')
+    assert.equal(readFileSync(join(base, 'ok', 'revue-T08'), 'utf8'), 'un fichier\n')
+    assert.ok(!hasRef(wt, 'refs/worktree/flow-board/T07'), 'un instantané a été posé')
+    assert.ok(!existsSync(join(gitDirOf(wt), 'flow-board')), 'un dossier a été créé dans le dossier git')
+    assert.deepEqual(readdirSync(job), [], 'un dossier a été créé sous le dossier de job')
+    assert.deepEqual(readdirSync(join(wt, 'dedans')), [])
+    assert.deepEqual(strayIndexes(wt), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(base, { recursive: true, force: true })
+    rmSync(job, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  }
+})
+
+test('--tmp depuis un worktree : un dossier dans l’arbre du clone principal est refusé, comme dans celui du worktree', () => {
+  const { dir, wt } = worktree()
+  try {
+    mkdirSync(join(dir, 'travail'))
+    const out = snap(wt, '--tmp', join(realpathSync(dir), 'travail'), '--dossier', 'T07')
+    assert.equal(out.status, 1, out.stdout)
+    assert.match(out.stderr, /^ÉCHEC : --tmp refusé \(le dossier donné est dans l'arbre de travail\)/)
+    assert.deepEqual(readdirSync(join(dir, 'travail')), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--tmp deux fois, sans valeur, ailleurs qu’en tête, ou avec --remplace ou --clean : refusé, rien n’est fait ; « --tmp » reste un texte de --remplace', () => {
+  const { dir, wt } = worktree()
+  const tmp = jobDir()
+  try {
+    writeFileSync(join(wt, 'a.txt'), 'a modifié\n')
+    for (const args of [['--tmp', tmp, '--tmp', tmp, '--dossier', 'T07'], ['--tmp'], ['--tmp', '--dossier', 'T07'], ['--tmp', tmp],
+      ['--tmp', tmp, '--remplace', 'a.txt', 'a', 'b'], ['--tmp', tmp, '--clean', 'T07'], ['--dossier', 'T07', '--tmp', tmp], ['T07', 'a.txt', '--tmp', tmp]]) {
+      const out = snap(wt, ...args)
+      assert.equal(out.status, 1, `accepté : ${args.join(' ')}`)
+      assert.match(out.stderr, /^ÉCHEC : /)
+    }
+    assert.deepEqual(readdirSync(tmp), [])
+    assert.ok(!hasRef(wt, 'refs/worktree/flow-board/T07'))
+    assert.ok(!existsSync(join(gitDirOf(wt), 'flow-board')))
+    assert.equal(git(wt, 'diff', '--cached', '--name-only'), '')
+    // --remplace garde sa grammaire : « --tmp » y est un texte comme un autre.
+    writeFileSync(join(wt, 'b.txt'), 'b --tmp\n')
+    git(wt, 'add', 'b.txt')
+    const replaced = snap(wt, '--remplace', 'b.txt', '--tmp', '--x')
+    assert.equal(replaced.status, 0, replaced.stderr)
+    assert.equal(readFileSync(join(wt, 'b.txt'), 'utf8'), 'b --x\n')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+// --depuis-status <id> [<chemin>…] : les fichiers nouveaux ou modifiés que git n'ignore pas, sous les chemins
+// nommés (ou tout l'arbre d'un worktree), figés d'un coup. Son invariant : « --depuis-status ne fige jamais un
+// fichier ignoré par git, un fichier hors des chemins nommés, ni un lien symbolique, et imprime toujours la
+// liste exacte de ce qu'il a pris ».
+/** Les fichiers que l'instantané d'un ticket change, face à son parent. */
+const snapFiles = (cwd, ticket) => git(cwd, 'diff', '--no-renames', '--name-only', `${T(ticket)}^`, T(ticket)).split('\n').filter(Boolean)
+/** Les lignes que la sortie imprime avant « Instantané … posé ». */
+const takenLines = out => out.stdout.split('\n').slice(0, out.stdout.split('\n').findIndex(l => l.startsWith('Instantané ')))
+
+test('--depuis-status fige un dossier neuf de trois fichiers sous le chemin nommé, sans un fichier modifié hors de lui, et imprime la liste avant l’instantané', () => {
+  const { dir, wt } = worktree()
+  try {
+    mkdirSync(join(wt, 'neuf', 'sous'), { recursive: true })
+    writeFileSync(join(wt, 'neuf', 'un.txt'), '1\n')
+    writeFileSync(join(wt, 'neuf', 'deux.txt'), '2\n')
+    writeFileSync(join(wt, 'neuf', 'sous', 'trois.txt'), '3\n')
+    writeFileSync(join(wt, 'a.txt'), 'a modifié hors du chemin\n')
+    const out = snap(wt, '--depuis-status', 'T08', 'neuf')
+    assert.equal(out.status, 0, out.stderr)
+    assert.deepEqual(snapFiles(wt, 'T08'), ['neuf/deux.txt', 'neuf/sous/trois.txt', 'neuf/un.txt'])
+    assert.deepEqual(takenLines(out), ['Pris d\'après l\'état git (3 fichiers) :', '  neuf/deux.txt', '  neuf/sous/trois.txt', '  neuf/un.txt'])
+    assert.match(out.stdout, /\nPlage des revues : /)
+    assert.match(out.stdout, /\nDossier du relecteur : /)
+    // Le même instantané que la forme par fichiers nommés.
+    const named = snap(wt, 'T09', 'neuf/un.txt', 'neuf/deux.txt', 'neuf/sous/trois.txt')
+    assert.equal(named.status, 0, named.stderr)
+    assert.equal(git(wt, 'rev-parse', `${T('T08')}^{tree}`), git(wt, 'rev-parse', `${T('T09')}^{tree}`))
+    // L'index de la session n'a pas bougé.
+    assert.equal(git(wt, 'diff', '--cached', '--name-only'), '')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status sans chemin, dans un worktree : tout l’arbre, suppression et les deux chemins d’un renommage compris ; un fichier nommé', () => {
+  const { dir, wt } = worktree()
+  try {
+    writeFileSync(join(wt, 'a.txt'), 'a modifié\n')
+    git(wt, 'mv', 'b.txt', 'c.txt')
+    writeFileSync(join(wt, 'neuf.txt'), 'neuf\n')
+    const out = snap(wt, '--depuis-status', 'T08')
+    assert.equal(out.status, 0, out.stderr)
+    assert.deepEqual(snapFiles(wt, 'T08'), ['a.txt', 'b.txt', 'c.txt', 'neuf.txt'])
+    assert.deepEqual(takenLines(out).slice(1), ['  a.txt', '  b.txt', '  c.txt', '  neuf.txt'])
+    // Un fichier nommé seul.
+    const one = snap(wt, '--depuis-status', 'T09', 'a.txt')
+    assert.equal(one.status, 0, one.stderr)
+    assert.deepEqual(snapFiles(wt, 'T09'), ['a.txt'])
+    assert.deepEqual(takenLines(one), ['Pris d\'après l\'état git (1 fichier) :', '  a.txt'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status lancé d’un sous-dossier : les chemins nommés partent de ce dossier, la liste de la racine', () => {
+  const { dir, wt } = worktree()
+  try {
+    mkdirSync(join(wt, 'sous', 'neuf'), { recursive: true })
+    writeFileSync(join(wt, 'sous', 'neuf', 'x.txt'), 'x\n')
+    writeFileSync(join(wt, 'sous', 'y.txt'), 'y\n')
+    const out = snap(join(wt, 'sous'), '--depuis-status', 'T08', 'neuf')
+    assert.equal(out.status, 0, out.stderr)
+    assert.deepEqual(snapFiles(wt, 'T08'), ['sous/neuf/x.txt'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status ne prend jamais un fichier ignoré, même sous un chemin nommé', () => {
+  const { dir, wt } = worktree()
+  try {
+    writeFileSync(join(wt, '.gitignore'), '*.log\nignoré/\n')
+    git(wt, 'add', '.gitignore')
+    git(wt, 'commit', '-q', '-m', 'ignore')
+    mkdirSync(join(wt, 'neuf'))
+    writeFileSync(join(wt, 'neuf', 'pris.txt'), 'pris\n')
+    writeFileSync(join(wt, 'neuf', 'trace.log'), 'ignoré\n')
+    mkdirSync(join(wt, 'neuf', 'ignoré'))
+    writeFileSync(join(wt, 'neuf', 'ignoré', 'x.txt'), 'ignoré\n')
+    for (const [id, args] of [['T08', ['neuf']], ['T09', []]]) {
+      const out = snap(wt, '--depuis-status', id, ...args)
+      assert.equal(out.status, 0, out.stderr)
+      assert.deepEqual(snapFiles(wt, id), ['neuf/pris.txt'])
+      assert.ok(!out.stdout.includes('trace.log') && !out.stdout.includes('x.txt'), out.stdout)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status refuse un lien symbolique parmi les fichiers à prendre, le nomme et dit de nommer les fichiers ; rien n’est figé', () => {
+  const { dir, wt } = worktree()
+  const outside = jobDir()
+  try {
+    mkdirSync(join(wt, 'neuf'))
+    writeFileSync(join(wt, 'neuf', 'un.txt'), '1\n')
+    symlinkSync(join(outside), join(wt, 'neuf', 'lien'))
+    symlinkSync('un.txt', join(wt, 'neuf', 'lien-fichier'))
+    for (const args of [['neuf'], []]) {
+      const out = snap(wt, '--depuis-status', 'T08', ...args)
+      assert.equal(out.status, 1, out.stdout)
+      assert.match(out.stderr, /^ÉCHEC : lien symbolique parmi les fichiers à prendre : neuf\/lien, neuf\/lien-fichier ; nommer les fichiers du ticket un par un/)
+      assert.equal(out.stdout, '')
+    }
+    // Un lien suivi par git, modifié ou supprimé, n'est pas pris non plus.
+    rmSync(join(wt, 'neuf'), { recursive: true })
+    symlinkSync('a.txt', join(wt, 'suivi'))
+    git(wt, 'add', 'suivi')
+    git(wt, 'commit', '-q', '-m', 'lien suivi')
+    unlinkSync(join(wt, 'suivi'))
+    const deleted = snap(wt, '--depuis-status', 'T08')
+    assert.equal(deleted.status, 1, deleted.stdout)
+    assert.match(deleted.stderr, /lien symbolique parmi les fichiers à prendre : suivi /)
+    assert.ok(!hasRef(wt, T('T08')))
+    assert.deepEqual(strayIndexes(wt), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status refuse un chemin en « - », qui sort de l’arbre, ou sous lequel rien n’est nouveau ni modifié ; rien n’est figé', () => {
+  const { dir, wt } = worktree()
+  try {
+    writeFileSync(join(wt, 'a.txt'), 'a modifié\n')
+    mkdirSync(join(wt, 'vide'))
+    for (const [args, reason] of [[['-a.txt'], 'commence par « - »'], [['../x'], "sort de l'arbre de travail"], [['a.txt/../../x'], "sort de l'arbre de travail"],
+      [[join(wt, 'a.txt')], "sort de l'arbre de travail"], [['b.txt'], 'rien de nouveau ni de modifié sous b.txt'], [['vide'], 'rien de nouveau ni de modifié sous vide'],
+      [['absent'], 'rien de nouveau ni de modifié sous absent'], [['a.txt', 'b.txt'], 'rien de nouveau ni de modifié sous b.txt']]) {
+      const out = snap(wt, '--depuis-status', 'T08', ...args)
+      assert.equal(out.status, 1, `accepté : ${args.join(' ')}`)
+      assert.ok(out.stderr.startsWith('ÉCHEC : ') && out.stderr.includes(reason), out.stderr)
+    }
+    // Rien de nouveau dans tout l'arbre.
+    writeFileSync(join(wt, 'a.txt'), 'a\n')
+    assert.match(snap(wt, '--depuis-status', 'T08').stderr, /^ÉCHEC : rien de nouveau ni de modifié/)
+    assert.ok(!hasRef(wt, T('T08')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status dans le clone principal : sans chemin, refusé (le travail d’une autre discussion) ; avec un chemin, il passe', () => {
+  const dir = repo()
+  try {
+    writeFileSync(join(dir, 'a.txt'), 'a modifié\n')
+    writeFileSync(join(dir, 'autre.txt'), 'travail d’une autre discussion\n')
+    for (const args of [[], ['.']]) {
+      const out = snap(dir, '--depuis-status', 'T08', ...args)
+      assert.equal(out.status, 1, out.stdout)
+      assert.match(out.stderr, /^ÉCHEC : --depuis-status sans chemin nommé est refusé dans le clone principal/)
+    }
+    assert.ok(!hasRef(dir, T('T08')))
+    const named = snap(dir, '--depuis-status', 'T08', 'a.txt')
+    assert.equal(named.status, 0, named.stderr)
+    assert.deepEqual(snapFiles(dir, 'T08'), ['a.txt'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status fige la suppression d’un fichier dont le dossier est devenu un fichier, comme la forme par fichiers nommés', () => {
+  const { dir, wt } = worktree()
+  try {
+    mkdirSync(join(wt, 'd'))
+    writeFileSync(join(wt, 'd', 'f.txt'), 'f\n')
+    git(wt, 'add', 'd/f.txt')
+    git(wt, 'commit', '-q', '-m', 'd/f')
+    rmSync(join(wt, 'd'), { recursive: true })
+    writeFileSync(join(wt, 'd'), 'un fichier à la place du dossier\n')
+    const out = snap(wt, '--depuis-status', 'T08')
+    assert.equal(out.status, 0, out.stderr)
+    assert.deepEqual(snapFiles(wt, 'T08'), ['d', 'd/f.txt'])
+    const named = snap(wt, 'T09', 'd', 'd/f.txt')
+    assert.equal(named.status, 0, named.stderr)
+    assert.equal(git(wt, 'rev-parse', `${T('T08')}^{tree}`), git(wt, 'rev-parse', `${T('T09')}^{tree}`))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status : un fichier indexé puis déplacé hors de git (AD) n’est pas pris, son nouveau nom l’est', () => {
+  const { dir, wt } = worktree()
+  try {
+    writeFileSync(join(wt, 'neuf.txt'), 'neuf\n')
+    git(wt, 'add', 'neuf.txt')
+    writeFileSync(join(wt, 'autre.txt'), 'neuf\n')
+    rmSync(join(wt, 'neuf.txt'))
+    const out = snap(wt, '--depuis-status', 'T08')
+    assert.equal(out.status, 0, out.stderr)
+    assert.deepEqual(snapFiles(wt, 'T08'), ['autre.txt'])
+    assert.deepEqual(takenLines(out), ['Pris d\'après l\'état git (1 fichier) :', '  autre.txt'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status ne lance jamais la commande de core.fsmonitor du dépôt', { skip: process.platform === 'win32' }, () => {
+  const { dir, wt } = worktree()
+  const out = jobDir()
+  try {
+    const marker = join(out, 'lance')
+    writeFileSync(join(out, 'moniteur.sh'), `#!/bin/sh\ntouch '${marker}'\nexit 1\n`)
+    chmodSync(join(out, 'moniteur.sh'), 0o755)
+    git(wt, 'config', 'core.fsmonitor', join(out, 'moniteur.sh'))
+    mkdirSync(join(wt, 'neuf'))
+    writeFileSync(join(wt, 'neuf', 'un.txt'), '1\n')
+    const res = snap(wt, '--depuis-status', 'T08', 'neuf')
+    assert.equal(res.status, 0, res.stderr)
+    assert.ok(!existsSync(marker), 'la commande de core.fsmonitor a été lancée')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status ne réécrit pas l’index de la session, et imprime la liste de ce que l’instantané porte, pas un fichier ramené à HEAD', () => {
+  const { dir, wt } = worktree()
+  try {
+    // a.txt indexé à une autre version, puis ramené à HEAD dans l'arbre, à une autre date : git status le liste.
+    writeFileSync(join(wt, 'a.txt'), 'a indexé\n')
+    git(wt, 'add', 'a.txt')
+    writeFileSync(join(wt, 'a.txt'), 'a\n')
+    const later = new Date(Date.now() + 5000)
+    utimesSync(join(wt, 'a.txt'), later, later)
+    // b.txt réécrit au même contenu, à une autre date : un git status qui rafraîchit l'index le réécrirait.
+    writeFileSync(join(wt, 'b.txt'), 'b\n')
+    utimesSync(join(wt, 'b.txt'), later, later)
+    writeFileSync(join(wt, 'x.txt'), 'x neuf\n')
+    const before = indexBytes(wt)
+    const out = snap(wt, '--depuis-status', 'T08')
+    assert.equal(out.status, 0, out.stderr)
+    assert.ok(indexBytes(wt).equals(before), 'le fichier d’index a été réécrit')
+    assert.deepEqual(snapFiles(wt, 'T08'), ['x.txt'])
+    assert.deepEqual(takenLines(out), ['Pris d\'après l\'état git (1 fichier) :', '  x.txt'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--depuis-status avec --staged, --remplace, --dossier ou --clean : refusé ; avec --tmp en tête, il passe', () => {
+  const { dir, wt } = worktree()
+  const tmp = jobDir()
+  try {
+    writeFileSync(join(wt, 'a.txt'), 'a modifié\n')
+    git(wt, 'add', 'a.txt')
+    for (const args of [['--depuis-status', '--staged', 'T08', 'a.txt'], ['--staged', 'T08', '--depuis-status', 'a.txt'], ['--depuis-status', 'T08', '--remplace', 'a.txt', 'a', 'b'],
+      ['--depuis-status', '--remplace', 'a.txt', 'a', 'b'], ['--depuis-status', '--dossier', 'T08'], ['--dossier', '--depuis-status'], ['--depuis-status', '--clean', 'T08'],
+      ['--depuis-status', 'T08', '--clean'], ['--depuis-status']]) {
+      const out = snap(wt, ...args)
+      assert.equal(out.status, 1, `accepté : ${args.join(' ')}`)
+      assert.match(out.stderr, /^ÉCHEC : /)
+    }
+    assert.ok(!hasRef(wt, T('T08')))
+    const out = snap(wt, '--tmp', tmp, '--depuis-status', 'T08', 'a.txt')
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(printedDir(out), join(tmp, 'revue-T08'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(tmp, { recursive: true, force: true })
   }
 })

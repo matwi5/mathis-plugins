@@ -170,6 +170,21 @@ test('le relevé du COO nomme les missions livrées et pas archivées, sans jama
   expect(text).not.toMatch(/Vieille/)
 })
 
+test('la mission livrée que montre la discussion du COO n’a pas « ✓ Archiver » ; « ✓ Tout archiver (2) » archive les deux autres', () => {
+  const a = delivered(T0, 'Mission A')
+  const b = delivered(T0, 'Mission B')
+  const shown = delivered(T0, 'Mission montrée')
+  const board: Board = { ...emptyBoard('', 'projet'), runs: [a, b, shown], activeId: shown.id }
+  const s = cooStatement(board, { now: T0 })
+  expect(s.delivered?.list.map(d => d.id).sort()).toEqual([a.id, b.id].sort())
+  expect(statementText(s)).toMatch(/Delivered missions not archived \(2\): « Mission [AB] », « Mission [AB] »\. /)
+  // Le clic, avec la même portée qu'à l'affichage : la liste montrée et son empreinte archivent les deux autres.
+  const scope = { carded: new Set<string>(), held: new Set<string>(), shown: board.activeId }
+  expect(s.delivered!.print).toBe(awaitingArchivePrint(board.runs, scope))
+  const out = archiveAwaiting(board, s.delivered!.list.map(d => d.id), s.delivered!.print, T0 + 1_000, undefined, 'clic', scope)!
+  expect(out.board.runs.filter(r => r.archivedAt !== undefined).map(r => r.id).sort()).toEqual([a.id, b.id].sort())
+  expect(out.board.runs.find(r => r.id === shown.id)!.archivedAt).toBeUndefined()
+})
 test('une mission livrée dont un groupe est reparti depuis le push, ou à l’id hors forme, n’attend pas l’archivage', () => {
   const a = delivered(T0, 'Mission A')
   expect(isAwaitingArchive(a)).toBe(true)
