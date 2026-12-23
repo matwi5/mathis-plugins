@@ -111,7 +111,74 @@ class ReglesAppTest(unittest.TestCase):
                          ['Session ${t} was not archived: ${e.reason==="running"?`${t} is still working`:"kept"}'])
         self.assertEqual(tools["set_session_title"]["refusals"],
                          ["title must be 1 to 50 characters.", "title must be plain text. The title was left unchanged; resend it."])
-        self.assertEqual([tools[t]["missing"] for t in tools], [[], [], []])
+        self.assertEqual([tools[t]["missing"] for t in ("start_session", "archive_session", "set_session_title")],
+                         [[], [], []])
+
+    def test_list_sessions_et_session_info_avec_leurs_parametres(self):
+        # La forme de l'app 19.39161.4 (extrait réduit, textes inventés) : un schéma dans une variable, un
+        # autre enveloppé (`Bl(Vl)`), une clé calculée et un étalement dans ses propriétés.
+        bundle = BUNDLE + (
+            'var ic="list_sessions",sx="session_info";\n'
+            'var yl="List the sessions of the app.",Il=`\\n\\nWith archived ones.`,xs=\'Look up one session.\';\n'
+            'var bl={type:"object",properties:{include_archived:{type:"boolean",description:"Include archived '
+            'sessions. Default {false}."},limit:{type:"number",description:\'Max sessions, "20" by default.\'}}},'
+            'Vl={type:"object",properties:{session_id:{type:"string",description:`The sessionId, or "self".`},'
+            '...B,[ul]:{type:"string",description:"Set by the app."}},required:["session_id"]};\n'
+            'var zl={type:"string",description:"The target\'s `label`."};\n'
+            'function Bl(e){return Xc()?{...e,properties:{...e.properties,session:zl}}:e}\n'
+            'var ac="get_session",Sl={type:"object",properties:{session_id:{type:"string",description:Dx}},'
+            'required:["session_id"]},gs="Get one session.";\n'
+            'function u(e){return[{name:ic,description:yl+(e?Il:""),inputSchema:bl,annotations:{readOnlyHint:!0}},'
+            '{name:sx,description:xs,inputSchema:Bl(Vl)},{name:ac,description:gs,inputSchema:Sl}]}\n')
+        rules = regles_app.app_rules(regles_app.read_asar(self.archive(bundle)))
+        tools = rules["tools"]
+        self.assertEqual(tools["list_sessions"]["description"],
+                         ["List the sessions of the app.", "\n\nWith archived ones."])
+        self.assertEqual(tools["list_sessions"]["conditional"], [False, True])
+        self.assertEqual(tools["list_sessions"]["parameters"]["properties"],
+                         [("include_archived", "boolean", False, "Include archived sessions. Default {false}."),
+                          ("limit", "number", False, 'Max sessions, "20" by default.')])
+        self.assertEqual(tools["session_info"]["description"], ["Look up one session."])
+        self.assertEqual(tools["session_info"]["parameters"]["properties"],
+                         [("session_id", "string", True, 'The sessionId, or "self".')])
+        self.assertEqual(tools["session_info"]["parameters"]["wrapper"], "Bl")
+        self.assertEqual(tools["session_info"]["parameters"]["added"], [("session", "string", "The target's `label`.")])
+        self.assertTrue(tools["session_info"]["parameters"]["unread"])
+        self.assertFalse(tools["session_info"]["parameters"]["ambiguous"])
+        self.assertEqual(tools["get_session"]["description"], ["Get one session."])
+        self.assertEqual(tools["get_session"]["parameters"]["properties"], [("session_id", "string", True, None)])
+        out = regles_app.report(rules, "app.asar")
+        self.assertIn("## list_sessions", out)
+        self.assertIn("  - include_archived (boolean) : Include archived sessions. Default {false}.", out)
+        self.assertIn("  - session_id (string, requis) : The sessionId, or \"self\".", out)
+        self.assertIn("  - session (string, ajouté sous condition par Bl) : The target's `label`.", out)
+        self.assertIn("  - session_id (string, requis) : (description non lue)", out)
+        self.assertIn("clé calculée ou étalement non lus", out)
+        self.assertEqual(out.count("aucune phrase de refus relevée"), 3)
+
+    def test_une_enveloppe_illisible_ou_un_schema_ambigu_le_disent(self):
+        bundle = BUNDLE + (
+            'var ic="list_sessions",yl="List.";\n'
+            'var bl={type:"object",properties:{a:{type:"string",description:"A."}}};\n'
+            'var bl={type:"object",properties:{b:{type:"string",description:"B."}}};\n'
+            'function Wr(e){return f(e)}\n'
+            'function u(){return[{name:ic,description:yl,inputSchema:Wr(bl)}]}\n')
+        rules = regles_app.app_rules(regles_app.read_asar(self.archive(bundle)))
+        params = rules["tools"]["list_sessions"]["parameters"]
+        self.assertTrue(params["ambiguous"])
+        self.assertFalse(params["wrapper_read"])
+        out = regles_app.report(rules, "app.asar")
+        self.assertIn("plusieurs objets", out)
+        self.assertIn("enveloppé par Wr, dont le corps ne se lit pas", out)
+
+    def test_un_outil_absent_sort_introuvable_et_un_schema_illisible_le_dit(self):
+        rules = regles_app.app_rules(regles_app.read_asar(self.archive()))
+        self.assertIsNone(rules["tools"]["list_sessions"]["description"])
+        self.assertIsNone(rules["tools"]["session_info"]["parameters"])
+        out = regles_app.report(rules, "app.asar")
+        self.assertIn("## session_info\nDescription :\n  introuvable", out)
+        # Le faux `start_session` déclare `inputSchema:x`, sans `x={…}` : paramètres introuvables.
+        self.assertIn("Paramètres :\n  introuvables", out)
 
     def test_un_repere_introuvable_est_dit(self):
         path = self.archive(BUNDLE.replace("was not archived", "stays"))
@@ -122,10 +189,11 @@ class ReglesAppTest(unittest.TestCase):
         with redirect_stdout(out):
             self.assertEqual(regles_app.main(["--asar", str(path)]), 0)
         self.assertIn("introuvable", out.getvalue())
+        self.assertIn("repère « was not archived » introuvable", out.getvalue())
 
     def test_le_script_lance_par_python_isole_imprime_les_regles(self):
         done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--asar", str(self.archive())],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("9.8.7", done.stdout)
         self.assertIn("own words to you here", done.stdout)
@@ -134,7 +202,7 @@ class ReglesAppTest(unittest.TestCase):
     def test_un_chemin_qui_n_existe_pas_est_dit(self):
         missing = Path(self.dir.name) / "absent.asar"
         done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--asar", str(missing)],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn(str(missing), done.stderr)
         self.assertIn("n'existe pas", done.stderr)
@@ -290,6 +358,7 @@ class GarderTest(unittest.TestCase):
         self.assertIn("pas un fichier ordinaire", err)
         self.assertEqual(self.entries(), ["9.8.7.txt"])
 
+    @unittest.skipUnless(regles_app.USE_DIR_FD, "sans dir_fd, --garder est refusé")
     def test_un_dossier_vide_un_parent_absent_ou_un_fichier_sont_refuses(self):
         plain = self.root / "fichier"
         plain.write_bytes(b"x")

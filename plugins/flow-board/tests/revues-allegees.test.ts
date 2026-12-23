@@ -132,11 +132,11 @@ test('les consignes : seuil compté sans fichiers générés, sécurité avec la
   expect(implement).toContain('for a sensitive ticket (one that did not say counts as sensitive), the Spec axis alone, without the Standards axis that its bug pass duplicates, in a single reviewer subagent (Agent tool, model opus, effort high, passed explicitly) filled from the Spec-only variant of the reviewer template; it does not judge the code against CODING_STANDARDS.md, and its counts go with "standards": 0')
   expect(implement).toContain('"Spec · <ticket>" for the Spec axis alone of a sensitive ticket')
   expect(implement).not.toContain('or high when the ticket touches a sensitive area')
-  // Après la passe « bogues » : une seule passe high sur tout ce qui a changé depuis son instantané ; une
+  // Après la passe « bogues » : une seule passe, au même niveau, sur tout ce qui a changé depuis son instantané ; une
   // violation qu'elle trouve encore se corrige, se teste et part en question, sans nouvelle passe ; sa plage va
   // du premier instantané à un nouveau, posé après les correctifs.
   expect(implement).toContain('give that pass the range <first snapshot hash>..<new snapshot hash>')
-  expect(implement).toContain('After the bug pass, a single further pass at high effort reads everything changed since its snapshot, its fixes and any code added after it')
+  expect(implement).toContain('After the bug pass, a single further pass, at the same level, reads everything changed since its snapshot, its fixes and any code added after it')
   expect(implement).toContain('if that pass still finds a breach of the invariant, fix it, write the scenario as a test and ask the user, without another pass')
   // Un constat qui nomme d'autres endroits les fait tous corriger dès la première fois ; une classe qui
   // revient une deuxième fois se cherche partout, par son motif, et se corrige d'un coup, recherche citée.
@@ -211,12 +211,12 @@ test('un ticket hors zone sensible se commite avant sa revue ; un ticket sensibl
 
 test('sans groupes, la revue proposée perd --fix dès qu’un ticket du lot est sensible', () => {
   const lot = boardWith({ tickets: [{ id: 'p1', name: 'Purge', status: 'done', sensitive: true, logic: true }] })
-  expect(commandArgsOf(activeRun(lot), 'final-review')).toBe('high')
+  expect(commandArgsOf(activeRun(lot), 'final-review')).toBe('')
   const plain = boardWith({ tickets: [{ id: 'c1', name: 'Route', status: 'done', sensitive: false, logic: true }] })
-  expect(commandArgsOf(activeRun(plain), 'final-review')).toBe('high --fix')
+  expect(commandArgsOf(activeRun(plain), 'final-review')).toBe('--fix')
   // Sans avis, le ticket compte comme sensible.
   const silent = boardWith({ tickets: [{ id: 's1', name: 'Sans avis', status: 'done' }] })
-  expect(commandArgsOf(activeRun(silent), 'final-review')).toBe('high')
+  expect(commandArgsOf(activeRun(silent), 'final-review')).toBe('')
   // Les autres commandes gardent leurs arguments.
   expect(commandArgsOf(activeRun(lot), 'implement')).toBe('')
 })
@@ -233,17 +233,17 @@ test('un ticket sensible que le plan rattache au groupe lui retire --fix, au pan
   expect(run.groups!.find(g => g.id === 'D')!.tickets).toEqual(['d1'])
   const shown = groupPlan(run)!.groups.find(g => g.group.id === 'D')!.group
   expect(shown.tickets).toEqual(['d1', 'x'])
-  expect(groupReviewArgs(run, shown)).toBe('high')
-  expect(groupReviewArgs(run, run.groups!.find(g => g.id === 'D')!)).toBe('high')
-  expect(commandArgsOf(run, 'final-review')).toBe('high')
+  expect(groupReviewArgs(run, shown)).toBe('')
+  expect(groupReviewArgs(run, run.groups!.find(g => g.id === 'D')!)).toBe('')
+  expect(commandArgsOf(run, 'final-review')).toBe('')
 })
 
 test('un groupe sans ticket sensible, enregistré ni rattaché, garde --fix partout', () => {
   const run = activeRun(finishedD([{ id: 'y', name: 'Route', status: 'done', sensitive: false, logic: true, blockedBy: ['d1'] }]))!
   const shown = groupPlan(run)!.groups.find(g => g.group.id === 'D')!.group
   expect(shown.tickets).toEqual(['d1', 'y'])
-  expect(groupReviewArgs(run, shown)).toBe('high --fix')
-  expect(commandArgsOf(run, 'final-review')).toBe('high --fix')
+  expect(groupReviewArgs(run, shown)).toBe('--fix')
+  expect(commandArgsOf(run, 'final-review')).toBe('--fix')
 })
 
 /**

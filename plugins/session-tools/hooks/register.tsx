@@ -7,8 +7,8 @@
 //   restant avant que le cache de prompt expire, l'heure, et des boutons : Fichiers (navigateur
 //   files-board), Diff et Effort auto au terminal, Réécrire partout, Bandeaux sur desktop. Sur
 //   desktop, le pied est trop étroit : les valeurs passent dans un bandeau au-dessus du prompt.
-// - Réécrire : le brouillon du champ de saisie, réécrit en prompt (option `model`, Opus par défaut,
-//   effort low) avec la consigne de `rewrite-system.ts`, remplace le brouillon sans être envoyé.
+// - Réécrire : le brouillon du champ de saisie, réécrit en prompt (Sonnet, effort
+//   low) avec la consigne de `rewrite-system.ts`, remplace le brouillon sans être envoyé.
 //   Une commande slash en tête reste telle quelle : seul le texte qui la suit est réécrit.
 // - Effort auto : le même modèle choisit le niveau d'effort du brouillon avec la consigne de
 //   `effort-system.ts`, puis le mod le règle par `/effort` avant l'envoi.
@@ -68,13 +68,11 @@ type Submitted = { text: string; at: number; isUser: boolean; origin: PromptOrig
 // lance qu'un appel. Une variable du module repart à vide au rechargement, où l'appel est perdu.
 const busyButtons = new Set<string>();
 
-// Le modèle des boutons Réécrire et Effort auto, toujours en effort low : l'option `model` du
-// manifeste (opus par défaut), relue à chaque chargement du module.
-const BUTTON_MODELS = ["opus", "sonnet", "haiku"];
-let buttonModel = "opus";
+// Le modèle de Réécrire et d'Effort auto, toujours en effort low : moins cher qu'Opus sur les deux, et aucune
+// demande perdue par Réécrire, là où Haiku en perdait (mesures dans le README). Rien ne le règle.
+const BUTTON_MODEL = "sonnet";
 
-export const register: Register = (on, options) => {
-  buttonModel = BUTTON_MODELS.includes(String(options.model)) ? String(options.model) : "opus";
+export const register: Register = (on) => {
   on("session.start", async ($, e, next) => {
     const result = await next(e);
     // Un rechargement pendant un appel au modèle laisserait « Réécriture… » ou « Effort… » pour de bon.
@@ -474,8 +472,8 @@ async function noteSpeed($: EngineInterface, tokens: number, firstAt: number) {
 
 // ─── Réécrire le brouillon ──────────────────────────────────────────────────
 
-// Effort low : sur 7 brouillons réels (qualité, puis temps, puis coût), Opus low devant Opus
-// medium (même qualité, deux fois plus lent), Sonnet et Haiku ; le modèle est l'option `model`.
+// Effort low : sur 7 brouillons réels, medium donnait la même qualité en deux fois plus de temps (mesuré
+// sur Opus).
 // Un prompt réécrit dépasse souvent les 1024 tokens de réponse par défaut.
 const REWRITE_REQUEST = { effort: "low", maxTokens: 4000, timeoutMs: 120_000 } as const;
 
@@ -520,7 +518,7 @@ async function rewrite($: EngineInterface, draft: string) {
   }
   const reply = await $.model.complete({
     ...REWRITE_REQUEST,
-    model: buttonModel,
+    model: BUTTON_MODEL,
     // Marquée pour le cache : des clics rapprochés relisent la consigne au lieu de la repayer.
     system: [{ text: REWRITE_SYSTEM, cache: true }],
     prompt: name
@@ -558,7 +556,7 @@ const EFFORT_REQUEST = { effort: "low", maxTokens: 1000, timeoutMs: 60_000 } as 
 async function chooseEffort($: EngineInterface, draft: string) {
   const reply = await $.model.complete({
     ...EFFORT_REQUEST,
-    model: buttonModel,
+    model: BUTTON_MODEL,
     system: [{ text: EFFORT_SYSTEM, cache: true }],
     prompt: `<brouillon>\n${draft}\n</brouillon>`,
   });
@@ -593,8 +591,8 @@ async function chooseEffort($: EngineInterface, draft: string) {
   await $.ui.toast(`Effort demandé : ${capped.effort}${choice.reason ? ` (${choice.reason})` : ""}${capped.note ? ` · ${capped.note}` : ""}`);
 }
 
-// Règle « Jamais d'effort max, Haiku en xhigh pour l'explorateur seulement » (`config/rules/agents.md`) : max
-// reste à la personne, qui le tape elle-même ; une session Haiku ne monte pas au-dessus de high.
+// Règle « Jamais d'effort max » (`config/rules/agents.md`) : max reste à la personne, qui le tape elle-même.
+// Une session Haiku ne monte pas au-dessus de high : un choix de ce bouton, qu'aucune règle commune ne porte.
 function cappedEffort(effort: string, sessionModel: unknown) {
   if (typeof sessionModel === "string" && /haiku/i.test(sessionModel) && EFFORT_LEVELS.indexOf(effort) > EFFORT_LEVELS.indexOf("high"))
     return { effort: "high", note: `${effort} ramené à high (session Haiku)` };

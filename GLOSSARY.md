@@ -1,6 +1,6 @@
 # mathis-plugins
 
-La config Claude Code partagée de Mathis : ses plugins, sa config globale et sa synchro entre postes. Ce glossaire fixe les mots de la mesure de l'usage (session-tools, stats-board) et du suivi des agents (flow-board).
+La config Claude Code partagée de Mathis : ses plugins, sa config globale et sa synchro entre postes. Ce glossaire fixe les mots de la mesure de l'usage (session-tools, stats-board), du suivi des agents (flow-board) et des réglages communs aux postes.
 
 Depuis le 01/11/2026, Mission, Manager, Worker, Spécialiste et Affectation remplacent parcours, orchestrateur, session liée, sous-agent et lien, et le COO s'ajoute au-dessus des managers ; l'ancien mot reste dans les fichiers pas encore renommés.
 
@@ -129,7 +129,7 @@ Les cartes de lancement d'un projet sur un poste, gardées hors de toute discuss
 _Avoid_: file d'attente des lancements, état des cartes, cartes de la discussion
 
 **Numéro court** :
-Le numéro unique qu'une carte de lancement (« L12 »), puis sa mission (« M12 »), portent chez le COO, et que l'utilisateur peut dire à la place du titre ; il ne sert jamais deux fois.
+Le numéro unique qu'une carte de lancement (« L12 »), puis sa mission (« M12 »), portent chez le COO, et que l'utilisateur peut dire à la place du titre ; il ne sert jamais deux fois. Le titre de la discussion d'une mission et celui de ses workers commencent par lui.
 _Avoid_: id, référence, matricule
 
 ### Où sont ces fichiers sur le poste
@@ -198,6 +198,10 @@ _Avoid_: log, journal, historique
 Le remplacement de l'histoire d'une discussion, dans son contexte, par un résumé ; tapée (`/compact`), lancée par le plugin à un moment choisi (après le découpage, à la clôture d'un ticket), automatique au seuil, ou calculée à l'avance. Le transcript, lui, garde tout, et chaque genre y laisse sa trace : une entrée `compact_boundary` dont `compactMetadata.trigger` vaut `auto` pour l'automatique, `manual` suivie juste après le résumé de l'entrée de la commande `/compact` pour une compaction tapée ou envoyée par le plugin à un manager ou au COO (`$.command.run`), et `manual` sans entrée de commande pour une compaction lancée par le plugin chez un worker (`$.session.compact`) (mesures : section « Compaction » de `docs/evenements-moteur.md` ; lecture : `isCompactCommand` de `plugins/stats-board/skills/recap/recap.mjs`).
 _Avoid_: compactage, résumé, compression
 
+**Relève** :
+Le remplacement du manager d'une mission par une discussion neuve, qui reprend la mission à une étape donnée à la place d'une compaction.
+_Avoid_: passation (le message remis au manager suivant), handoff, relais
+
 **Consignes de compaction** :
 Ce qu'on demande au résumé de garder lors d'une compaction, selon le rôle de la discussion (COO, manager, worker de groupe).
 _Avoid_: consignes de /compact, instructions de résumé
@@ -244,9 +248,27 @@ _Avoid_: niveau d'auto, auto par défaut
 Un réglage du projet sur un poste, que l'utilisateur choisit dans la page « Réglages » de la vue Coordination : « auto » ou « manuel ». Il dit quel lancement est mis en avant quand une mission se crée (le bouton en tête d'une carte de lancement, le bouton « ⚡ Auto » d'une mission ouverte à la main) et n'allume jamais le mode auto, qui reste un clic de l'utilisateur. Pas encore choisi, il ne change rien. À distinguer du mode recommandé d'une carte, que le COO écrit avec sa raison : une carte écrite en manuel reste en manuel.
 _Avoid_: auto par défaut, mode automatique
 
+**Rôle** :
+Un emploi d'un modèle auquel un modèle et un effort sont attachés : le COO, le manager en cadrage, le worker d'un ticket sensible, un relecteur, l'explorateur, le consultant. Chaque rôle a un défaut, livré avec les plugins, et l'utilisateur peut le changer par le réglage par rôle. Une session peut changer de rôle en cours de route : un worker suit le rôle du ticket qu'il traite.
+_Avoid_: profil, palier, duo de modèles
+
+**Réglage par rôle** :
+Un réglage du poste, valable pour tous ses projets, que l'utilisateur choisit dans la page « Réglages » de la vue Coordination : pour un rôle, le modèle et l'effort qui remplacent son défaut. Il s'applique tout de suite. Absent, illisible ou hors des valeurs connues, le rôle garde son défaut. À distinguer d'une case d'autonomie et du mode par défaut, qui valent pour un seul projet.
+_Avoid_: choix à l'installation, modèle par défaut du poste
+
+**Suspension du réglage du rôle** :
+Ce que l'utilisateur tape dans une discussion (un modèle, un effort) l'emporte sur le modèle ou l'effort de son rôle, jusqu'à la fin de cette discussion ou jusqu'à « ↩ Réglage du rôle ». Le modèle et l'effort se suspendent séparément. Elle ne change aucun réglage, et ne garde jamais Fable à une discussion dont le rôle ne le demande pas.
+_Avoid_: modèle épinglé, forçage
+
 **Validation sautée** :
 Une validation à boutons (accord du cadrage, partage d'un tri, spec, découpage, plan, écritures Asana de la mission) que le mode auto ne demande pas, déclarée dans « Décidé sans toi » avec le chemin ou le lien du texte validé, pour que l'utilisateur la relise au rapport.
 _Avoid_: validation automatique, accord implicite
+
+## Réglages communs
+
+**Socle deny** :
+La liste, commune à tous les postes, de ce qui est refusé à Claude : lire, créer ou modifier les fichiers de secrets qu'elle nomme, et lancer, sous les formes qu'elle nomme, les commandes git qui jettent du travail ou réécrivent l'historique distant. Elle s'écrit dans le dépôt seulement et remplace, à chaque synchro, celle du poste.
+_Avoid_: liste noire, interdictions du poste
 
 ## Lots de tickets
 
@@ -315,19 +337,23 @@ Ce qu'un worker laisse au relais quand une erreur l'arrête : la ligne de son gr
 _Avoid_: alerte, erreur du worker
 
 **Tâche de jugement** :
-Une tâche dont la difficulté est de comprendre ou de définir, pas de produire le changement. Deux sortes : le *jugement sur un existant* (intervenir dans ce qui marche déjà, en tenant compte de ses contraintes implicites : ce dont d'autres dépendent, ce qui ne doit pas bouger, ce que la demande ne dit pas) et l'*objectif ouvert* (le but est donné sans le chemin, et le résultat ne se vérifie pas tout de suite). Dans une mission flow-board, le ticket le dit sur sa ligne « Jugement : oui (…) », écrite au découpage, et la session qui le fait le traite en Opus xhigh le temps du ticket, imposé par son mod.
+Une tâche dont la difficulté est de comprendre ou de définir, pas de produire le changement. Deux sortes : le *jugement sur un existant* (intervenir dans ce qui marche déjà, en tenant compte de ses contraintes implicites : ce dont d'autres dépendent, ce qui ne doit pas bouger, ce que la demande ne dit pas) et l'*objectif ouvert* (le but est donné sans le chemin, et le résultat ne se vérifie pas tout de suite). Dans une mission flow-board, le ticket le dit sur sa ligne « Jugement : oui (…) », écrite au découpage, et le mod de la session qui le fait relève son effort le temps du ticket, au moins à celui du rôle « Pendant un ticket de jugement » (xhigh par défaut).
 _Avoid_: tâche difficile, tâche large
+
+**Ticket de design** :
+Un ticket dont le livrable est le rendu visuel d'une interface ou d'un élément graphique : un écran d'application, une page web, une illustration. L'interface d'un plugin et les choses très simples n'en sont pas. Le ticket le dit sur sa ligne « Design : oui », écrite au découpage ; la session qui le fait tourne alors au moins à l'effort du rôle « Pendant un ticket de design », imposé par son mod, sans changer de modèle.
+_Avoid_: ticket visuel, tâche de design
 
 **Tâche d'exécution** :
 Une tâche à la consigne explicite, dont le résultat se vérifie tout de suite : on sait déjà quoi faire.
 _Avoid_: tâche simple
 
 **Worker autonome** :
-Un worker de groupe qui tranche lui-même ses choix de conception hors zone sensible et les déclare, au lieu d'attendre la réponse de l'utilisateur : celui dont le groupe porte un ticket de jugement (« Jugement : oui »), celui d'un groupe forcé par « ↗ xhigh » ou « ↗ Fable », et, quel que soit son effort, celui d'une mission en mode auto, qui tranche aussi un choix en zone sensible quand la recommandation respecte l'invariant déjà validé (quand il y en a un) et qu'elle est la plus prudente.
+Un worker de groupe qui tranche lui-même ses choix de conception hors zone sensible et les déclare, au lieu d'attendre la réponse de l'utilisateur : celui dont le groupe porte un ticket de jugement (« Jugement : oui »), celui d'un groupe forcé par « ↗ xhigh » ou « ↗ Fable », ou parti sur Fable par un rôle réglé sur Fable, et, quel que soit son effort, celui d'une mission en mode auto, qui tranche aussi un choix en zone sensible quand la recommandation respecte l'invariant déjà validé (quand il y en a un) et qu'elle est la plus prudente.
 _Avoid_: session autonome, mode xhigh, session xhigh
 
 **Worker Fable** :
-Un worker de groupe dont le fil principal tourne sur Fable 5.2 high par son mod, d'après la marque `"model": "fable"` que son brief lui fait poser dans sa délégation ; lancé par le seul bouton « ↗ Fable » de l'utilisateur, jamais choisi ni proposé par Claude, sauf la relance suggérée pour un bug qu'Opus n'a pas résolu, il part sur Opus, est un worker autonome, et confie toutes ses revues à un relecteur Opus.
+Un worker de groupe dont le fil principal tourne sur Fable par son mod, à l'effort du rôle « Groupe relancé par « ↗ Fable » », d'après la marque `"model": "fable"` que son brief lui fait poser dans sa délégation ; lancé par le bouton « ↗ Fable » de l'utilisateur ou par un rôle de worker qu'il a réglé sur Fable, jamais choisi ni proposé par Claude, sauf la relance suggérée pour un bug non résolu, il part sur un autre modèle (celui de sa fiche de lancement), est un worker autonome, et confie chacune de ses revues à un relecteur, au modèle et à l'effort du rôle de cette revue.
 _Avoid_: session Fable, worker sur Fable
 
 **Relecture du fond et de la forme** :

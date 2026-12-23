@@ -151,7 +151,7 @@ class DecisionsOffMainTest(unittest.TestCase):
         self.assertIn(PATH, problems[0])
         self.assertIn("« worktree-groupe-x »", problems[0])
         # La commande vise le fichier du clone principal, pas celui du worktree.
-        self.assertIn(f"python3 scripts/decision.py {self.main / PATH} <fichier de la série> -m <message>", problems[0])
+        self.assertIn(f"python3 scripts/decision.py {(self.main / PATH).as_posix()} <fichier de la série> -m <message>", problems[0])
         with self.assertRaises(check.Failed):
             check.staged()
 

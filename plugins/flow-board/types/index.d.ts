@@ -390,15 +390,27 @@ export type Ticket = {
   logic?: boolean
   /**
    * Le ticket est une tâche de jugement (sa ligne « Jugement : oui (…) »), dit au découpage par la discussion
-   * qui tient la mission, jamais par un worker : le mod de la session le traite en xhigh au moins pendant qu'il
-   * est en cours. Seul `true` vaut « oui » (`isJudgmentTicket` de basics.ts).
+   * qui tient la mission, jamais par un worker : le mod de la session le traite au moins à l'effort du rôle « Pendant un
+   * ticket de jugement » pendant qu'il est en cours. Seul `true` vaut « oui » (`isJudgmentTicket` de basics.ts).
    */
   judgment?: boolean
+  /**
+   * Le ticket est un ticket de design (sa ligne « Design : oui »), dit au découpage par la discussion qui tient la
+   * mission, jamais par un worker : le mod de la session le traite au moins à l'effort du rôle « ticket de design »
+   * pendant qu'il est en cours. Seul `true` vaut « oui » (`isDesignTicket` de basics.ts).
+   */
+  design?: boolean
   /**
    * Id de la discussion qui a passé le ticket « en cours » ; effacé quand il en sort. Plusieurs
    * tickets peuvent être en cours à la fois (workers des groupes, autre discussion).
    */
   by?: string
+  /** Quand il est passé « en cours » pour la dernière fois ; effacé quand il en sort. Dit lequel de plusieurs est le ticket en cours. */
+  doingAt?: number
+  /**
+   * Le début de sa durée : son premier passage « en cours », ou « fait » s'il n'est jamais passé « en cours » ; absent d'un
+   * ticket que son fichier a créé « en cours ».
+   */
   startedAt?: number
   finishedAt?: number
   /**
@@ -869,7 +881,18 @@ export type Run = {
    * posé), effacé avec la mission. Un id qu'une mission porte déjà ne se consomme plus.
    */
   launch?: RunLaunch
+  /**
+   * Le numéro court de la mission (« M51 » : l'entier seul) et la date de sa note : celui que la table des numéros du
+   * projet lui attribue, noté une fois par la discussion qui la porte, à un appel de son outil `flow`
+   * (`noteShortNumber`), puis ni relu ni réécrit ; il part avec la mission. Lu par `shortNumberOf` ou `soundShortNumber` (`noted-number.ts`), jamais tel quel : une valeur
+   * hors forme, ou datée d'avant `startedAt`, vaut absente. La fusion garde la note la plus ancienne. Deux missions du
+   * projet peuvent porter le même : il ne désigne jamais seul une session à arrêter, à archiver ou à rattacher.
+   */
+  shortNumber?: ShortNumber
 }
+
+/** Un numéro court noté : un entier de 1 à 99 999, et la date de la note. */
+export type ShortNumber = { n: number; at: number }
 
 /** Le rattachement d'une mission à la carte de lancement du COO dont elle est née. */
 export type RunLaunch = {
@@ -987,7 +1010,7 @@ export type Board = {
      * La marque « worker Fable » : posée seulement par le premier appel `delegate` de la session qui porte
      * `"model": "fable"` (son brief le dit), gardée telle quelle par un appel suivant pour la même mission,
      * jamais posée sur une délégation neuve d'une autre mission ; relue du stockage, toute autre valeur est
-     * ignorée. Le mod en tire le modèle de chaque requête du fil principal ; absente, la session reste sur Opus.
+     * ignorée. Le mod en tire le modèle de chaque requête du fil principal ; absente, la session reste sur le modèle de son lancement.
      */
     model?: 'fable'
   }
@@ -1093,6 +1116,16 @@ export type Live = {
 }
 
 /**
+ * Ce que git a dit du dépôt distant à la dernière lecture réussie : `remote`, `origin` a une adresse ; `none`, un dépôt
+ * où `origin` n'existe pas ; `no-git`, le dossier n'est pas un dépôt git ; `unread`, aucune lecture n'a encore réussi
+ * dans cette discussion.
+ */
+export type RemoteState = 'remote' | 'none' | 'no-git' | 'unread'
+
+/** Ce que la personne a tapé dans cette discussion et qui l'emporte sur le réglage de son rôle : un modèle, un effort. `v`, la version de la forme. */
+export type Suspension = { v: 1; model: boolean; effort: boolean }
+
+/**
  * Où en est la branche du dossier où l'on code par rapport au dépôt distant, d'après le dernier `git fetch` du mod.
  * Les nombres sont null tant que rien n'a été mesuré (pas de dépôt, pas de distant, erreur).
  */
@@ -1117,8 +1150,8 @@ export type SyncState = {
   /** Sommets pour lesquels le sync a déjà été demandé une fois. */
   askedFor: string | null
   checkedAt: number | null
-  /** Le dépôt a un distant `origin` ; null tant que ce n'est pas mesuré (ou hors d'un dépôt git). */
-  hasRemote?: boolean | null
+  /** La présence du dépôt distant ; absent dans un état gardé avant ce champ, et vaut alors `unread` (`remoteState`). */
+  remote?: RemoteState
   /** `origin` pointe vers GitHub : la phase « Pull request » (/project:pr) n'a de sens que là. */
   isGitHub?: boolean | null
   /**
@@ -1218,6 +1251,15 @@ declare module 'claude-code' {
       relay: Relay | null
       /** Le registre des spécialistes de cette session (onglet Agents). */
       agents: SessionRegistry | null
+      /** Ce que la personne a tapé ici l'emporte sur le réglage du rôle ; gardé avec la conversation (`lasts: "transcript"`). */
+      suspension: Suspension | null
+      /** Une note du réglage des rôles a été dite dans cette conversation : son retour au défaut reste à dire ; gardé avec elle (`lasts: "transcript"`). */
+      rolesNoteGiven: boolean
+      /**
+       * Le texte exact de la dernière fiche de lancement que cette session a écrite pour chaque groupe, sous la clé de
+       * son envoi (`sendKey`) ; aucun quand son écriture a raté. L'approbation y compare la fiche du disque. Dans l'état de la session seulement, jamais gardé avec la conversation.
+       */
+      launchCards: Record<string, string>
       /** Les clés des spécialistes que ce processus a vus partir (S9). */
       agentsOwn: string[]
       /** Une écriture du registre a été refusée (S11) ; `'lost'` : un changement n'a pas pu s'appliquer à l'état (R2). */

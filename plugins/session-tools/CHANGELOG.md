@@ -4,6 +4,13 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.27.0 — 2026-12-23
+
+### Modifié
+- **Boutons « Réécrire » et « Effort auto »** : ils tournent toujours sur Sonnet, en effort low. Le réglage de leur modèle est retiré ; une valeur restée dans les réglages d'un poste est ignorée.
+
+---
+
 ## 0.26.0 — 2026-12-10
 
 ### Ajouté

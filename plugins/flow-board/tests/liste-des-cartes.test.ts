@@ -8,7 +8,7 @@ import { cardsListFile } from '../hooks/cards-list.ts'
 import { emptyWaitlist, pistesOf, type Piste, type Waitlist } from '../hooks/pistes.ts'
 import { retroCard, retroCardId } from '../hooks/retro-coo.ts'
 import type { Board, Run } from '../types'
-import { COO, PANE, PLUGIN, TOOL, openCoo, seatOf, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
+import { COO, PANE, PLUGIN, TOOL, openCoo, seatOf, seedBoard, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
 import { allTexts, findAny, pressAny } from './page-coo.ts'
 
 // La liste des cartes du projet : les cartes suivent le siège du COO. Décision A1 : « les cartes de lancement, de rétro et
@@ -57,7 +57,8 @@ const openCooAt = async ($: any, on: any, now: number, runs: Run[] = []) => {
   const clock = mock.clock(on, { now })
   const w = world(on)
   w.ids.now = 'session-COO'
-  writeBoard(w, b => ({ ...b, runs }))
+  if (runs.length > 0) writeBoard(w, b => ({ ...b, runs }))
+  else seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   return { clock, w }

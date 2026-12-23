@@ -112,16 +112,16 @@ test('« ↗ Worker » confie un groupe à un worker : la mission reste ici, Cla
   expect(await ui.find({ key: 'launch-linked-A' })).toBeDefined()
   expect(await ui.find({ key: 'launch-linked-B' })).toBeDefined()
   expect(await ui.find({ key: 'launch-linked-C' })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /« Worker » : Claude lance une session qui fait le groupe, à l'effort calculé, et la mission reste ici/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /« Worker » : Claude lance une session qui fait le groupe, au modèle et à l'effort de son rôle, et la mission reste ici/ })).toBeDefined()
   await ui.press({ key: 'launch-linked-B' })
 
   const text = filled.at(-1)!
   expect(text).toMatch(/^Confie ce groupe à un worker, pour la mission « Lot SC » : Groupe B \(App revue\) : 1\) /)
   // La ligne du groupe porte l'effort calculé par le mod : un ticket muet sur sa sensibilité ne compte plus au lancement.
-  expect(text).toContain(`${N} — Nettoyages revue — effort calculé : medium.`)
+  expect(text).toContain(`${N} — Nettoyages revue — Opus medium.`)
   expect(text).toMatch(/Puis lance la session, avec un titre qui commence par « Lot SC · Groupe <id> · »/)
   // L'effort de la session : celui calculé, high pour un choix de conception restant, dit en une ligne avec tout écart.
-  expect(text).toContain("Effort de la session (<effort>) : l’effort calculé sur la ligne du groupe ; high si un choix de conception reste à faire au groupe. Pendant un ticket sensible, le mod de la session la passe lui-même en high, et pendant un ticket « Jugement : oui », en xhigh : ne relève pas son effort pour ces tickets. Ne me pose aucune question sur l'effort. Dis-moi en une ligne l'effort pris et, s'il s'écarte du calcul, pourquoi.")
+  expect(text).toContain("Effort de la session (<effort>) : l’effort calculé, celui de la ligne du groupe, sauf si un choix de conception reste à faire au groupe (comment le dire au lancement : plus bas). Pendant un ticket sensible, « Jugement : oui » ou « Design : oui », le mod de la session relève lui-même son effort au minimum réglé pour ce ticket : ne le relève pas pour ces tickets. Ne me pose aucune question sur l'effort. Dis-moi en une ligne l'effort pris et, s'il s'écarte du calcul, pourquoi.")
   // Le terminal seulement, jamais l'app : sans brief écrit dans ce monde, la commande claude --bg directe, avec la raison ; le compte rendu revient par SendMessage.
   for (const word of ['start_session', 'use_worktree', 'branch_name', "Dans l'app Desktop", 'Dans le CLI']) expect([word, text.includes(word)]).toEqual([word, false])
   expect(text).toContain("Le script de lancement de flow-board ne sert pas ici : il lui faut le brief et la fiche que flow-board écrit, et l'un d'eux ne s'est pas écrit (la raison est plus bas). Appelle d'abord ListAgents pour lire le nom de cette discussion et sa référence entre crochets")
@@ -227,17 +227,17 @@ test('« 🐞 Bug · worker » : seulement en code ou revue ; le diagnostic s’
   const text = filled.at(-1)!
   expect(text).toMatch(/^Lance un diagnostic de bug dans un worker, pour la mission « Lot SC » \(phase Implémentation\), avec un titre qui commence par « Lot SC · Bug · »\./)
   // Elle reprend la mission : elle reste dans ce dossier, qui a le fichier de la mission, sans worktree.
-  expect(text).toMatch(/start_session, avec initiation user_asked, context "fresh", wake_when_done true, model "claude-opus-5-5", effort "<effort>" et use_worktree false \(elle reprend la mission, qui vit dans ce dossier\)/)
-  expect(text).toContain(`claude --bg -n 'Lot SC · Bug · <sujet>' --model opus --effort <effort> (sans -w : elle reste dans ce dossier, où vit la mission) "<prompt>"`)
+  expect(text).toMatch(/start_session, avec initiation user_asked, context "fresh", wake_when_done true, model "<modèle>", effort "<effort>" et use_worktree false \(elle reprend la mission, qui vit dans ce dossier\)/)
+  expect(text).toContain(`claude --bg -n 'Lot SC · Bug · <sujet>' --model <modèle> --effort <effort> (sans -w : elle reste dans ce dossier, où vit la mission) "<prompt>"`)
   // L'effort : high à la première tentative, xhigh à la deuxième, pas de troisième session.
-  expect(text).toContain("Effort de la session (<effort>) : high pour une première tentative ; xhigh pour une deuxième, quand une session de bug de cette mission a déjà essayé de corriger ce même bug et qu'il est toujours là")
+  expect(text).toContain('Première tentative (rôle « Worker de diagnostic de bug ») : <modèle> opus, <effort> high. ')
+  expect(text).toContain("Deuxième tentative, quand une session de bug de cette mission a déjà essayé de corriger ce même bug et qu'il est toujours là (rôle « Worker de diagnostic, seconde tentative ») : <modèle> opus, <effort> xhigh")
   expect(text).toContain('Pas de troisième session après un second échec : on replanifie ensemble ici.')
   expect(text).toContain("dans les deux cas, reprendre d'abord la mission ici avec")
   expect(text).toContain("si le bug est toujours là, arrêter la session (ci-dessous), puis me le dire et me proposer la deuxième tentative (règle d'effort ci-dessus), que je lance par un nouveau clic sur « 🐞 Bug · worker »")
   expect(text).toMatch(/\{"resume": "[^"]+"\}/)
-  // R212 : le worker de diagnostic part sur Opus, quel que soit le modèle de la discussion.
-  expect(text).toContain('model "claude-opus-5-5"')
-  expect(text).toContain('--model opus')
+  // Le worker de diagnostic part sur le modèle de son rôle, quel que soit celui de la discussion ; aucun id de version.
+  expect(text).not.toMatch(/claude-opus-\d/)
   expect(text).toContain('2) puis lancer /mattpocock-skills:diagnosing-bugs avec la description du bug')
   expect(text).toContain('4) à la fin, envoyer {"complete": true} pour clore le détour.')
   expect(text.endsWith('Bug : ')).toBe(true)

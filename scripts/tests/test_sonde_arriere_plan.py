@@ -446,7 +446,7 @@ class BackgroundFinishTest(BackgroundEssai):
 
 class LaunchBackgroundTest(Essai):
     def args(self, text="Réponds seulement : ok", reglages=None):
-        return argparse.Namespace(arriere_plan=text, model="haiku", effort="low", reglages=reglages)
+        return argparse.Namespace(arriere_plan=text, model="haiku", effort="low", reglages=reglages, sources=None)
 
     def launch(self, fake, tmp=None, text="Réponds seulement : ok", reglages=None):
         with mock.patch.object(sonde.subprocess, "run", side_effect=fake):
@@ -529,6 +529,26 @@ class LaunchBackgroundTest(Essai):
         self.launch(fake)
         self.assertEqual(self.bg_command(fake),
                          [sys.executable, "--bg", "--model", "haiku", "--effort", "low", "Réponds seulement : ok"])
+
+    def test_sans_effort_et_avec_des_sources_la_commande_les_dit(self):
+        fake = Fake(bg=mock.Mock(returncode=0, stdout="backgrounded · 8cfebb73\n", stderr=""))
+        args = self.args()
+        args.effort, args.sources = "aucun", "project,local"
+        with mock.patch.object(sonde.subprocess, "run", side_effect=fake):
+            sonde.launch_background(args, sys.executable, tmp=self.tmp, environ={"PATH": "/bin"})
+        self.assertEqual(self.bg_command(fake), [sys.executable, "--bg", "--model", "haiku",
+                                                 "--setting-sources", "project,local", "Réponds seulement : ok"])
+
+    def test_des_sources_fausses_sont_refusees_sans_rien_creer(self):
+        fake = Fake(bg=mock.Mock(returncode=0, stdout="backgrounded · 8cfebb73\n", stderr=""))
+        for sources in ("", "poste", "project,", "project local"):
+            args = self.args()
+            args.sources = sources
+            with self.subTest(sources=sources), mock.patch.object(sonde.subprocess, "run", side_effect=fake), \
+                    self.assertRaises(sonde.SondeError):
+                sonde.launch_background(args, sys.executable, tmp=self.tmp, environ={"PATH": "/bin"})
+        self.assertEqual(fake.calls, [])
+        self.assertEqual(self.new_folders(), [])
 
     def new_folders(self):
         return sorted(p for p in self.tmp.iterdir() if p not in (self.folder, self.neighbour))
@@ -613,7 +633,7 @@ class BackgroundMainTest(unittest.TestCase):
     def args(self, **kw):
         base = dict(arriere_plan=None, arreter=None, retirer=None, dir=None, reprise=False, titre=None, env=[],
                     plugin=[], garder=False, nettoyer=None, envoyer=None, voir=False, touches=[], apres_session=False,
-                    desktop=False, model="haiku", effort="low", reglages=None)
+                    desktop=False, model="haiku", effort="low", reglages=None, sources=None)
         base.update(kw)
         return argparse.Namespace(**base)
 
@@ -637,16 +657,29 @@ class BackgroundMainTest(unittest.TestCase):
                 self.assertIn("--reglages", str(caught.exception))
                 run.assert_not_called()
 
-    def test_reglages_sans_arriere_plan_dans_tmux_est_refuse_sans_rien_creer(self):
-        with mock.patch.object(sys, "argv", ["sonde.py", "--reglages", "{}"]), \
-                mock.patch.object(sonde.subprocess, "run") as run, \
-                mock.patch.object(sonde.tempfile, "mkdtemp") as mkdtemp, \
-                mock.patch.object(sonde.shutil, "which", return_value="/usr/bin/tmux"), \
-                self.assertRaises(SystemExit) as caught:
-            sonde.main()
-        self.assertIn("--reglages", str(caught.exception.code))
-        run.assert_not_called()
-        mkdtemp.assert_not_called()
+    def test_des_options_fausses_dans_tmux_sont_refusees_sans_rien_creer(self):
+        for option, value in (("--reglages", "{"), ("--reglages", "[]"),
+                              ("--reglages", '{"env": {"CLAUDE_CODE_SESSION_ID": "x"}}'),
+                              ("--sources", ""), ("--sources", "poste"), ("--sources", "project,"),
+                              ("--sources", "project; rm")):
+            with self.subTest(option=option, value=value), \
+                    mock.patch.object(sys, "argv", ["sonde.py", option, value]), \
+                    mock.patch.object(sonde.subprocess, "run") as run, \
+                    mock.patch.object(sonde.tempfile, "mkdtemp") as mkdtemp, \
+                    mock.patch.object(sonde.shutil, "which", return_value="/usr/bin/tmux"), \
+                    self.assertRaises(SystemExit) as caught:
+                sonde.main()
+            self.assertIn(option, str(caught.exception.code))
+            run.assert_not_called()
+            mkdtemp.assert_not_called()
+
+    def test_des_sources_sans_arriere_plan_sont_refusees_avant_tout_lancement(self):
+        for gesture in ("arreter", "retirer"):
+            with self.subTest(gesture=gesture), mock.patch.object(sonde.subprocess, "run") as run:
+                with self.assertRaises(sonde.SondeError) as caught:
+                    sonde.background_main(self.args(**{gesture: "sonde-abcd1234", "sources": "project"}))
+                self.assertIn("--sources", str(caught.exception))
+                run.assert_not_called()
 
 
 if __name__ == "__main__":

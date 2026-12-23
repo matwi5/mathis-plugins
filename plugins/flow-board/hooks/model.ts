@@ -39,20 +39,24 @@ import type {
   ForcedHold,
   WaitsUser,
   RunLaunch,
+  LogEntry,
 } from '../types'
 import { CODE_SKILLS, SECURITY_OFF_DELEGATE, SECURITY_OFF_REPLY, SENSITIVE_AREAS, SKILLS, agree, commandOf, skillIdOf, skillsWith, type PhaseSpec, type SkillDef } from './catalog.ts'
-import { GROUP_ID_FORM, SISTERS_EN, asciiJson, closingScript, isScriptPath, launchScript, launchScriptPath, neutralInPrompt, neutralLine, neutralRelayed, closedHint, closingFingerprint, closingKey, closingOrReminder, closingReminder, closingProcedure, hasSendName, sendRefusalEn, isGroupId, isKeptForReport, isQuestionIdForm, isSafeId, isSessionId, sendNumber, type SendName } from './closing.ts'
+import { GROUP_ID_FORM, SISTERS_EN, asciiJson, closingScript, isScriptPath, launchScript, launchScriptPath, neutralInPrompt, neutralLine, neutralRelayed, closedHint, closingFingerprint, closingKey, closingOrReminder, closingReminder, closingProcedure, closingRepo, sessionToArchive, hasSendName, sendRefusalEn, isGroupId, isKeptForReport, isQuestionIdForm, isSafeId, isSessionId, sendNumber, type CloseTarget, type SendName } from './closing.ts'
 import { maxOf, minOf } from './timeline.ts'
 import { missionDiscussionsLine } from './discussions-recap.ts'
 import { keepManagerReports, managerReportAt } from './depot-manager.ts'
 import { unionInstructed } from './coordination.ts'
 import { isSeatAhead, mergeSeat, seatState, soundSeat } from './seat.ts'
 import { isRetroCardDue, retroOf, soundRunLaunch } from './launch.ts'
+import { numberHead, shortNumberOf, soundShortNumber } from './noted-number.ts'
+import { numberToNote, type NumberRead } from './numbers.ts'
 import { isLotTicketId, isTicketAtAhead, keepTicket, noteTicket, ownFolderOf, withoutFutureTicketAt } from './externes.ts'
+import { DEFAULT_ROLES, type RoleSettings } from './roles.ts'
 import type { SecurityReview } from './security-setting.ts'
 import { AUTONOMY_CASES, type AutonomyCaseId, type AutonomyCases } from './autonomy-setting.ts'
 import type { PlanUnit, PlanWait } from './plan-projet.ts'
-import { activeRun, isReportValidated, addedCount, asanaChange, asList, AUTO_CHOICES_MAX, formText, choiceRoom, clip, clone, countTickets, currentPhase, type Effects, hasBeenAuto, hasGroupReview, hasUnreadableCounts, isAdvisedUnrun, isAllDone, isJudgmentTicket, isoMinute, isSecurityCount, isSecuritySettled, isSecuritySettledFor, isTime, keepChoices, LIMITS, log, noFx, ORIGIN_LABELS, originOf, type Outcome, parseChanges, recordedGroup, reviewTimeOf, sameTicket, sentGroupOf, setStep, shownGroupId, shownGroupName, type StatusChange, statusLine, str, TEXT_MAX, TICKET_STATUSES, unreadableCounts, BUGS_REFUSED, bugsText, isBugCount, BUGS_MAX, isAwayGroup, isReopened, mayBeReopened, reopenStateOf, workingLink } from './basics.ts'
+import { activeRun, isReportValidated, addedCount, asanaChange, asList, AUTO_CHOICES_MAX, formText, choiceRoom, clip, clone, countTickets, currentPhase, type Effects, hasBeenAuto, hasGroupReview, hasUnreadableCounts, isAdvisedUnrun, isAllDone, isDesignTicket, isJudgmentTicket, isoMinute, isSecurityCount, isSecuritySettled, isSecuritySettledFor, isAutoOffEntry, isAutoOnEntry, isTime, isUnlitBetween, keepChoices, LIMITS, log, logAutoOff, noFx, ORIGIN_LABELS, originOf, type Outcome, parseChanges, recordedGroup, reviewTimeOf, sameTicket, sentGroupOf, setStep, shownGroupId, shownGroupName, soundLog, type StatusChange, statusLine, str, TEXT_MAX, TICKET_STATUSES, unreadableCounts, BUGS_REFUSED, bugsText, isBugCount, BUGS_MAX, isAwayGroup, isReopened, mayBeReopened, reopenStateOf, withAutoOffs, workedAt, workingLink, autoOffText } from './basics.ts'
 import { type GroupRelay, workerRefsText, experienceChoiceNotice, ignoredOrigins, inForce, isRelay, parseMainRef, isSameRelayedChoice, keepDecisions, refusedRelayText, relayForGroup, relayedDecisions, REPORT_MAX, relayedReportsText, relayedSentence, reportedDecisions, reportedWithdrawals, sameChoice } from './relay.ts'
 import { CLOSE_STATES, nextSendOf, sendsOf, closingOf, closingReason, closingWhy, confidedIds, earlierOf, groupSendSeq, hasLaunchedLinked, holdsItemsSession, inFlightWhy, isClosedLink, isHoldingGroup, isItemsCloseCandidate, isKeptGroup, isResentInFlight, isRetried, isRetriedSince, isSentGroup, isAwaitingSession, keepClosings, keepReopened, keepSendNames, keepSessions, linkedInFlight, clampedReopen, reopenGroups, previousSecurityText, returnGroups, returnedLink, sendGroups, touchedLink, withCloseAsked, withClosing, withEarlierClosing, withItems, withoutLink, keptGroupFields } from './link.ts'
 
@@ -591,10 +595,12 @@ const returnedWithoutTrace = (run: Run): Map<string, number> => {
     g => g.delegated === undefined && g.linked === undefined && awaitsReview(run, g),
   )
   if (candidates.length === 0) return found
-  for (const entry of run.log) {
+  // Relu au chargement et à chaque fusion : une entrée abîmée n'y fait rien lever.
+  const entries = soundLog(run)
+  for (const entry of entries) {
     for (const id of idsIn(entry.text, RETURNED)) {
       if (!candidates.some(g => g.id === id) || found.has(id)) continue
-      const sent = run.log.filter(l => l.at <= entry.at && idsIn(l.text, SENT).includes(id)).map(l => l.at)
+      const sent = entries.filter(l => l.at <= entry.at && idsIn(l.text, SENT).includes(id)).map(l => l.at)
       found.set(id, sent.length > 0 ? maxOf(sent) : entry.at)
     }
   }
@@ -723,7 +729,7 @@ const isSensitiveTicket = (ticket: Ticket | undefined): boolean => ticket?.sensi
 export const isSensitiveGroup = (run: Run, group: TicketGroup): boolean =>
   groupTicketIds(run, group).some(id => isSensitiveTicket(run.tickets.find(t => sameTicket(t.id, id))))
 
-/** Les arguments de la revue d'un groupe, sans --fix quand elle est sensible : le relecteur applique ce qu'il retient. */
+/** Les options de la revue d'un groupe, sans --fix quand elle est sensible : le relecteur applique ce qu'il retient. Son niveau se met devant à l'envoi (`argsAt`). */
 const reviewArgs = (isSensitive: boolean): string => {
   const args = SKILLS['final-review']?.args ?? ''
   return isSensitive ? args.replace(/\s*--fix\b/, '') : args
@@ -1758,7 +1764,7 @@ const formItemIds = (run: Run, sent: FlowItem[]): { raw: string; id: string; can
   return renamed
 }
 
-type IncomingTicket = { id: string; name: string; status?: TicketStatus; blockedBy?: string[]; why?: string; files?: string[]; sensitive?: boolean; logic?: boolean; judgment?: boolean }
+type IncomingTicket = { id: string; name: string; status?: TicketStatus; blockedBy?: string[]; why?: string; files?: string[]; sensitive?: boolean; logic?: boolean; judgment?: boolean; design?: boolean }
 
 /** Une liste de chemins reçue de Claude : chaînes non vides, sans doublon, bornée. */
 const parsePaths = (value: unknown, max: number): string[] | undefined =>
@@ -1779,6 +1785,7 @@ const parseTickets = (value: unknown): IncomingTicket[] =>
         logic: typeof one.logic === 'boolean' ? one.logic : undefined,
         // Un booléen ou rien : une valeur hors forme (`"oui"`, `1`, `null`) laisse la valeur posée.
         judgment: typeof one.judgment === 'boolean' ? one.judgment : undefined,
+        design: typeof one.design === 'boolean' ? one.design : undefined,
       }
     })
     .filter(t => t.id !== '' && t.name !== '')
@@ -1793,15 +1800,17 @@ const keepWhy = <T extends { status: TicketStatus; why?: string }>(ticket: T): T
 
 /**
  * Le ticket dans son nouvel état. `by` : la discussion qui le passe « en cours », gardée tant
- * qu'il l'est, pour montrer qui porte chacun des tickets en cours.
+ * qu'il l'est, pour montrer qui porte chacun des tickets en cours. `doingAt` date ce passage de même, quand `startedAt`
+ * garde le premier.
  */
 const withStatus = (ticket: Ticket, status: TicketStatus, now: number, by?: string): Ticket => {
-  const { by: was, ...rest } = ticket
+  const { by: was, doingAt: _, ...rest } = ticket
   const owner = status === 'doing' ? (by ?? was) : undefined
   return keepWhy({
     ...rest,
     status,
     ...(owner !== undefined ? { by: owner } : {}),
+    ...(status === 'doing' ? { doingAt: now } : {}),
     startedAt: ticket.startedAt ?? (status === 'doing' || status === 'done' ? now : undefined),
     finishedAt: status === 'done' ? (ticket.finishedAt ?? now) : undefined,
   })
@@ -1822,6 +1831,7 @@ const mergeTickets = (current: readonly Ticket[], incoming: IncomingTicket[], no
       ...(t.sensitive !== undefined ? { sensitive: t.sensitive } : {}),
       ...(t.logic !== undefined ? { logic: t.logic } : {}),
       ...(t.judgment !== undefined ? { judgment: t.judgment } : {}),
+      ...(t.design !== undefined ? { design: t.design } : {}),
     }
     return t.status && t.status !== named.status ? withStatus(named, t.status, now, by) : keepWhy(named)
   }
@@ -2132,7 +2142,7 @@ export const applyReport = (
   // déjà donné sans changement depuis (`seenClosings`), se réduit à une ligne, et `closingShown` dit à la discussion
   // ceux que cette réponse porte.
   const closingShown = new Map<string, string>()
-  const closing = run ? closingText(run, relay, opts.isRepo !== false, opts.security, opts.isRelayWhole !== false, opts.relayDir, opts.seenClosings, closingShown) : ''
+  const closing = run ? closingText(run, relay, opts.isRepo !== false, opts.security, opts.isRelayWhole !== false, opts.relayDir, opts.seenClosings, closingShown, closingRepo(out.board.root)) : ''
   // Enfin les rappels : un ticket fait ici sans revue envoyée, et les tickets bloqués.
   const reminders = run ? `${unreviewedDoneText(activeRun(board), run, input)}${blockedText(run)}` : ''
   // Et ce qui retient ses groupes dans d'autres missions, calculé par la discussion (`holdsHere`) sur le board d'après
@@ -2332,7 +2342,7 @@ export const restoreDelegate = (board: Board, kept: unknown, now?: number, isUnr
   // dans le futur comprise).
   const mainAt =
     typeof d.main === 'string' && d.main !== '' && typeof d.mainAt === 'number' && parseMainRef({ run: d.run, main: d.main, at: d.mainAt }, d.run, now) !== null && d.mainAt >= d.at ? { mainAt: d.mainAt } : {}
-  // La marque « worker Fable » revient avec sa délégation, et seulement sous sa forme valide : toute autre valeur relue la laisse sur Opus.
+  // La marque « worker Fable » revient avec sa délégation, et seulement sous sa forme valide : toute autre valeur relue la laisse sur le modèle de son lancement.
   return { ...board, activeId: null, delegate: { run: d.run, at: d.at, ...text('title'), ...text('group'), ...text('main'), ...mainAt, ...(isFableMark(d.model) ? { model: FABLE_MARK } : {}) } }
 }
 
@@ -2525,7 +2535,7 @@ export const isFableMark = (value: unknown): value is 'fable' => value === FABLE
  * la délégation en mémoire ne porte pas la marque pour la mission de l'appel (rien d'écrit, ou écrit sans marque).
  */
 export const FABLE_WORKER_TEXT =
-  ' This session is a Fable worker: its mod sends each request of its main thread to Fable 5.2 high (its system prompt still names Opus); its reviews stay on Opus, as your procedure says.'
+  ' This session is a Fable worker: its mod sends each request of its main thread to Fable (its system prompt still names the model it was launched on); each of its reviews keeps the model of its role, passed to a reviewer subagent, as your procedure says.'
 
 /**
  * Ce que le mod sait d'un appel `delegate` sans délégation en place, pour la marque « worker Fable » : `yes`, le
@@ -2540,7 +2550,7 @@ export type FableFirst = 'yes' | 'subagent' | 'unknown'
 /**
  * La marque d'une délégation posée par un appel `delegate` (invariant fixé par Mathis le 09/11/2026 : une
  * session ne tourne sur Fable que si sa délégation porte une marque valide, posée par son premier appel
- * `delegate` ; tout doute la laisse sur Opus) : un appel suivant pour la même mission garde la marque de la
+ * `delegate` ; tout doute la laisse sur le modèle de son lancement) : un appel suivant pour la même mission garde la marque de la
  * délégation en place, telle quelle, qu'il porte `model` ou non ; un appel pour une autre mission pose une
  * délégation sans marque ; seul le premier appel la pose, avec `"fable"` : aucune délégation en place, et le
  * mod sûr que c'en est un (`first`, `FableFirst`), sinon une délégation perdue (clé illisible, écartée au
@@ -2563,7 +2573,7 @@ const fableMarkOf = (prior: Board['delegate'], runId: string, model: unknown, fi
       : first === 'subagent'
         ? "a subagent's call never sets the Fable mark"
         : 'the mod cannot be sure this call is the session\'s first "delegate" (its delegation was not read back empty at load: unreadable, dropped, already seen, or the mod reloaded since)'
-  const ignored = isSent && isFableMark(model) && kept === undefined ? ` "model" ignored: ${withheld}; this session stays on the session's model (Opus), not a Fable worker.` : ''
+  const ignored = isSent && isFableMark(model) && kept === undefined ? ` "model" ignored: ${withheld}; this session stays on the model it was launched on, not a Fable worker.` : ''
   const fable = kept ? FABLE_WORKER_TEXT : ''
   return { ...(kept ? { model: kept } : {}), text: `${refused}${ignored}${fable}` }
 }
@@ -3248,8 +3258,8 @@ const reportHere = (
   // Le bloc des faits redemandé pendant la phase du compte rendu (après une compaction, détour compris), recalculé
   // sur la mission d'après l'appel : le même que celui du chargement du skill (`reportFactsBlock`).
   const facts = isFactsAsk && opts.facts ? opts.facts : null
-  const factsText = facts ? `\n${reportFactsBlock(run, facts.failedAgents, facts.decidedFile, opts.security, facts.relay).join('\n')}` : ''
-  return { board: b, fx, text: `${summaryOf(run)}${namedText}${fixText}${removeText}${itemsText}${externalText}${groupText}${wavesText}${returnText}${reopenText}${reopenDoubtText(run)}${reviewedText}${reviewReply}${securityReply}${closedText}${gateText}${completeText}${linkedText}${withdrawnText}${decidedText}${waitingText}${refsText}${factsText}` }
+  const factsText = facts ? `\n${reportFactsBlock(run, facts.failedAgents, facts.decidedFile, opts.security, facts.relay, facts.roles).join('\n')}` : ''
+  return { board: b, fx, text: `${summaryOf(run)}${unreadPauseText(run)}${namedText}${fixText}${removeText}${itemsText}${externalText}${groupText}${wavesText}${returnText}${reopenText}${reopenDoubtText(run)}${reviewedText}${reviewReply}${securityReply}${closedText}${gateText}${completeText}${linkedText}${withdrawnText}${decidedText}${waitingText}${refsText}${factsText}` }
 }
 
 // ─── Groupes confiés à des workers ─────────────────────────────────
@@ -3411,16 +3421,17 @@ export const isCloseCandidate = (run: Run, g: TicketGroup, relay: Relay | null =
   )
 }
 
-/** Ce que la réponse de l'outil ajoute, dans la discussion de la mission : les groupes à fermer, et ce qui manque aux autres. */
-export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, review: SecurityReview = 'on', isRelayWhole = true, relayDir: string | null | undefined = undefined, seen: ReadonlyMap<string, string> | undefined = undefined, shown: Map<string, string> | undefined = undefined): string => {
+/** Ce que la réponse de l'outil ajoute, dans la discussion de la mission : les groupes à fermer, et ce qui manque aux autres. `folder` : le dossier du projet que ses procédures citent (`closingRepo`), null sans dossier citable. */
+export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, review: SecurityReview = 'on', isRelayWhole = true, relayDir: string | null | undefined = undefined, seen: ReadonlyMap<string, string> | undefined = undefined, shown: Map<string, string> | undefined = undefined, folder: string | null = null): string => {
   const parts: string[] = []
   // Une session archivée dans l'app : son worktree se retire par la procédure, sans git il n'y en a pas.
-  const archived = (procedure: string) =>
+  // Sans git, la procédure ne se redit pas : la réponse nomme alors la session, que rien d'autre ne désigne plus.
+  const archived = (procedure: string, target: CloseTarget, send: ClosedLink) =>
     isRepo && isScriptPath(closingScript.path)
       ? `once the user says it is archived, remove its worktree only by its step 2 (the same script with --apres-arret, removal only on SÛR): ${procedure}`
       : isRepo
       ? `once the user says it is archived, remove its worktree only by the closing procedure from its point 8 on (re-check the merge, the tree and the snapshots, unlock only its own stale lock, git worktree remove without any option): ${procedure}`
-      : 'once the user says it is archived (no git here, so no worktree to remove),'
+      : `the session to archive: ${sessionToArchive({ run, target, send, folder, ...(send.seq !== undefined ? { seq: send.seq } : {}) })}; once the user says it is archived (no git here, so no worktree to remove),`
   for (const g of run.groups ?? []) {
     const link = g.delegated
     // Les sessions précédentes d'un groupe confié de nouveau : celle du lien rendu pendant que la
@@ -3437,7 +3448,7 @@ export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, revi
       // Le compte rendu de cette session précédente, dans la fenêtre de son envoi : sans lui, pas de claude rm.
       const prevReport = groupReportOf(relay, g, run.groups, prev, nextSend(prev.at), isRelayWhole)
       const prevReportAt = prevReport?.at
-      const procedure = closingProcedure({ run, target, isRepo, ...(prev.session ? { session: prev.session } : {}), ...(prev.seq !== undefined ? { seq: prev.seq } : {}), hasReport: prevReportAt !== undefined, isReportByManager: prevReport?.isByManager === true, noted: prev.closing, send: prev, ...(relayDir !== undefined ? { relayDir } : {}) })
+      const procedure = closingProcedure({ run, target, isRepo, folder, ...(prev.session ? { session: prev.session } : {}), ...(prev.seq !== undefined ? { seq: prev.seq } : {}), hasReport: prevReportAt !== undefined, isReportByManager: prevReport?.isByManager === true, noted: prev.closing, send: prev, ...(relayDir !== undefined ? { relayDir } : {}) })
       // Un id ou un nom de worktree noté hors forme (ou en conflit), ou un id de session non noté sûrement : la procédure se réduit à son refus, sans
       // consigne autour qui retirerait un worktree.
       if (!hasSendName(g.id, prev.seq, prev) && (prev.closing === undefined || prev.closing?.state === 'app' || retried)) {
@@ -3447,7 +3458,7 @@ export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, revi
       }
       const name = `the previous worker of group ${shownGroupId(g.id)} (${shownGroupName(g.name)}), replaced by a new send (sent at ${isoMinute(prev.at)} UTC)`
       if (prev.closing?.state === 'app') {
-        parts.push(` · To archive in the app: ${name}${closingWhy(prev.closing.why)}; ${archived(procedure)} ${closedHint(target, key)}`)
+        parts.push(` · To archive in the app: ${name}${closingWhy(prev.closing.why)}; ${archived(procedure, target, prev)} ${closedHint(target, key)}`)
       } else if ((prev.closing === undefined || retried || isReportedSinceKept(run, g, prev, prevReportAt)) && !isStillActive(relay, g, run.groups, prev, nextSend(prev.at))) {
         const block = ` · Close now: ${name}: its work came back with its group, a new session took its place. Only in the discussion that leads the mission, never in a worker (a bug-diagnosis session that resumed the mission included: there, ignore this section). The new session of the group may work in a worktree of the same name: the worktree to close is the one of this previous session only, found by its branch and its session's cwd; if that worktree is the new session's (its cwd, or the new session's branch), stop the closing and tell the user. ${procedure} ${closedHint(target, key)}`
         // Toujours entier : le geste du rappel (« stopped » puis « ↻ Relancer la fermeture ») ne relance pas un envoi
@@ -3459,7 +3470,7 @@ export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, revi
     if (!link || g.linked !== undefined || isReopened(g) || link.closing?.state === 'closed') continue
     if (!hasSendName(g.id, link.seq, link) && (link.closing?.state === 'app' || isCloseCandidate(run, g, relay, review, isRelayWhole))) {
       const target = { kind: 'group', id: g.id, name: g.name } as const
-      parts.push(` · Do not close: ${closingProcedure({ run, target, isRepo, hasReport: false, ...(link.seq !== undefined ? { seq: link.seq } : {}), send: link })} ${closedHint(target, undefined, link)}`)
+      parts.push(` · Do not close: ${closingProcedure({ run, target, isRepo, folder, hasReport: false, ...(link.seq !== undefined ? { seq: link.seq } : {}), send: link })} ${closedHint(target, undefined, link)}`)
       continue
     }
     const name = `group ${shownGroupId(g.id)} (${shownGroupName(g.name)})`
@@ -3479,12 +3490,12 @@ export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, revi
     const hasReport = report !== undefined
     const isReportByManager = report?.isByManager === true
     if (link.closing?.state === 'app') {
-      const procedure = closingProcedure({ run, target: { kind: 'group', id: g.id, name: g.name }, isRepo, ...(link.session ? { session: link.session } : {}), ...(link.seq !== undefined ? { seq: link.seq } : {}), hasReport, isReportByManager, noted: link.closing, send: link, ...(relayDir !== undefined ? { relayDir } : {}) })
-      parts.push(` · To archive in the app: ${name}${closingWhy(link.closing.why)}; ${archived(procedure)} Then send {"closed": [{"group": ${asciiJson(g.id)}, "state": "closed", "sessionId": "<full sessionId>", "branch": "<kept branch>", "worktree": "<removed worktree path>"}]} (the last three when known).`)
+      const procedure = closingProcedure({ run, target: { kind: 'group', id: g.id, name: g.name }, isRepo, folder, ...(link.session ? { session: link.session } : {}), ...(link.seq !== undefined ? { seq: link.seq } : {}), hasReport, isReportByManager, noted: link.closing, send: link, ...(relayDir !== undefined ? { relayDir } : {}) })
+      parts.push(` · To archive in the app: ${name}${closingWhy(link.closing.why)}; ${archived(procedure, { kind: 'group', id: g.id, name: g.name }, link)} Then send {"closed": [{"group": ${asciiJson(g.id)}, "state": "closed", "sessionId": "<full sessionId>", "branch": "<kept branch>", "worktree": "<removed worktree path>"}]} (the last three when known).`)
       continue
     }
     if (isCloseCandidate(run, g, relay, review, isRelayWhole)) {
-      const procedure = closingProcedure({ run, target: { kind: 'group', id: g.id, name: g.name }, isRepo, ...(link.session ? { session: link.session } : {}), ...(link.seq !== undefined ? { seq: link.seq } : {}), hasReport, isReportByManager, noted: link.closing, send: link, ...(relayDir !== undefined ? { relayDir } : {}) })
+      const procedure = closingProcedure({ run, target: { kind: 'group', id: g.id, name: g.name }, isRepo, folder, ...(link.session ? { session: link.session } : {}), ...(link.seq !== undefined ? { seq: link.seq } : {}), hasReport, isReportByManager, noted: link.closing, send: link, ...(relayDir !== undefined ? { relayDir } : {}) })
       const block = ` · Close now: ${name} is closed (returned, reviewed, security settled). Only in the discussion that leads the mission, never in a worker (a bug-diagnosis session that resumed the mission included: there, ignore this section). ${procedure} ${closedHint({ kind: 'group', id: g.id, name: g.name })}`
       const relayed = relayForGroup(relay, g, run.groups, link, Infinity)
       parts.push(closingOrReminder(block, closingKey(run.id, g.id, link.at), closingFingerprint(block, relayed, link), closingReminder(name, g.id), seen, shown))
@@ -3514,9 +3525,9 @@ export const closingText = (run: Run, relay: Relay | null, isRepo: boolean, revi
     // Relu du tableau de bord : l'id n'est cité que s'il a une forme sûre, comme dans la procédure.
     const name = `the worker of the ${def.items.label} of phase ${def.label} (session ${isSafeId(link.session) ? link.session : 'id de session hors forme'})`
     // La session des pistes ne dépose pas de compte rendu au relais : jamais de claude rm (closingProcedure).
-    const procedure = closingProcedure({ run, target, isRepo, session: link.session, ...(link.seq !== undefined ? { seq: link.seq } : {}), hasReport: false })
+    const procedure = closingProcedure({ run, target, isRepo, folder, session: link.session, ...(link.seq !== undefined ? { seq: link.seq } : {}), hasReport: false })
     if (link.closing?.state === 'app') {
-      parts.push(` · To archive in the app: ${name}${closingWhy(link.closing.why)}; ${archived(procedure)} ${closedHint(target)}`)
+      parts.push(` · To archive in the app: ${name}${closingWhy(link.closing.why)}; ${archived(procedure, target, link)} ${closedHint(target)}`)
     } else if (isItemsCloseCandidate(phase)) {
       parts.push(` · Close now: ${name} is closed (every item judged). Only in the discussion that leads the mission, never in a worker (a bug-diagnosis session that resumed the mission included: there, ignore this section). Before completing the phase. ${procedure} ${closedHint(target)}`)
     }
@@ -3768,8 +3779,15 @@ export const clampFuture = (board: Board, now: number): Board => {
   // Une trace de suppression datée dans le futur, ou mal formée, tombe à la lecture : jamais appliquée.
   if (!isDeletedSound) b.deleted = soundTombstones(b.deleted, now)
   for (const r of b.runs) {
-    if (isAhead(r)) r.updatedAt = Math.min(now, maxOf(r.log.map(e => e.at).filter(at => at <= now), r.startedAt))
-    if (isAutoAhead(r, now)) r.auto = autoAtMost(r, now)
+    if (isAhead(r)) r.updatedAt = Math.min(now, maxOf(workedAt(r).filter(at => at <= now), r.startedAt))
+    if (isAutoAhead(r, now)) {
+      // L'état écrit est propre : une pause venue d'un « éteint à » hors forme garde sa cause au journal, comme à la
+      // fusion, mais datée de la dernière activité de la mission : l'heure de la lecture en ferait une entrée de plus à
+      // chaque relecture du fichier encore abîmé.
+      const { isOffDamaged, damage } = readAuto(r.auto)
+      r.auto = autoAtMost(r, now)
+      if (isOffDamaged === true) r.log = withDamageEntry(r, damage, isTime(r.updatedAt) ? r.updatedAt : r.startedAt).log
+    }
     if (isClaimAhead(r)) r.claim = { boot: soundClaim(r.claim)!.boot, at: now }
     if (isHandoffAhead(r)) {
       const h = soundHandoff(r.handoff)!
@@ -4345,7 +4363,7 @@ export const applyFileChange = (board: Board, change: FileChange, now: number): 
     const status = statusFromFile(text)
     const was = run.tickets.find(t => sameTicket(t.id, id))
     if (!was) {
-      run.tickets = [...run.tickets, { id, name: clip(heading ?? words(m[3]!), TEXT_MAX), status: status ?? 'todo' }].slice(0, LIMITS.tickets)
+      run.tickets = [...run.tickets, { id, name: clip(heading ?? words(m[3]!), TEXT_MAX), status: status ?? 'todo', ...(status === 'doing' ? { doingAt: now } : {}) }].slice(0, LIMITS.tickets)
       if (phase.skill === 'to-tickets') reachStep(phase, 'publish', now)
     } else if (status && status !== was.status) {
       setTickets(run, [{ id: was.id, status }], now, b.session)
@@ -4645,6 +4663,29 @@ const STOP_LABELS: Readonly<Record<string, string>> = {
 /** Le libellé d'une raison d'arrêt : la raison elle-même, sauf celles que `STOP_LABELS` renomme. */
 export const stopLabel = (why: string): string => STOP_LABELS[why] ?? why
 
+/** Les quatre moments où une lecture ratée du fichier des missions éteint l'auto (`stopAutoUnread`), tels que l'entrée du journal les dit (`unreadCause`). */
+const UNREAD_MOMENTS = {
+  load: 'au chargement',
+  import: 'au versement de l’ancien stockage',
+  save: 'à la sauvegarde',
+  poll: 'à la relecture périodique',
+} as const
+
+/** Ce qui n'allait pas dans une lecture ratée du fichier des missions. */
+const UNREAD_FORMS = {
+  file: 'fichier illisible',
+  store: 'stockage en échec',
+  shape: 'contenu qui n’est pas un tableau de bord',
+  foreign: 'mission d’un autre projet',
+} as const
+export type UnreadForm = keyof typeof UNREAD_FORMS
+
+/** La cause d'une lecture ratée du fichier des missions, dite dans l'entrée « Mode auto éteint » : le moment et la forme de l'échec. */
+export const unreadCause = (moment: keyof typeof UNREAD_MOMENTS, form: UnreadForm): string => `${UNREAD_MOMENTS[moment]} : ${UNREAD_FORMS[form]}`
+
+/** La forme de l'échec d'une valeur relue qui n'est pas la mission de ce projet : celle d'un autre, ou pas un tableau de bord. */
+export const foreignForm = (value: unknown): UnreadForm => (isBoard(value) ? 'foreign' : 'shape')
+
 /**
  * La trace d'une pause « plus rien ne peut avancer sans toi » posée par l'auto de cette discussion, gardée à part
  * (`$.store`) : la discussion et le processus qui l'ont posée, « allumé à » (la date de son clic gardée ici à ce
@@ -4762,16 +4803,19 @@ const isKnownStop = (why: string): boolean =>
   (why.startsWith(GROUP_FAIL_PREFIX) && isGroupId(why.slice(GROUP_FAIL_PREFIX.length))) ||
   (why.startsWith(NEXT_STOP_PREFIX) && skillIdOf(why.slice(NEXT_STOP_PREFIX.length)) !== null)
 
+const autoDamage = (what: string): string => `état de l’auto abîmé : ${what}`
+
 /**
  * L'état auto relu d'une mission, borné ici et nulle part ailleurs : des dates lisibles, l'id de la
  * discussion qui l'a allumé, une raison prise dans `AUTO_STOPS`. `isDamaged` : l'état est là mais
  * abîmé (pas un objet, une date hors forme). Un « éteint à » hors forme est ramené au dernier
  * « allumé à » lisible, pour que l'auto se lise éteint ; sans « allumé à » lisible, l'état n'a plus de
- * date d'allumage, et l'auto reste éteint, ici comme à la fusion (`mergeAuto`).
+ * date d'allumage, et l'auto reste éteint, ici comme à la fusion (`mergeAuto`). `damage` : ce qui est abîmé, en mots, pour
+ * l'entrée du journal ; `isOffDamaged` : la pause lue ici vient d'un « éteint à » hors forme.
  */
-const readAuto = (raw: unknown): { auto?: RunAuto; isDamaged: boolean } => {
+const readAuto = (raw: unknown): { auto?: RunAuto; isDamaged: boolean; isOffDamaged?: boolean; damage?: string } => {
   if (raw === undefined) return { isDamaged: false }
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { isDamaged: true }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { isDamaged: true, damage: autoDamage('illisible') }
   const x = raw as Record<string, unknown>
   const onAt = isTime(x.onAt) ? x.onAt : undefined
   const isOffDamaged = x.offAt !== undefined && !isTime(x.offAt)
@@ -4785,7 +4829,9 @@ const readAuto = (raw: unknown): { auto?: RunAuto; isDamaged: boolean } => {
     ...(onAt !== undefined ? { onAt, ...(onBy !== '' ? { onBy } : {}), ...(onWhy ? { onWhy } : {}) } : {}),
     ...(offAt !== undefined ? { offAt, ...(offWhy !== '' ? { offWhy } : {}) } : {}),
   }
-  return Object.keys(auto).length > 0 ? { auto, isDamaged } : { isDamaged }
+  const fields = [...(isOffDamaged ? ['offAt'] : []), ...(x.onAt !== undefined && onAt === undefined ? ['onAt'] : [])]
+  const damage = isDamaged ? { damage: autoDamage(`${fields.join(' et ')} hors forme`), isOffDamaged } : {}
+  return Object.keys(auto).length > 0 ? { auto, isDamaged, ...damage } : { isDamaged, ...damage }
 }
 
 const autoOf = (run: Run): RunAuto | undefined => readAuto(run.auto).auto
@@ -4851,9 +4897,10 @@ export const nextAutoOnAt = (run: Run, now: number): number => {
  * même quand l'horloge le place avant (date venue d'ailleurs), pour que l'arrêt tienne. Éteint, il
  * n'écrit rien, sauf pour remplacer la raison d'une pause par celle d'un geste de la personne ou d'une coupure
  * du COO, et la raison d'une pause « plus rien ne peut avancer sans toi » par toute autre (plus de reprise).
- * Rend vrai s'il a écrit.
+ * `cause` : ce que l'entrée du journal ajoute à la raison (`unreadCause`, `unreadableCause`), un texte seulement : rien
+ * ne la relit pour décider. Rend vrai s'il a écrit.
  */
-const stopAuto = (run: Run, now: number, why: string): boolean => {
+const stopAuto = (run: Run, now: number, why: string, cause = ''): boolean => {
   const auto = autoOf(run)
   // Déjà éteint par une pause (fin de discussion, lecture ratée) : un geste de la personne remplace sa
   // raison, pour que le bandeau ne redise plus la pause qu'elle vient de trancher ; une coupure par le COO aussi,
@@ -4863,8 +4910,9 @@ const stopAuto = (run: Run, now: number, why: string): boolean => {
   // la discussion, à sa relance par sa trace (`relaunchVerdict`, puis la tentative qui juge la trace).
   const isRelabel = isStoredPause(auto) && (QUIET_STOPS.has(why) || why === AUTO_STOPS.coo || (auto?.offWhy === AUTO_STOPS.stuck && why !== AUTO_STOPS.stuck))
   if (!isAutoOnIn(auto) && !isRelabel) return false
+  noteOffDamage(run)
   run.auto = { ...auto, offAt: Math.max(now, (auto!.onAt ?? -1) + 1, (auto!.offAt ?? -1) + 1), offWhy: why }
-  log(run, now, '⚡', `Mode auto éteint : ${stopLabel(why)}`, 'info')
+  logAutoOff(run, now, stopLabel(why), cause)
   return true
 }
 
@@ -4882,6 +4930,7 @@ export const switchOnAuto = (board: Board, here: string, now: number, confirmedA
   const run = activeRun(b)!
   const was = autoOf(run)
   const onAt = nextAutoOnAt(run, now)
+  noteOffDamage(run)
   run.auto = { onAt, onBy: clip(str(here), AUTO_ID_MAX), ...(why ? { onWhy: why } : {}), ...(was?.offAt !== undefined ? { offAt: was.offAt, ...(was.offWhy !== undefined ? { offWhy: was.offWhy } : {}) } : {}) }
   delete run.waitsUser
   run.updatedAt = now
@@ -4893,10 +4942,11 @@ export const switchOnAuto = (board: Board, here: string, now: number, confirmedA
 
 /**
  * Le fichier de mission ne s'est pas lu (une lecture ratée éteint l'auto, jamais l'inverse), au
- * chargement, à la sauvegarde ou à la relecture périodique : la copie de cette discussion éteint l'auto
- * de chacune de ses missions, raison « lecture de la mission ratée ». Null quand aucun n'était allumé.
+ * chargement, au versement de l'ancien stockage, à la sauvegarde ou à la relecture périodique : la copie de cette discussion éteint l'auto
+ * de chacune de ses missions, raison « lecture de la mission ratée », `cause` dans l'entrée du journal (`unreadCause`).
+ * Null quand aucun n'était allumé.
  */
-export const stopAutoUnread = (board: Board, now: number, here = ''): Board | null => {
+export const stopAutoUnread = (board: Board, now: number, here = '', cause = ''): Board | null => {
   // Une pause « plus rien ne peut avancer sans toi » posée par l'auto de cette discussion (`here`) prend la raison de la
   // lecture ratée : elle ne reprend plus d'elle-même, état gardé dans la mission (relu après /reload-plugins, partout).
   // Celle d'une autre discussion garde sa raison, et sa reprise.
@@ -4905,7 +4955,7 @@ export const stopAutoUnread = (board: Board, now: number, here = ''): Board | nu
   const b = clone(board)
   // Sans toucher à `updatedAt` : la copie, peut-être périmée, ne doit pas l'emporter pour le reste de la
   // mission ; la coupure, elle, passe par la fusion date par date.
-  for (const run of b.runs) if (isAutoOn(run) || isOwnStuck(run)) stopAuto(run, now, AUTO_STOPS.unreadable)
+  for (const run of b.runs) if (isAutoOn(run) || isOwnStuck(run)) stopAuto(run, now, AUTO_STOPS.unreadable, cause)
   return b
 }
 
@@ -5020,15 +5070,41 @@ export const isRelaunchPause = (run: Run): boolean => {
   return isStoredPause(auto) && (auto?.offWhy === AUTO_STOPS.stuck || (auto?.offWhy ?? '').startsWith(GROUP_FAIL_PREFIX))
 }
 
-/** Éteint l'auto de la mission active ici, pour une raison du mod (`AUTO_STOPS`) ; null quand il n'était pas allumé. */
-export const stopActiveAuto = (board: Board, why: string, now: number): Outcome => {
+/** Éteint l'auto de la mission active ici, pour une raison du mod (`AUTO_STOPS`), `cause` dans l'entrée du journal ; null quand il n'était pas allumé. */
+export const stopActiveAuto = (board: Board, why: string, now: number, cause = ''): Outcome => {
   const run0 = activeRun(board)
   if (!run0 || !isAutoOn(run0)) return null
   const b = clone(board)
   const run = activeRun(b)!
-  stopAuto(run, now, why)
+  stopAuto(run, now, why, cause)
   run.updatedAt = now
   return { board: b, fx: noFx() }
+}
+
+/** Le début de l'entrée d'une pause « lecture de la mission ratée » qui dit sa cause. */
+const UNREAD_HEAD = `${autoOffText(stopLabel(AUTO_STOPS.unreadable))} (`
+/** Le début de celle d'une pause venue d'un état auto abîmé (`withDamageEntry`). */
+const DAMAGE_HEAD = `${UNREAD_HEAD}${autoDamage('')}`
+
+/**
+ * Ce que la réponse de l'outil redit d'un auto en pause « lecture de la mission ratée » : la raison, avec la cause de la
+ * dernière entrée du journal qui en dit une pour cette raison, si elle est de cette pause : au-dessus du dernier
+ * « Mode auto allumé » (ou repris) du journal, ou, quand il n'en garde plus, datée du dernier allumage au plus tôt, à une
+ * minute près (l'horloge) ; celle d'un état abîmé et futur, datée de la dernière activité, y vaut aussi quand aucun arrêt
+ * ne l'a suivie. Un arrêt plus récent au journal ne la cache pas : celle d'un état abîmé se date du dernier allumage.
+ * Sinon la raison seule. Vide hors d'une telle pause.
+ */
+const unreadPauseText = (run: Run): string => {
+  const auto = autoOf(run)
+  if (!isStoredPause(auto) || auto?.offWhy !== AUTO_STOPS.unreadable) return ''
+  const reason = stopLabel(AUTO_STOPS.unreadable)
+  const entries = soundLog(run)
+  const litAt = entries.findIndex(isAutoOnEntry)
+  const latestOff = entries.find(isAutoOffEntry)
+  const isOfPause = (e: LogEntry): boolean => e.at >= (auto.onAt ?? 0) - 60_000 || (e === latestOff && e.text.startsWith(DAMAGE_HEAD))
+  const last = (litAt < 0 ? entries.filter(isOfPause) : entries.slice(0, litAt)).find(e => isAutoOffEntry(e) && e.text.startsWith(UNREAD_HEAD))
+  const cause = last !== undefined ? last.text.slice(UNREAD_HEAD.length - 1) : ''
+  return ` · auto mode paused: ${reason}${cause === '' ? '' : ` ${neutralRelayed(cause)}`}`
 }
 
 // ─── Envois du mode auto ──────────────────────────────────────────────────
@@ -5391,11 +5467,28 @@ const autoLotActionOf = (run: Run, inFlight: boolean, review: SecurityReview = '
 /**
  * Un groupe à l'id hors forme (relu du fichier partagé) que l'auto aurait encore à faire avancer, dans
  * une phase où il agit sur les groupes : confié, pas fini, ou fini sans être clos. Son id n'entre dans
- * aucun texte : rien ne part, et l'auto se met en pause « lecture de la mission ratée » au lieu de
+ * aucun texte envoyé : rien ne part, et l'auto se met en pause « lecture de la mission ratée » au lieu de
  * l'écarter en silence. Un tel groupe fini et clos ne retient rien.
  */
-const hasUnsafeOpenGroup = (run: Run, review: SecurityReview = 'on'): boolean => {
-  return isGroupActionPhase(currentPhase(run)) && run.status === 'active' && (run.groups ?? []).some(g => !isGroupId(g.id) && (g.linked !== undefined || !isGroupDone(run, g) || closeMissing(run, g, review).length > 0))
+const unsafeOpenGroup = (run: Run, review: SecurityReview): TicketGroup | undefined => {
+  if (!isGroupActionPhase(currentPhase(run)) || run.status !== 'active') return undefined
+  return (run.groups ?? []).find(g => !isGroupId(g.id) && (g.linked !== undefined || !isGroupDone(run, g) || closeMissing(run, g, review).length > 0))
+}
+
+/** Signes gardés d'un id de groupe hors forme dans la cause d'une pause. */
+const UNSAFE_ID_SHOWN = 60
+
+/**
+ * Pourquoi l'auto se met en pause « lecture de la mission ratée » à la fin d'un tour, sur une mission pourtant lue : ses
+ * marques abîmées, ou un groupe ouvert à l'id hors forme (échappé en JSON et borné) ; null quand rien de tel. La décision
+ * (`autoDecision`) et l'entrée du journal passent par elle. Une marque qui attend son démarrage retient la seconde.
+ */
+export const unreadableCause = (run: Run, review: SecurityReview = 'on'): string | null => {
+  const read = readMarks(run)
+  if (read.isDamaged) return 'marques de l’auto abîmées'
+  if (read.marks.some(m => m.startedAt === undefined)) return null
+  const group = unsafeOpenGroup(run, review)
+  return group === undefined ? null : `id de groupe hors forme : ${clip(asciiJson(group.id), UNSAFE_ID_SHOWN)}`
 }
 
 /**
@@ -5617,11 +5710,9 @@ export type AutoDecision = ({ kind: 'send'; action: AutoAction } | { kind: 'stop
  * de marques abîmée : la pause « lecture de la mission ratée », rien ne part.
  */
 export const autoDecision = (run: Run, opts: SuggestOpts, inFlight: boolean, outside?: ReadonlyMap<string, readonly OutsideHold[]>): AutoDecision => {
-  const read = readMarks(run)
-  if (read.isDamaged) return { kind: 'stop', why: AUTO_STOPS.unreadable, relaunch: [] }
-  if (read.marks.some(m => m.startedAt === undefined)) return { kind: 'none', relaunch: [] }
   const review = opts.security ?? 'on'
-  if (hasUnsafeOpenGroup(run, review)) return { kind: 'stop', why: AUTO_STOPS.unreadable, relaunch: [] }
+  if (unreadableCause(run, review) !== null) return { kind: 'stop', why: AUTO_STOPS.unreadable, relaunch: [] }
+  if (readMarks(run).marks.some(m => m.startedAt === undefined)) return { kind: 'none', relaunch: [] }
   const grouped = autoGroupActionOf(run, outside, review)
   if (grouped.action) return { kind: 'send', action: grouped.action, relaunch: grouped.relaunch }
   // Une retenue entre missions : seule la branche retenue attend, sans pause ; elle repart quand la retenue tombe.
@@ -5756,7 +5847,7 @@ export const deferredWaveDue = (run: Run, d: DeferredWave, outside?: ReadonlyMap
     groups: (run.groups ?? []).map(g => (d.groups.includes(g.id) ? withoutLink(g) : g)),
   }
   // Les gardes que `autoDecision` pose avant la décision des groupes : une autre marque en attente, un groupe ouvert hors forme.
-  if (readMarks(before).isDamaged || readMarks(before).marks.some(m => m.startedAt === undefined) || hasUnsafeOpenGroup(before, review)) return false
+  if (readMarks(before).marks.some(m => m.startedAt === undefined) || unreadableCause(before, review) !== null) return false
   const action = autoGroupActionOf(before, outside, review).action
   return action?.kind === 'groups' && action.groups.length === d.groups.length && d.groups.every(id => action.groups.includes(id))
 }
@@ -5944,36 +6035,96 @@ const latestOf = <K extends 'onAt' | 'offAt'>(key: K, ...autos: (RunAuto | undef
  * récent des deux, avec son auteur et sa raison. Une copie abîmée (une date illisible) éteint l'auto
  * fusionné : on ne sait pas quand elle l'a coupé, peut-être après un second clic de l'autre copie. La
  * coupure prend la date du dernier allumage ; l'état écrit ensuite est propre, et le clic suivant
- * rallume.
+ * rallume. `damage` : ce qui est abîmé, quand l'arrêt retenu vient de là.
  */
-const mergeAuto = (ours: unknown, theirs: unknown): RunAuto | undefined => {
+const mergeAuto = (ours: unknown, theirs: unknown): { auto?: RunAuto; damage?: string } => {
   const a = readAuto(ours)
   const b = readAuto(theirs)
-  if (!a.auto && !b.auto && !a.isDamaged && !b.isDamaged) return undefined
+  if (!a.auto && !b.auto && !a.isDamaged && !b.isDamaged) return {}
   const on = latestOf('onAt', a.auto, b.auto)
   const off = latestOf('offAt', a.auto, b.auto)
   const merged: RunAuto = {
     ...(on ? { onAt: on.onAt!, ...(on.onBy !== undefined ? { onBy: on.onBy } : {}), ...(on.onWhy !== undefined ? { onWhy: on.onWhy } : {}) } : {}),
     ...(off ? { offAt: off.offAt!, ...(off.offWhy !== undefined ? { offWhy: off.offWhy } : {}) } : {}),
   }
+  // L'arrêt retenu est celui d'une copie au « éteint à » hors forme, ou celui que la fusion pose juste après.
+  let damage = [a, b].find(x => off !== undefined && x.auto === off && x.isOffDamaged === true)?.damage
   if ((a.isDamaged || b.isDamaged) && isAutoOnIn(merged)) {
     merged.offAt = merged.onAt
     merged.offWhy = AUTO_STOPS.unreadable
+    damage = a.damage ?? b.damage
   }
-  return Object.keys(merged).length > 0 ? merged : undefined
+  return Object.keys(merged).length > 0 ? { auto: merged, ...(damage !== undefined ? { damage } : {}) } : {}
 }
 
 /**
  * La mission gardée par la fusion de deux copies reçoit l'état auto fusionné des deux (`mergeAuto`) ;
- * rendu tel quel quand rien ne change, pour que la relecture ne croie pas à un changement.
+ * rendu tel quel quand rien ne change, pour que la relecture ne croie pas à un changement. Un arrêt venu d'un état
+ * abîmé s'écrit au journal, daté de « éteint à » : deux discussions qui fusionnent les mêmes copies écrivent la même entrée.
  */
 const keepAuto = (kept: Run, other: Run | undefined): Run => {
   if (kept.auto === undefined && other?.auto === undefined) return kept
-  const merged = mergeAuto(kept.auto, other?.auto)
+  const { auto: merged, damage } = mergeAuto(kept.auto, other?.auto)
   // Rien de lisible (deux états abîmés) : l'état présent reste tel quel, jamais retiré. Il se lit
   // éteint, et la mission reste « a été en auto », pour que ses choix ne soient pas coupés à 30.
   if (merged === undefined) return kept.auto !== undefined ? kept : { ...kept, auto: other!.auto }
-  return JSON.stringify(merged) === JSON.stringify(kept.auto) ? kept : { ...kept, auto: merged }
+  if (JSON.stringify(merged) === JSON.stringify(kept.auto)) return kept
+  return withDamageEntry({ ...kept, auto: merged }, damage)
+}
+
+/**
+ * La mission avec l'entrée du journal d'une pause venue d'un état auto abîmé (`damage`), datée de « éteint à » ou de `at` ;
+ * telle quelle sans elle. La date ne suit pas l'heure de la lecture : le fichier abîmé relu écrit la même entrée, sauf une
+ * dernière activité future elle aussi, que chaque relecture ramène plus tard : la fusion n'en garde alors qu'une (`keepAutoOffs`).
+ */
+const withDamageEntry = (run: Run, damage: string | undefined, at = run.auto?.offAt): Run => {
+  if (damage === undefined || at === undefined || !Array.isArray(run.log)) return run
+  const entry: LogEntry = { at, glyph: '⚡', text: autoOffText(stopLabel(AUTO_STOPS.unreadable), damage), tone: 'info' }
+  return { ...run, log: withAutoOffs(run.log, [entry]) }
+}
+
+/** Avant d'écrire un état auto propre à la place d'un « éteint à » hors forme (un clic, une coupure) : la cause de la pause qu'il valait va au journal. */
+const noteOffDamage = (run: Run): void => {
+  const { auto, isOffDamaged, damage } = readAuto(run.auto)
+  if (isOffDamaged === true && auto !== undefined) run.log = withDamageEntry({ ...run, auto }, damage).log
+}
+
+/**
+ * Le journal de la mission gardée par la fusion de deux copies reçoit les entrées « Mode auto éteint » que seule l'autre
+ * porte : une lecture ratée éteint l'auto sans rendre sa copie plus récente (`stopAutoUnread`), et la cause se perdrait
+ * avec elle. Ses entrées ordinaires restent celles de la copie gardée. Une entrée datée après tout ce que disent les deux
+ * copies (leur dernier changement, leur auto), ramenées à maintenant à la lecture, n'est pas reprise : elle resterait en
+ * tête pour toujours. Une pause « lecture de la mission ratée » n'y a qu'une entrée : chaque discussion ouverte éteint sa
+ * copie à sa propre heure, et chaque relecture ratée recommence d'une copie encore allumée ; une entrée de la même pause
+ * (aucun allumage entre les deux, prouvé par le journal de la copie la plus récente) que celle, avec sa cause, que le
+ * journal porte déjà n'est pas reprise ; entre plusieurs de l'autre copie, la première en date reste, celle qui a éteint
+ * l'auto. Rendue telle quelle quand rien ne change.
+ */
+const keepAutoOffs = (kept: Run, other: Run | undefined): Run => {
+  if (!Array.isArray(kept.log)) return kept
+  const theirs: LogEntry[] = Array.isArray(other?.log) ? other.log : []
+  const autos = [autoOf(kept), ...(other ? [autoOf(other)] : [])]
+  const seenUntil = maxOf([kept.updatedAt, other?.updatedAt, ...autos.flatMap(a => [a?.onAt, a?.offAt])].filter(isTime), 0)
+  const logs = [kept.log, theirs]
+  const changedAt = (run: Run | undefined): number => (isTime(run?.updatedAt) ? run.updatedAt : -1)
+  const witnesses = [...(changedAt(kept) >= changedAt(other) ? [kept.log] : []), ...(other && changedAt(other) >= changedAt(kept) ? [theirs] : [])]
+  const isSamePause = (a: LogEntry, b: LogEntry): boolean => {
+    const [from, to] = a.at <= b.at ? [a.at, b.at] : [b.at, a.at]
+    // Le même état abîmé relu : son « allumé à », ramené à l'heure de chaque lecture, ne dit aucun allumage.
+    const isSameDamage = a.text === b.text && a.text.startsWith(DAMAGE_HEAD)
+    return (isSameDamage || !autos.some(x => x?.onAt !== undefined && x.onAt > from && x.onAt <= to)) && isUnlitBetween(logs, witnesses, from, to)
+  }
+  // Une entrée future du journal gardé (horloge en avance) ne vaut pour aucune pause d'avant elle.
+  const named = kept.log.filter(e => isAutoOffEntry(e) && e.at <= seenUntil && e.text.startsWith(UNREAD_HEAD))
+  const more: LogEntry[] = []
+  for (const e of [...theirs].reverse()) {
+    if (!isAutoOffEntry(e) || e.at > seenUntil) continue
+    if (e.text.startsWith(autoOffText(stopLabel(AUTO_STOPS.unreadable))) && named.some(k => isSamePause(k, e))) continue
+    if (e.text.startsWith(UNREAD_HEAD)) named.push(e)
+    more.unshift(e)
+  }
+  const entries = withAutoOffs(kept.log, more)
+  return entries === kept.log ? kept : { ...kept, log: entries }
 }
 
 /**
@@ -6046,7 +6197,41 @@ const keepLotReview = (kept: Run, other: Run | undefined): Run => {
  */
 const keepRun = (kept: Run, other: Run | undefined, own: readonly OwnTraces[] = [], isKeptLocal = true): Run => {
   const mine = own.find(o => o.runId === kept.id)
-  return keepExternals(keepLaunch(keepInstructed(keepForced(keepAutoSent(keepDecided(keepWaiting(keepAuto(keepLotReview(keepReportMark(keepManagerReports(keepReopened(keepSendNames(keepClosings(keepSessions(kept, other), other), other), other), other), other), other), other), other, mine?.answered, isKeptLocal), other), other, mine?.resent), other), other), other), other)
+  return keepShortNumber(keepExternals(keepLaunch(keepInstructed(keepForced(keepAutoSent(keepDecided(keepWaiting(keepAuto(keepAutoOffs(keepLotReview(keepReportMark(keepManagerReports(keepReopened(keepSendNames(keepClosings(keepSessions(kept, other), other), other), other), other), other), other), other), other), other, mine?.answered, isKeptLocal), other), other, mine?.resent), other), other), other), other), other)
+}
+
+/**
+ * La fusion du numéro court noté (`Run.shortNumber`) : un numéro en forme d'une seule copie se garde ; de deux, celui
+ * dont la note est la plus ancienne, et à dates égales le plus petit, dans les deux ordres. Les deux notes se jugent
+ * sur le début de la copie gardée, celui que les lecteurs reliront, ou, s'il ne se lit pas, sur celui de l'autre : la
+ * note de la copie gardée que ce début écarte tombe alors, sinon elle se relirait dans un ordre et pas dans l'autre.
+ */
+const keepShortNumber = (kept: Run, other: Run | undefined): Run => {
+  const startedAt = isTime(kept.startedAt) ? kept.startedAt : other?.startedAt
+  const ours = soundShortNumber(kept.shortNumber, startedAt)
+  const theirs = soundShortNumber(other?.shortNumber, startedAt)
+  if (!theirs) {
+    if (ours || shortNumberOf(kept) === undefined) return kept
+    const { shortNumber: _early, ...rest } = kept
+    return rest
+  }
+  if (ours && (ours.at < theirs.at || (ours.at === theirs.at && ours.n <= theirs.n))) return kept
+  return { ...kept, shortNumber: theirs }
+}
+
+/**
+ * Le numéro court de la mission, noté par la discussion qui la porte, d'après la table qu'elle vient de relire (`got`,
+ * absent quand elle ne l'a pas lue) : une fois, tant qu'aucune note en forme n'est gardée. Le même board quand il n'y a
+ * rien à noter : un worker, une mission tenue ailleurs, une table qui n'est pas lue ou qui ne la connaît pas, une
+ * horloge revenue avant le début de la mission (la note se lirait comme absente). La date d'activité ne change pas :
+ * la note se fusionne à part (`keepShortNumber`) et ne fait gagner aucune copie.
+ */
+export const noteShortNumber = (board: Board, got: NumberRead | undefined, now: number): Board => {
+  const run = activeRun(board)
+  if (!got || !run || board.delegate || run.owner === undefined || run.owner !== board.session || shortNumberOf(run) !== undefined) return board
+  const n = numberToNote(got, run.id)
+  const shortNumber = n === undefined ? undefined : soundShortNumber({ n, at: now }, run.startedAt)
+  return shortNumber ? { ...board, runs: board.runs.map(r => (r === run ? { ...r, shortNumber } : r)) } : board
 }
 
 /**
@@ -7046,11 +7231,11 @@ const isHeldElsewhere = (other: Run, local: Board): boolean => {
 
 /**
  * La dernière activité d'une mission archivée avant son archivage : la ligne de journal la plus récente d'avant sa date
- * d'archivage, sinon sa clôture, sinon son début.
+ * d'archivage (hors arrêts de l'auto, `workedAt`), sinon sa clôture, sinon son début.
  */
 const activityBeforeArchive = (run: Run): number => {
   const at = run.archivedAt ?? Infinity
-  const logged = run.log.filter(l => isTime(l.at) && l.at < at).map(l => l.at)
+  const logged = workedAt(run).filter(l => l < at)
   return logged.length > 0 ? maxOf(logged) : isTime(run.finishedAt) && run.finishedAt < at ? run.finishedAt : run.startedAt
 }
 
@@ -7379,26 +7564,27 @@ export const autoReportWaitsNote = (labels: readonly string[]): string =>
 
 /**
  * Ce que `reportFacts` lit et que l'appel de l'outil ne porte pas : les spécialistes en échec, le fichier des choix
- * déclarés et le relais tel que les faits le lisent (`factsRelayOf`), relevés par la discussion avant l'appel.
+ * déclarés, le relais tel que les faits le lisent (`factsRelayOf`) et le réglage des rôles, relevés par la discussion avant l'appel.
  */
-export type ReportFactsInput = { failedAgents: number; decidedFile: string | null; relay: Relay | null }
+export type ReportFactsInput = { failedAgents: number; decidedFile: string | null; relay: Relay | null; roles?: RoleSettings }
 
 /**
  * Le bloc des faits du compte rendu, tel que le donnent la consigne du skill (`coachingNote`) et la réponse à
  * `{"step": "facts"}` pendant la phase du compte rendu (après une compaction, le manager le redemande ainsi) :
  * écrit une fois, pour que les deux soient identiques.
  */
-export const reportFactsBlock = (run: Run, failedAgents = 0, decidedFile: string | null = null, review: SecurityReview = 'on', relay?: Relay | null): string[] => [
+export const reportFactsBlock = (run: Run, failedAgents = 0, decidedFile: string | null = null, review: SecurityReview = 'on', relay?: Relay | null, roles: RoleSettings = DEFAULT_ROLES): string[] => [
   '- What the dashboard knows about this mission (start from it, then check and complete it with git and the tracker):',
-  ...reportFacts(run, failedAgents, decidedFile, review, relay).map(l => `  ${l}`),
+  ...reportFacts(run, failedAgents, decidedFile, review, relay, roles).map(l => `  ${l}`),
 ]
 
 /**
  * Ce que le tableau de bord sait de la mission, donné à Claude quand le compte rendu se charge :
  * il part de ces faits et les complète par git et le tracker. `relay` : le relais de la mission, pour les totaux de
- * revue de chaque groupe (`null` : illisible ; absent : les faits sans ces totaux). Rien n'est écrit.
+ * revue de chaque groupe (`null` : illisible ; absent : les faits sans ces totaux). `roles` : l'effort des
+ * tickets de jugement et de design, au réglage du moment. Rien n'est écrit.
  */
-export const reportFacts = (run: Run, failedAgents = 0, decidedFile: string | null = null, review: SecurityReview = 'on', relay?: Relay | null): string[] => {
+export const reportFacts = (run: Run, failedAgents = 0, decidedFile: string | null = null, review: SecurityReview = 'on', relay?: Relay | null, roles: RoleSettings = DEFAULT_ROLES): string[] => {
   const lines = [`- Run ${JSON.stringify(shownInNote(run.title))}, started ${isoMinute(run.startedAt)} UTC (use it for git log --since).`, missionDiscussionsLine(run)]
   const ticket = (t: Ticket) =>
     `${shownInNote(t.name)} [${shownInNote(t.id)}]: ${shownInNote(t.status)}${t.why ? ` (waits for: ${shownInNote(t.why)})` : ''}${ticketDuration(t)}`
@@ -7429,17 +7615,20 @@ export const reportFacts = (run: Run, failedAgents = 0, decidedFile: string | nu
     lines.push(`- Blocking question still open (say it first in « En bref », and ask it again in « À toi »): ${shownInNote(q.id)} (${blocks(q)}): ${shownInNote(q.text) || '(no text)'}.`)
   for (const s of stoppedClosings(run))
     lines.push(`- Closing stopped (that worker is not closed: say it first in « En bref », never write that everything is closed): ${s.who}${s.why ? ` (reason noted: ${clip(shownInNote(s.why), 200)})` : ' (no reason noted)'}.`)
-  // Les tickets de jugement (traités en xhigh le temps du ticket, ou sur Fable 5.2 high quand leur groupe est parti
-  // par « ↗ Fable ») et leurs groupes : le rapport donne le coût du groupe, jamais d'un ticket seul (le mod ne le
-  // chiffre pas). Rien quand la mission n'en a aucun.
-  const judged = run.tickets.filter(t => isJudgmentTicket(t))
-  if (judged.length > 0) {
+  // Les tickets de jugement (traités à l'effort de leur rôle le temps du ticket, ou sur Fable quand leur groupe est parti
+  // par « ↗ Fable » ou par un rôle réglé sur Fable) et leurs groupes : le rapport donne le coût du groupe, jamais d'un ticket seul (le mod ne le
+  // chiffre pas). Les tickets de design se nomment de même, sans coût. Rien quand la mission n'en a aucun.
+  const flagged = (tickets: readonly Ticket[], flag: 'Jugement' | 'Design', role: 'ticket-jugement' | 'ticket-design'): string => {
     const where = (t: Ticket) => {
       const g = groups.find(x => groupTicketIds(run, x).some(id => sameTicket(id, t.id)))
       return g ? `group ${shownGroupId(g.id)}` : groups.length === 0 ? 'the lot, no groups' : 'no group'
     }
-    lines.push(`- Judgement tickets (« Jugement : oui »: run in xhigh while in progress, or on Fable 5.2 high when their group was launched by « ↗ Fable »): ${judged.map(t => `${shownInNote(t.name)} [${shownInNote(t.id)}] (${where(t)})`).join('; ')}. Name them in the report with the path and the cost of their groups (the cost of a group, never of a ticket alone), as the report instructions say.`)
+    return `(« ${flag} : oui »: run in ${roles[role].value.effort} at least while in progress, by the setting of the moment, or on Fable when their group was launched by « ↗ Fable » or by a worker role the user set to Fable): ${tickets.map(t => `${shownInNote(t.name)} [${shownInNote(t.id)}] (${where(t)})`).join('; ')}`
   }
+  const judged = run.tickets.filter(t => isJudgmentTicket(t))
+  if (judged.length > 0) lines.push(`- Judgement tickets ${flagged(judged, 'Jugement', 'ticket-jugement')}. Name them in the report with the path and the cost of their groups (the cost of a group, never of a ticket alone), as the report instructions say.`)
+  const designed = run.tickets.filter(t => isDesignTicket(t))
+  if (designed.length > 0) lines.push(`- Design tickets ${flagged(designed, 'Design', 'ticket-design')}. Name them in the report next to the judgement tickets, with the path of their groups, as the report instructions say.`)
   if (groups.length === 0 && run.tickets.length > 0) {
     // Le lot sans groupes se dit comme un groupe : relu, dispensé, ou à relire, puis sa sécurité.
     const isDone = isAllDone(run, run.tickets.map(t => t.id))
@@ -8059,7 +8248,8 @@ const KEEPS_NAME = ' · this discussion keeps its name'
  * quitté le board, mais la marque de la discussion reste, plus bas), ce n'est pas un worker, et aucun worker n'a été demandé par cette
  * mission : son brief nomme la discussion ; et la discussion n'a pas déjà été nommée par flow-board
  * (`isNamed` : sa marque, `named-mark.ts`, lue par le mod ; présente, illisible ou hors forme, elle garde
- * son nom). Le titre attend alors le moteur (`fx.discussionTitle`) ; rend la ligne qui le dit à Claude.
+ * son nom). Le titre attend alors le moteur (`fx.discussionTitle`), avec le numéro court devant lui quand la mission
+ * l'a déjà noté (`fx.discussionNumber`) ; rend la ligne qui le dit à Claude.
  */
 const nameDiscussion = (board: Board, run: Run, fx: Effects, isNamed: boolean): string => {
   const session = board.session
@@ -8071,19 +8261,24 @@ const nameDiscussion = (board: Board, run: Run, fx: Effects, isNamed: boolean): 
     !board.runs.some(r => r.id !== run.id && r.bornIn === session) &&
     !hasLaunchedLinked(run)
   if (!isHere) return KEEPS_NAME
+  const n = shortNumberOf(run)
   fx.discussionTitle = run.title
-  return namingLine(run.title)
+  if (n !== undefined) fx.discussionNumber = n
+  return namingLine(run.title, n)
 }
 
-/** La ligne qui demande à Claude de nommer la discussion `title`. */
-const namingLine = (title: string): string =>
-  ` · name this discussion ${JSON.stringify(title)}: if you have a tool that renames it (in the app: set_session_title), call it now with this title; otherwise the dashboard renames it itself (/rename at the end of this turn when the session has it, else at the user's next message)`
+/** La ligne qui demande à Claude de nommer la discussion `title`, le numéro court devant quand il est donné. */
+const namingLine = (title: string, n?: number): string =>
+  ` · name this discussion ${JSON.stringify(numberHead(n) + title)}: if you have a tool that renames it (in the app: set_session_title), call it now with this title; otherwise the dashboard renames it itself (/rename at the end of this turn when the session has it, else at the user's next message)`
 
 /**
- * La réponse d'un appel dont le nom décidé (`title`) a été refusé au moment de l'écrire (une marque posée entre-temps,
- * une lecture ratée) : la ligne qui demandait de nommer la discussion devient « this discussion keeps its name ».
+ * La réponse d'un appel dont le nom décidé (`fx`) n'a pas été posé tel quel : refusé au moment de l'écrire (`refused` :
+ * une marque posée entre-temps, une lecture ratée), la ligne qui demandait de nommer la discussion devient « this
+ * discussion keeps its name » ; sans son numéro (`unnumbered` : la clé « numéro déjà mis » ne s'est pas posée), elle
+ * demande le titre seul.
  */
-export const keepNameText = (text: string, title: string): string => text.split(namingLine(title)).join(KEEPS_NAME)
+export const settledNameText = (text: string, fx: Effects, issue: 'refused' | 'unnumbered'): string =>
+  fx.discussionTitle === undefined ? text : text.split(namingLine(fx.discussionTitle, fx.discussionNumber)).join(issue === 'refused' ? KEEPS_NAME : namingLine(fx.discussionTitle))
 
 /**
  * Renomme une mission, titre automatique ou posé compris (`/flow rename <titre>`). Le titre reste
@@ -8151,7 +8346,7 @@ export const EMPTY_SYNC: SyncState = {
   remoteKey: null,
   askedFor: null,
   checkedAt: null,
-  hasRemote: null,
+  remote: 'unread',
   isGitHub: null,
 }
 

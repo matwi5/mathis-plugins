@@ -228,7 +228,7 @@ test('l’id du fichier se rapproche de celui du lot : « 31 », « 031 » et «
 // ─── Chez le manager : la pastille du bandeau lit le statut relayé ───
 
 const PLUGIN = 'flow-board'
-const bandAt = { component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} } } as const
+const bandAt = { component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} } } as const
 const PANE = { component: 'Pane', requestId: 'flow-board', props: { title: 'Mission', isFocused: false, bodyColumns: 110, placement: 'dock', scroll: { offset: 0, bodyRows: 140 }, view: {} } } as const
 
 for (const [path, pill] of [['set', '↗C.1/1'], ['todo', '↗C.0/1']] as const) {

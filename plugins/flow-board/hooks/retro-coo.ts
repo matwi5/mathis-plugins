@@ -8,7 +8,7 @@ import type { FlowItem, Run } from '../types'
 import { clip } from './basics.ts'
 import { isSessionId, missionSessionId, neutralInPrompt, neutralLine } from './closing.ts'
 import type { CoordEntry, CoordRetro } from './coordination.ts'
-import { CARD_GOAL_MAX, CLOCK_SKEW_MS, cardLine, LAUNCH_TTL_MS, RETRO_ADVICE_LEAD, RETRO_START, hasRetro, isFolderName, isRecordStale, launchFirstLine, runOfCard, runOfLaunch, soundRunLaunch, type LaunchCard, type LaunchRecord } from './launch.ts'
+import { CARD_GOAL_MAX, CLOCK_SKEW_MS, cardLine, LAUNCH_TTL_MS, RETRO_ADVICE_LEAD, RETRO_PISTES_EFFORT, RETRO_PISTES_WHY, RETRO_START, hasRetro, isFolderName, isRecordStale, launchFirstLine, runOfCard, runOfLaunch, soundRunLaunch, type LaunchCard, type LaunchEffort, type LaunchRecord } from './launch.ts'
 import { linkedSessionsOf } from './link.ts'
 import { isDeliveryOver, isReportShipped } from './model.ts'
 import { printOf } from './oppositions.ts'
@@ -69,8 +69,8 @@ export const retroReason = (run: Run, report: string | null): string | null => {
   return why.length > 0 ? why.join(', ') : null
 }
 
-/** La carte « ▶ Rétro de « M » » d'une mission close (livrée ou non) : départ rétro, auto recommandé, effort high, objectif écrit par le mod. */
-export const retroCard = (run: Run, report: string | null, now: number): LaunchCard => {
+/** La carte « ▶ Rétro de « M » » d'une mission close (livrée ou non) : départ rétro, auto recommandé, effort du rôle « Worker de rétro ou de pistes » (`effort`), objectif écrit par le mod. */
+export const retroCard = (run: Run, report: string | null, now: number, effort: LaunchEffort = RETRO_PISTES_EFFORT): LaunchCard => {
   const reason = retroReason(run, report)
   return {
     id: retroCardId(run.id),
@@ -81,8 +81,8 @@ export const retroCard = (run: Run, report: string | null, now: number): LaunchC
     alts: [],
     mode: 'auto',
     modeWhy: 'tu coches ses pistes chez le COO, puis elle continue seule',
-    effort: 'high',
-    effortWhy: 'un jugement sur un existant ; xhigh se choisit à la main',
+    effort,
+    effortWhy: RETRO_PISTES_WHY,
     folder: retroFolder(run),
     at: now,
     // Aplati et coupé comme à la relecture (`cardLine`) : un titre neutralisé qui garde deux blancs à la suite ne change pas à la première réécriture.

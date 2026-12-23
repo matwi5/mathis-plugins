@@ -17,22 +17,26 @@ import { isGroupId, isNotedWorktree, isSafeId, sendNumber, workerTitle } from '.
 import { breaksLine } from './compaction.ts'
 import { isAwaitingSession } from './link.ts'
 import { isTime } from './basics.ts'
+import type { RoleEffort, RoleModel } from './roles.ts'
 
-/** Le modèle de lancement d'un groupe, par son alias de `claude --bg --model`. */
-export type LaunchModel = 'opus' | 'sonnet'
+/** Le modèle de lancement d'un groupe, par son alias de `claude --bg --model` : un de ceux d'un rôle, jamais Fable. */
+export type LaunchModel = Exclude<RoleModel, 'fable'>
 
-/** L'effort de lancement d'un groupe : calculé (`medium`, `high`) ou imposé par un bouton (`xhigh`). */
-export type LaunchEffort = 'medium' | 'high' | 'xhigh'
+/** L'effort de lancement d'un groupe : celui de son rôle de lancement. */
+export type LaunchEffort = RoleEffort
 
-/** Le modèle et l'effort de lancement d'un groupe (`groupLaunchSetting` d'effort.ts). */
-export type LaunchSetting = { model: LaunchModel; effort: LaunchEffort }
+/**
+ * Le modèle et l'effort de lancement d'un groupe (`groupLaunchSetting` d'effort.ts). `conception` : l'effort auquel
+ * `--conception` peut relever la session quand il reste un choix de conception au groupe, ou null quand rien n'est à relever.
+ */
+export type LaunchSetting = { model: LaunchModel; effort: LaunchEffort; conception: LaunchEffort | null }
 
 /** Une fiche de lancement, telle qu'elle s'écrit en JSON ; `worktree` absent dans un dossier sans git. */
-export type LaunchCard = { mission: string; group: string; at: number; seq: number; title: string; worktree?: string; model: LaunchModel; effort: LaunchEffort }
+export type LaunchCard = { mission: string; group: string; at: number; seq: number; title: string; worktree?: string; model: LaunchModel; effort: LaunchEffort; conception: LaunchEffort | null }
 
 /** Les modèles et les efforts qu'une fiche peut porter : les listes fermées que le script relit. */
-export const LAUNCH_MODELS: readonly LaunchModel[] = ['opus', 'sonnet']
-export const LAUNCH_EFFORTS: readonly LaunchEffort[] = ['medium', 'high', 'xhigh']
+export const LAUNCH_MODELS: readonly LaunchModel[] = ['opus', 'sonnet', 'haiku']
+export const LAUNCH_EFFORTS: readonly LaunchEffort[] = ['low', 'medium', 'high', 'xhigh']
 
 /** Le titre le plus long qu'une fiche peut porter, en signes. */
 export const WORKER_TITLE_MAX = 200
@@ -86,7 +90,7 @@ export const pendingSend = (run: Run, groupId: unknown): PendingSend | null => {
 /**
  * La fiche de lancement de l'envoi en attente d'un groupe, ou null quand elle ne peut pas s'écrire : pas d'envoi
  * noté en forme (`pendingSend`), un id de mission hors forme, dans un dépôt aucun nom de worktree noté, un titre
- * recomposé hors forme (`isWorkerTitle`), un modèle ou un effort hors de leur liste. `isRepo` faux (un dossier
+ * recomposé hors forme (`isWorkerTitle`), un modèle ou un effort (celui d'un choix de conception compris) hors de leur liste. `isRepo` faux (un dossier
  * sans git) : la fiche ne porte pas de worktree, la session reste dans le dossier.
  */
 export const launchCard = (run: Run, groupId: unknown, setting: LaunchSetting, isRepo: boolean): LaunchCard | null => {
@@ -96,7 +100,8 @@ export const launchCard = (run: Run, groupId: unknown, setting: LaunchSetting, i
   const title = workerTitle(run, groupId, send.seq, send.theme)
   if (!isWorkerTitle(title)) return null
   if (!LAUNCH_MODELS.includes(setting?.model) || !LAUNCH_EFFORTS.includes(setting?.effort)) return null
-  return { mission: run.id, group: groupId, at: send.at, seq: send.seq, title, ...(isRepo ? { worktree: send.worktree! } : {}), model: setting.model, effort: setting.effort }
+  if (setting.conception !== null && !LAUNCH_EFFORTS.includes(setting.conception)) return null
+  return { mission: run.id, group: groupId, at: send.at, seq: send.seq, title, ...(isRepo ? { worktree: send.worktree! } : {}), model: setting.model, effort: setting.effort, conception: setting.conception }
 }
 
 /** Le texte d'une fiche, tel qu'il s'écrit sur le disque. */

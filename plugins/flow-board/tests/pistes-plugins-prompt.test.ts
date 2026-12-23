@@ -4,7 +4,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { emptyWaitlist } from '../hooks/pistes.ts'
 import { PLUGIN_PROMPT_MAX, emptyPluginPistes, keepsPluginPistes, lastSentPluginPistes, markPluginSent, pendingPluginPistes, pluginPistesOf, pluginPistesPrompt, pluginProjectName, pluginPromptBatch, pluginPromptBlock, type PluginPiste, type PluginPistesFile } from '../hooks/pistes-plugins.ts'
-import { PANE, PLUGIN, TOOL, openCoo, seatOf, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seatOf, seedBoard, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
 import { findAny } from './page-coo.ts'
 import { storageMode } from './stockage.ts'
 
@@ -144,7 +144,7 @@ const cooWith = async ($: any, on: any, setup: (w: World) => void) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)
   w.ids.now = 'session-COO'
-  writeBoard(w, b => b)
+  seedBoard(w)
   w.files[`flow-board/pistes/${PROJECT}.json`] = JSON.stringify(emptyWaitlist(''))
   w.mem['coo-pistes:'] = emptyWaitlist('')
   setup(w)

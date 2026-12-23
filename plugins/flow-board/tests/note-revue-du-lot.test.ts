@@ -76,7 +76,7 @@ const review = async ($: any): Promise<string> => String((await $.skill.prompt({
 test('sans groupes, /code-review pendant l’Implémentation porte la note de revue du lot', async ($, on) => {
   await doneLot($, on)
   const text = await review($)
-  expect(text).toContain('This is the review of the lot (no groups: it is reviewed like a finished group): run it right here, as this skill (a fork of this discussion, at the effort of its level), never wrapped in a reviewer subagent when this discussion runs on Opus')
+  expect(text).toContain('This is the review of the lot (no groups: it is reviewed like a finished group): run it right here, as this skill (a fork of this discussion, at the effort of its level), with no reviewer subagent around it (if you who read this do not run on the opus family (the model your system prompt names)')
   expect(text).toContain("its exact command is /code-review high --fix <lot base>..HEAD consignes : <path> (high without --fix when a ticket of the lot is sensitive or did not say; <lot base>: the commit before the lot's first ticket; when launched without a target, review that range)")
   expect(text).toContain("Focus it on the interactions between the lot's tickets (each one had its own review), with the path of the file of declared choices and the reviewer brief")
   expect(text).toContain('It does not settle a conflict between the spec and an instruction')
@@ -172,7 +172,7 @@ test('en auto, avec des groupes, la consigne d’/implement garde le bloc des va
   await clock.advance(1000)
   const text = String((await $.skill.prompt({ skill: 'mattpocock-skills:implement', text: 'x' })).text)
   expect(text).toContain('Implementation in auto mode: flow-board itself sends, at the end of a turn, the request to launch the next wave of groups')
-  expect(text).toContain('never Fable; xhigh comes from the « Jugement » line of a ticket, which the session\'s mod applies while that ticket is in progress, so a group that carries one is launched at the effort of the rule too, with no effort question.')
+  expect(text).toContain('never Fable by your own choice: a group whose role the user set to Fable leaves on it without a question; the raised effort of a judgement task comes from the « Jugement » line of a ticket, which the session\'s mod applies while that ticket is in progress, so a group that carries one is launched at the effort of its line too, with no effort question.')
   expect(text).not.toContain('do not ask either effort question')
   expect(text).not.toContain('without groups: launch the lot review yourself')
 })

@@ -48,28 +48,32 @@ const PLAN = {
   ],
 }
 
+/** La mission d'une demande en attente : son titre, et son numéro court noté quand il est donné. */
+type Named = { title?: string; n?: unknown }
+const noted = (n: unknown) => (n === undefined ? {} : { shortNumber: { n, at: 1_001 } })
+
 /** Une mission dont les groupes A et B attendent leur session : le titre seul dit lequel. */
-const awaiting = (): Board => {
-  const run = { ...newRun('implement', 1_000, 'Boutique'), owner: 's' }
+const awaiting = ({ title = 'Boutique', n }: Named = {}): Board => {
+  const run = { ...newRun('implement', 1_000, title), owner: 's', ...noted(n) } as Run
   const board: Board = applyReport({ ...emptyBoard('', 'p'), session: 's', deleted: [], runs: [run], activeId: run.id }, PLAN, 2_000).board
   return startLinkedGroups(board, ['A', 'B'], 3_000)!.board
 }
 
 /** Le groupe auquel `linkGroupSession` rattache la session de ce titre, ou null. */
-const groupLinked = (title: string): string | null => {
-  const out = linkGroupSession(awaiting(), title, '9f3e21aa', 3_500)
+const groupLinked = (title: string, of: Named = {}): string | null => {
+  const out = linkGroupSession(awaiting(of), title, '9f3e21aa', 3_500)
   return out === null ? null : (activeRun(out.board)!.groups!.find(g => g.linked?.session === '9f3e21aa')?.id ?? null)
 }
 
 /** Une rétro dont les pistes attendent la session qui les traite. */
-const retro = (): Board => {
-  const run = { ...newRun('retro', 1_000, 'Rétrospective'), owner: 's' }
+const retro = ({ title = 'Rétrospective', n }: Named = {}): Board => {
+  const run = { ...newRun('retro', 1_000, title), owner: 's', ...noted(n) } as Run
   const board: Board = { ...emptyBoard('', 'p'), session: 's', deleted: [], runs: [run], activeId: run.id }
   return withItemsLink(applyReport(board, { items: [{ id: 'p1', label: 'Contrôles : tables', status: 'todo' }], step: 'present' }, 1_500).board, ['p1'], 2_000)
 }
 
 /** Vrai si `linkSession` prend la session de ce titre pour celle des éléments de la phase. */
-const itemsLinked = (title: string): boolean => linkSession(retro(), 'local_x', 2_100, title) !== null
+const itemsLinked = (title: string, of: Named = {}): boolean => linkSession(retro(of), 'local_x', 2_100, title) !== null
 
 const GROUPS = (): Run['groups'] => [
   { id: 'A', name: 'Synchro', tickets: ['a1'] },
@@ -78,9 +82,9 @@ const GROUPS = (): Run['groups'] => [
 const launch = (id: string, title: string): LinkedLaunch => ({ id, title, at: T0 + 10_000, via: 'bg' })
 const live = (key: string): LinkedSession => ({ key, title: '', how: 'none', state: 'working' })
 
-/** Les groupes que `offRequestLaunches` signale pour un lancement de ce titre, dans la mission `title`. */
-const signaled = (missionTitle: string, title: string): string[] =>
-  offRequestLaunches({ ...mission(missionTitle), groups: GROUPS() }, [launch('9f3e21aa', title)], [live('9f3e21aa')]).map(o => o.group)
+/** Les groupes que `offRequestLaunches` signale pour un lancement de ce titre, dans la mission `title` ; `n` : son numéro court noté. */
+const signaled = (missionTitle: string, title: string, n?: unknown): string[] =>
+  offRequestLaunches({ ...mission(missionTitle), groups: GROUPS(), ...(n === undefined ? {} : { shortNumber: { n, at: T0 + 1 } }) } as Run, [launch('9f3e21aa', title)], [live('9f3e21aa')]).map(o => o.group)
 
 /** Tout ce que la coupe du titre décide, pour comparer deux formes d'un même titre. */
 const verdict = (missionTitle: string, title: string) => ({
@@ -305,6 +309,122 @@ test('la lecture d’un ancien titre à « > », celui d’une session déjà la
   expect(ownPart('Foo · Bar > Groupe A · t')).toBe('Groupe A · t')
   expect(ownPart('Lot › Groupe B · x')).toBe(' Groupe B · x')
   expect(hasSeparator("Foo ' > Groupe A · t")).toBe(true)
+})
+
+// ─── La table des formes que reçoivent les trois lecteurs, un test par ligne ───────
+// Le numéro noté de la mission : une session n'est retenue par lui que si le début de son titre, ramené à ses lettres et
+// chiffres, vaut exactement « m » suivi de ce numéro ; aucune session signalée d'après le titre de la mission ne cesse
+// de l'être, et le signalement ne rattache rien.
+
+/** Ce que les trois lecteurs font d'un titre : la partie propre, le groupe et les éléments rattachés à une demande en attente. */
+const readers = (title: string, of: Named = {}) => ({ own: ownPart(title), group: groupLinked(title, of), items: itemsLinked(title, of) })
+
+/** Le rattachement ne lit que le rôle : ni le titre de la mission ni son numéro noté n'y changent rien. */
+const expectLinkedByRole = (of: Named, head: string): void => {
+  expect([of, head, readers(`${head} · Groupe A · x`, of)]).toEqual([of, head, { own: 'Groupe A · x', group: 'A', items: false }])
+  expect([of, head, readers(`${head} · Pistes · x`, of)]).toEqual([of, head, { own: 'Pistes · x', group: null, items: true }])
+}
+
+test('table des formes · titre absent ou vide : rattaché comme sans numéro, jamais signalé', () => {
+  for (const title of ['', '   ']) {
+    expect([title, readers(title).group, readers(title).items]).toEqual([title, null, true])
+    expect([title, signaled('Boutique', title), signaled('Boutique', title, 51)]).toEqual([title, [], []])
+  }
+  expect(signaled('Boutique', undefined as unknown as string, 51)).toEqual([])
+})
+
+test('table des formes · gabarit non rempli (« <id> ») : aucun groupe, jamais signalé', () => {
+  for (const title of ['M51 · Groupe <id> · <thème>', 'Boutique · Groupe <id> · <thème>']) {
+    expect([title, readers(title)]).toEqual([title, { own: 'Groupe <id> · <thème>', group: null, items: false }])
+    expect([title, signaled('Boutique', title), signaled('Boutique', title, 51)]).toEqual([title, [], []])
+  }
+})
+
+test('table des formes · ancienne forme à « > » : la partie propre lue, le début comparé au titre de la mission, avec ou sans numéro noté', () => {
+  const title = 'Boutique > Groupe A · Synchro'
+  expect(readers(title)).toEqual({ own: 'Groupe A · Synchro', group: 'A', items: false })
+  for (const n of [undefined, 51]) expect([n, signaled('Boutique', title, n), signaled('Atelier', title, n)]).toEqual([n, ['A'], []])
+})
+
+test('table des formes · titre de la mission coupé, puis « · » : la partie propre lue, le début comparé au titre de la mission, avec ou sans numéro noté', () => {
+  const title = 'Tickets lots, espace privé… · Groupe A · Synchro'
+  expect(readers(title)).toEqual({ own: 'Groupe A · Synchro', group: 'A', items: false })
+  for (const n of [undefined, 51]) expect([n, signaled('Tickets lots, espace privé et partagé', title, n), signaled('Atelier', title, n)]).toEqual([n, ['A'], []])
+})
+
+test('table des formes · forme à numéro, le numéro noté de la mission : rattachée comme la forme au titre, et signalée hors demande', () => {
+  for (const head of ['M51', 'Boutique']) expectLinkedByRole({ title: 'Boutique', n: 51 }, head)
+  for (const role of ['Groupe A · Synchro', 'Groupe A (envoi 2) · Synchro', 'Groupe A · Pistes · suite']) {
+    expect([role, readers(`M51 · ${role}`)]).toEqual([role, readers(`Boutique · ${role}`)])
+    expect([role, ownPart(`M51 · ${role}`), groupLinked(`M51 · ${role}`)]).toEqual([role, role, 'A'])
+    // Le signalement lit le rôle comme avant (un titre « (envoi 2) » n'y est pas lu) : la forme à numéro vaut celle au titre.
+    expect([role, signaled('Boutique', `M51 · ${role}`, 51)]).toEqual([role, signaled('Boutique', `Boutique · ${role}`, 51)])
+  }
+  for (const role of ['Groupe A · Synchro', 'Groupe A · Pistes · suite']) expect([role, signaled('Boutique', `M51 · ${role}`, 51)]).toEqual([role, ['A']])
+  expect(itemsLinked('M51 · Groupe A · Synchro')).toBe(false)
+  // Un bug n'est ni un groupe ni la session des éléments ; des pistes sont la session des éléments.
+  expect([readers('M51 · Bug · cache'), signaled('Boutique', 'M51 · Bug · cache', 51)]).toEqual([{ own: 'Bug · cache', group: null, items: false }, []])
+  expect([readers('M51 · Pistes · rétro'), signaled('Boutique', 'M51 · Pistes · rétro', 51)]).toEqual([{ own: 'Pistes · rétro', group: null, items: true }, []])
+  // Quel que soit le séparateur, et la casse : le début se ramène à ses lettres et chiffres.
+  for (const title of ['M51 > Groupe A · x', 'M51 › Groupe A · x', "M51 ' Groupe A · x", 'M51 Â· Groupe A Â· x', 'M51 â€º Groupe A Â· x', 'm51 · Groupe A · x']) expect([title, signaled('Boutique', title, 51)]).toEqual([title, ['A']])
+})
+
+test('table des formes · forme à numéro, un autre numéro : rattachée par la demande en attente seulement, écartée du signalement sauf par le titre de la mission', () => {
+  for (const head of ['M510', 'M5', 'M151', 'M051', 'M51 bis', '51', 'L51']) {
+    const title = `${head} · Groupe A · x`
+    expect([head, readers(title).group, signaled('Boutique', title, 51)]).toEqual([head, 'A', []])
+    expectLinkedByRole({ title: 'Boutique', n: 51 }, head)
+  }
+  // Un séparateur déformé ne rapproche pas un autre numéro.
+  for (const title of ['M510 Â· Groupe A Â· x', 'M5 â€º Groupe A · x', 'M51Â · Groupe A · x']) expect([title, signaled('Boutique', title, 51)]).toEqual([title, []])
+  // Le titre de la mission la retient déjà : le numéro ne resserre rien.
+  expect(signaled('M5 refonte', 'M5 · Groupe A · x', 51)).toEqual(['A'])
+  expect(signaled('M510', 'M510 · Groupe A · x', 51)).toEqual(['A'])
+})
+
+test('table des formes · forme à numéro, mission sans numéro noté en forme : rattachée par la demande en attente, écartée du signalement sauf par le titre de la mission', () => {
+  const title = 'M51 · Groupe A · x'
+  for (const n of [undefined, null, 0, '51', 51.5, 100_000]) {
+    expectLinkedByRole({ title: 'Boutique', n }, 'M51')
+    expect([n, signaled('Boutique', title, n)]).toEqual([n, []])
+  }
+  expect(signaled('M51 refonte', title)).toEqual(['A'])
+  // Un numéro hors forme ne se lit pas : le titre qui le porterait n'est pas retenu.
+  expect(signaled('Boutique', 'M0 · Groupe A · x', 0)).toEqual([])
+  expect(signaled('Boutique', 'Mundefined · Groupe A · x')).toEqual([])
+})
+
+test('table des formes · groupe en forme mais inconnu du plan : rien, avec ou sans numéro noté', () => {
+  for (const title of ['M51 · Groupe Z · x', 'Boutique · Groupe Z · x']) expect([title, groupLinked(title), signaled('Boutique', title), signaled('Boutique', title, 51)]).toEqual([title, null, [], []])
+})
+
+test('table des formes · mission archivée ou supprimée : le rattachement ne lit que la mission active, le signalement la mission donnée', () => {
+  const board = awaiting()
+  expect(linkGroupSession({ ...board, activeId: null }, 'M51 · Groupe A · x', '9f3e21aa', 3_500)).toBeNull()
+  expect(linkGroupSession({ ...board, runs: [], activeId: null }, 'M51 · Groupe A · x', '9f3e21aa', 3_500)).toBeNull()
+  expect(linkSession({ ...retro(), activeId: null }, 'local_x', 2_100, 'M51 · Pistes · x')).toBeNull()
+  const archived = { ...mission('Boutique'), groups: GROUPS(), shortNumber: { n: 51, at: T0 + 1 }, status: 'done', finishedAt: T0 + 2, archivedAt: T0 + 3 } as Run
+  expect(offRequestLaunches(archived, [launch('9f3e21aa', 'M51 · Groupe A · x')], [live('9f3e21aa')])).toEqual([{ group: 'A', launch: '9f3e21aa' }])
+})
+
+test('table des formes · mission titrée « M51 » ou « M51 refonte » : signalée par le numéro noté ou par son titre, l’un ou l’autre', () => {
+  for (const missionTitle of ['M51', 'M51 refonte'])
+    for (const n of [undefined, 51, 7]) {
+      for (const head of ['M51', missionTitle]) expectLinkedByRole({ title: missionTitle, n }, head)
+      expect([missionTitle, n, signaled(missionTitle, `${missionTitle} · Groupe A · x`, n), signaled(missionTitle, 'M51 · Groupe A · x', n)]).toEqual([missionTitle, n, ['A'], ['A']])
+    }
+  expect(signaled('M51 refonte', 'M7 · Groupe A · x', 7)).toEqual(['A'])
+  expect(signaled('M51 refonte', 'M7 · Groupe A · x')).toEqual([])
+})
+
+test('table des formes · mission dont le titre n’est qu’un rôle : la forme à numéro une fois numérotée, sinon comme avant', () => {
+  for (const title of ['Bug', 'Pistes']) for (const n of [undefined, 51]) expectLinkedByRole({ title, n }, 'M51')
+  expect(signaled('Bug', 'M51 · Groupe A · x', 51)).toEqual(['A'])
+  expect(signaled('Bug', 'M51 · Groupe A · x')).toEqual([])
+  for (const n of [undefined, 51]) expect([n, signaled('Bug', 'Bug > Groupe A · x', n), signaled('Bug', 'Groupe A · x', n)]).toEqual([n, ['A'], ['A']])
+  // Un titre de mission vide n'a que son numéro.
+  expect(signaled('', 'M51 · Groupe A · x', 51)).toEqual(['A'])
+  expect(signaled('', 'M51 · Groupe A · x')).toEqual([])
 })
 
 // ─── Les cas d'avant, rejoués avec la nouvelle forme ───────────────

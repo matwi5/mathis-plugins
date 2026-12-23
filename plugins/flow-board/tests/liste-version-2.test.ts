@@ -3,7 +3,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { parseCard, type LaunchCard } from '../hooks/launch.ts'
-import { PANE, PLUGIN, TOOL, openCoo, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seedBoard, settle, start, world, type World } from './monde-coordination.ts'
 import { allTexts } from './page-coo.ts'
 import { storageMode } from './stockage.ts'
 
@@ -53,7 +53,7 @@ const cooHere = async ($: any, on: any, text: string) => {
   const w = world(on)
   w.ids.now = 'session-COO'
   putText(w, text)
-  writeBoard(w, b => ({ ...b, runs: [] }))
+  seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   await settle(clock, 6)

@@ -318,5 +318,55 @@ class SlippedDocTest(unittest.TestCase):
         self.assertIn("bloc /** */ détaché retiré", said[0])
 
 
+class LiteralNewlineTest(unittest.TestCase):
+    """Un « \\n » littéral suivi d'un blanc dans une ligne `//` ajoutée d'un `.ts` ou `.tsx` (tests compris) : le
+    texte a sans doute été passé à `patch.py` en argument, et la ligne d'après est restée dans le commentaire."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.repo = Path(self.dir.name)
+        self.plugin = self.repo / "plugins" / "essai"
+        (self.plugin / "tests").mkdir(parents=True)
+        for args in (["init", "-q", "-b", "main"], ["config", "user.name", "essai"],
+                     ["config", "user.email", "essai@localhost"], ["config", "commit.gpgsign", "false"]):
+            subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
+        self.saved = check.REPO
+        check.REPO = self.repo
+
+    def tearDown(self):
+        check.REPO = self.saved
+        self.dir.cleanup()
+
+    def write(self, rel, text):
+        (self.plugin / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.plugin / rel).write_text(text, encoding="utf-8")
+
+    def commit(self):
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=self.repo, check=True)
+
+    def test_une_ligne_ajoutee_est_refusee_avec_le_fichier_la_ligne_et_la_cause(self):
+        self.write("tests/a.test.ts", "const a = 1\n")
+        self.commit()
+        self.write("tests/a.test.ts", "const a = 1\n// la carte reste\\n  assert.equal(a, 1)\n")
+        self.write("hooks/b.tsx", "  //  autre\\n\tx()\n")
+        problems = check.code_rules(self.plugin)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("essai/tests/a.test.ts:2", problems[1] if "a.test" in problems[1] else problems[0])
+        self.assertTrue(any("essai/hooks/b.tsx:1" in p for p in problems), problems)
+        self.assertTrue(all("patch.py" in p for p in problems), problems)
+
+    def test_une_ligne_deja_a_head_une_chaine_ou_un_autre_fichier_passent(self):
+        self.write("tests/a.test.ts", "// déjà là\\n  x\n")
+        self.commit()
+        self.write("tests/a.test.ts", "// déjà là\\n  x\n"
+                                     "const s = \"a\\n  b\"\n"
+                                     "const r = /\\n +x/\n"
+                                     "// seul en fin\\n\n"
+                                     "// \\nx collé\n")
+        self.write("hooks/c.mjs", "// mjs\\n  x\n")
+        self.assertEqual(check.code_rules(self.plugin), [])
+
+
 if __name__ == "__main__":
     unittest.main()

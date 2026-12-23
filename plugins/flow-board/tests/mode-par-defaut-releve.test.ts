@@ -12,7 +12,7 @@ import { cooStatement, statementText, type CooStatement } from '../hooks/coo.ts'
 import { defaultModeRecord, type DefaultModeState } from '../hooks/default-mode-setting.ts'
 import { defaultModePath } from '../hooks/default-mode-store.ts'
 import { emptyBoard } from '../hooks/model.ts'
-import { openCoo, start, world, writeBoard } from './monde-coordination.ts'
+import { openCoo, seedBoard, start, world } from './monde-coordination.ts'
 
 const NOW = 3_000_000
 const HEAD = "Default mission mode of this project (the user's setting, page « Réglages » of the Coordination view): "
@@ -24,7 +24,7 @@ const modeLine = (state?: DefaultModeState): string | undefined => lines(state).
 
 /** La ligne attendue par état : la table du ticket, puis la phrase de l'écrivain. */
 const EXPECTED: Record<DefaultModeState, string> = {
-  auto: 'auto. On a ready card written "auto", on a retro card and on a « Pistes de rétro » card, « Lancer en auto » comes first; a card you wrote "manual" keeps « Lancer en manuel » first; an xhigh card only has « Lancer en manuel ».',
+  auto: 'auto. On a ready card written "auto", on a retro card and on a « Pistes de rétro » card, « Lancer en auto » comes first; a card you wrote "manual" keeps « Lancer en manuel » first; an xhigh card you wrote only has « Lancer en manuel » (a retro card and a « Pistes de rétro » card keep both buttons).',
   manual: 'manual. « Lancer en manuel » comes first on every ready card, whatever its mode: never tell the user that a card puts auto first. Keep writing "auto" unless something calls for manual.',
   never: 'not chosen yet. Each ready card puts its own mode first.',
   'unread-form': 'UNREADABLE, so « Lancer en manuel » comes first on every ready card until it reads again; the page « Réglages » says so to the user.',
@@ -64,7 +64,7 @@ const opened = async ($: any, on: any, text?: string): Promise<string> => {
   on('env.get', (_$: unknown, e: { name: string }) => ({ value: e.name === 'HOME' ? '/h' : undefined }))
   w.ids.now = 'session-COO'
   if (text !== undefined) w.files[MODE_PATH] = text
-  writeBoard(w, b => b)
+  seedBoard(w)
   await start($)
   return openCoo($, clock)
 }

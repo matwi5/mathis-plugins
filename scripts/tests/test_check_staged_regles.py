@@ -314,32 +314,38 @@ class StagedCommentsTest(StagedRepo):
         self.assertNotIn("plugin_tests", self.ran())
         self.assertIn("commentaires seuls dans hooks/, suite du plugin sautée", out)
 
-    def test_miroir_une_ligne_de_code_lance_la_suite(self):
-        self.staged_after(HOOK, CODE.replace("Parcours", "Mission"))
-        self.assertIn("plugin_tests", self.ran())
+    # Attendus changés par le passage aux tests ciblés au commit : un miroir ne lance plus la suite entière
+    # (`plugin_tests`), mais le choix face à l'index ; sans fichier choisi, rien ne tourne et le hook le dit.
+    def assert_targeted(self, out):
+        self.assertNotIn("plugin_tests", self.ran())
+        self.assertNotIn("engine_subset", self.ran())
+        self.assertNotIn("commentaires seuls", out)
+        self.assertIn("→ plugins/flow-board : aucun test ciblé face à l'index", out)
 
-    def test_miroir_un_commentaire_et_un_test_lancent_la_suite(self):
+    def test_miroir_une_ligne_de_code_lance_les_tests_cibles(self):
+        self.assert_targeted(self.staged_after(HOOK, CODE.replace("Parcours", "Mission")))
+
+    def test_miroir_un_commentaire_et_un_test_lancent_les_tests_cibles(self):
         self.stage("plugins/flow-board/tests/a.test.ts", "// un test\n")
-        self.staged_after(HOOK, "// la règle (Q3), relue\n" + CODE.split("\n", 1)[1])
-        self.assertIn("plugin_tests", self.ran())
+        out = self.staged_after(HOOK, "// la règle (Q3), relue\n" + CODE.split("\n", 1)[1])
+        self.assertNotIn("plugin_tests", self.ran())
+        self.assertNotIn("commentaires seuls", out)
+        self.assertEqual([args[1] for name, args in self.calls if name == "engine_subset"], [{Path("tests/a.test.ts")}])
 
-    def test_miroir_un_commentaire_dans_un_module_neuf_lance_la_suite(self):
+    def test_miroir_un_commentaire_dans_un_module_neuf_lance_les_tests_cibles(self):
         self.stage("plugins/flow-board/hooks/neuf.ts", "// rien que du commentaire\n")
-        self.staged()
-        self.assertIn("plugin_tests", self.ran())
+        self.assert_targeted(self.staged())
 
-    def test_miroir_un_commentaire_dans_une_chaine_lance_la_suite(self):
+    def test_miroir_un_commentaire_dans_une_chaine_lance_les_tests_cibles(self):
         self.write(HOOK, CODE + "const s = '// avant'\n")
         git(self.repo, "add", ".")
         git(self.repo, "commit", "-q", "-m", "chaîne")
-        self.staged_after(HOOK, CODE + "const s = '// après'\n")
-        self.assertIn("plugin_tests", self.ran())
+        self.assert_targeted(self.staged_after(HOOK, CODE + "const s = '// après'\n"))
 
-    def test_miroir_un_commentaire_et_un_changement_de_mode_lancent_la_suite(self):
+    def test_miroir_un_commentaire_et_un_changement_de_mode_lancent_les_tests_cibles(self):
         self.stage(HOOK, "// la règle (Q3), relue\n" + CODE.split("\n", 1)[1])
         git(self.repo, "update-index", "--chmod=+x", HOOK)
-        self.staged()
-        self.assertIn("plugin_tests", self.ran())
+        self.assert_targeted(self.staged())
 
     def test_un_test_qui_epingle_le_commentaire_retire_tourne_seul(self):
         self.write(HOOK, self.LONG + CODE)

@@ -131,7 +131,7 @@ describe("session-tools", () => {
   };
 
   for (const surface of ["terminal", "desktop"] as const) {
-    test(`Réécrire : le brouillon réécrit par Opus low remplace le champ, sans envoi (${surface})`, async ($, on) => {
+    test(`Réécrire : le brouillon réécrit par Sonnet low remplace le champ, sans envoi (${surface})`, async ($, on) => {
       mock.clock(on, { now: 1_000_000 });
       on("session.start", ($, e) => ({ cwd: e.cwd }));
       engineDraws(on);
@@ -148,7 +148,7 @@ describe("session-tools", () => {
       await ui.press({ key: "rewrite" });
       expect(calls.requests).toHaveLength(1);
       const [request] = calls.requests;
-      expect(request.model).toBe("opus");
+      expect(request.model).toBe("sonnet");
       expect(request.effort).toBe("low");
       expect(request.maxTokens).toBe(4000);
       expect(request.system).toMatch(/^# Réécrire un brouillon de prompt/);
@@ -305,7 +305,7 @@ describe("session-tools", () => {
 
   // Au terminal seulement : l'app desktop n'a plus ce bouton.
   for (const surface of ["terminal"] as const) {
-    test(`Effort auto : Opus low choisit le niveau du brouillon, réglé par /effort (${surface})`, async ($, on) => {
+    test(`Effort auto : Sonnet low choisit le niveau du brouillon, réglé par /effort (${surface})`, async ($, on) => {
       mock.clock(on, { now: 1_000_000 });
       on("session.start", ($, e) => ({ cwd: e.cwd }));
       engineDraws(on);
@@ -317,7 +317,7 @@ describe("session-tools", () => {
 
       await ui.press({ key: "effort" });
       const [request] = calls.requests;
-      expect(request.model).toBe("opus");
+      expect(request.model).toBe("sonnet");
       expect(request.effort).toBe("low");
       expect(request.system).toMatch(/^# Choisir le niveau d'effort d'un brouillon/);
       expect(request.prompt).toBe("<brouillon>\ncorrige le bug de reconnexion en prod\n</brouillon>");
@@ -329,7 +329,7 @@ describe("session-tools", () => {
     });
   }
 
-  test("l'option model choisit le modèle des deux boutons, toujours en effort low", { options: { model: "haiku" } }, async ($, on) => {
+  test("les deux boutons tournent sur Sonnet low, même quand le poste garde une valeur de l'ancienne option", { options: { model: "opus" } }, async ($, on) => {
     mock.clock(on, { now: 1_000_000 });
     on("session.start", ($, e) => ({ cwd: e.cwd }));
     engineDraws(on);
@@ -340,8 +340,8 @@ describe("session-tools", () => {
     await ui.press({ key: "rewrite" });
     await ui.press({ key: "effort" });
     expect(calls.requests.map((r: any) => [r.model, r.effort])).toEqual([
-      ["haiku", "low"],
-      ["haiku", "low"],
+      ["sonnet", "low"],
+      ["sonnet", "low"],
     ]);
   });
 
@@ -384,7 +384,7 @@ describe("session-tools", () => {
     expect(calls.toasts).toEqual(["Effort demandé : low"]);
   });
 
-  // Plafonds de la règle « Jamais d'effort max, Haiku en xhigh pour l'explorateur seulement » : `model` est le
+  // Les deux plafonds du bouton (jamais max ; pas au-dessus de high sur une session Haiku) : `model` est le
   // modèle de la session (absent : aucune réponse du moteur, `"échec"` : la lecture lève).
   const cappedEffort = async ($: any, on: any, reply: string, model?: string) => {
     mock.clock(on, { now: 1_000_000 });
@@ -421,7 +421,7 @@ describe("session-tools", () => {
     expect(toasts).toEqual(["Effort demandé : high (Un coup.) · max ramené à high (session Haiku)"]);
   });
 
-  test("Effort auto : xhigh sur une session Opus reste xhigh, même quand les boutons tournent sur Haiku", { options: { model: "haiku" } }, async ($, on) => {
+  test("Effort auto : xhigh sur une session Opus reste xhigh", async ($, on) => {
     const { runs, toasts } = await cappedEffort($, on, '{"effort": "xhigh", "raison": "Long."}', "claude-opus-5-5");
     expect(runs).toEqual(["xhigh"]);
     expect(toasts).toEqual(["Effort demandé : xhigh (Long.)"]);

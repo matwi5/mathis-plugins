@@ -9,6 +9,7 @@ import { isTime } from './basics.ts'
 import { missionSessionId } from './closing.ts'
 import type { CoordEntry } from './coordination.ts'
 import { archiveMarkOf } from './model.ts'
+import { shortNumberOf } from './noted-number.ts'
 
 /**
  * Au plus, les discussions que nomme la section « discussions à fermer » d'un relevé ; un contrôle juge sur la liste sans
@@ -26,9 +27,10 @@ export const UNMARKED_MAX = 100
  * Une discussion à fermer : son id de session, et les missions archivées qui la désignent (id, titre brut, date et chemin
  * de l'archivage ; `app` : l'id d'app gardé au lancement de la mission par sa carte, seulement quand la discussion
  * désignée est celle où la mission est née ; `titleUnique` : aucune autre mission du fichier, archivée ou non, ne porte
- * ce titre, non vide, ce qui permet de chercher sa discussion par lui dans l'app).
+ * ce titre, non vide, ce qui permet de chercher sa discussion par lui dans l'app ; `n` : le numéro court noté par la
+ * mission, en forme, que sa discussion peut porter devant ce titre, « M51 <titre> »).
  */
-export type ToClose = { session: string; runs: { id: string; title: string; at: number; by?: ArchivePath; app?: string; titleUnique?: true }[] }
+export type ToClose = { session: string; runs: { id: string; title: string; at: number; by?: ArchivePath; app?: string; titleUnique?: true; n?: number }[] }
 
 /** L'id d'app d'une mission (`appSessionOf` sur la liste des cartes relue), donné aux listes des discussions à fermer. */
 export type AppOf = (run: Run) => string | undefined
@@ -68,7 +70,8 @@ export const discussionsToClose = (runs: readonly Run[], entries: readonly Coord
     if (entries.some(e => e.kind === 'discussion' && e.run === run.id && e.at >= at)) continue
     const app = appOf !== undefined && session === run.bornIn ? appOf(run) : undefined
     const isUnique = typeof run.title === 'string' && run.title.trim() !== '' && runs.filter(r => r.title === run.title).length === 1
-    const one = { id: run.id, title: run.title, at, ...(by !== undefined ? { by } : {}), ...(app !== undefined ? { app } : {}), ...(isUnique ? { titleUnique: true as const } : {}) }
+    const n = shortNumberOf(run)
+    const one = { id: run.id, title: run.title, at, ...(by !== undefined ? { by } : {}), ...(app !== undefined ? { app } : {}), ...(isUnique ? { titleUnique: true as const } : {}), ...(n !== undefined ? { n } : {}) }
     const got = out.get(session)
     if (got) got.runs.push(one)
     else if (out.size < max) out.set(session, { session, runs: [one] })
@@ -81,8 +84,8 @@ export const discussionsToClose = (runs: readonly Run[], entries: readonly Coord
  * celle du fichier commun (`stored`, null quand il ne se relit pas : rien). Seules les missions que les deux listent pour
  * la même discussion comptent : un archivage pas encore écrit dans le fichier, ou une reprise que la copie d'ici ne voit
  * pas encore, ne fait rien fermer. La date d'archivage gardée est la plus récente des deux. `only`, `max` et `appOf` :
- * comme pour `discussionsToClose` ; l'id d'app n'est gardé que si les deux copies donnent le même, et `titleUnique` que
- * si les deux le donnent.
+ * comme pour `discussionsToClose` ; l'id d'app et le numéro court ne sont gardés que si les deux copies donnent le même, et
+ * `titleUnique` que si les deux le donnent.
  */
 export const discussionsToCloseBoth = (local: readonly Run[], stored: readonly Run[] | null, entries: readonly CoordEntry[], here: string, unmarked = false, only?: ReadonlySet<string>, max = TO_CLOSE_MAX, appOf?: AppOf): ToClose[] => {
   if (stored === null) return []
@@ -91,8 +94,8 @@ export const discussionsToCloseBoth = (local: readonly Run[], stored: readonly R
     const runs = d.runs.flatMap(r => {
       const other = there.get(`${d.session} ${r.id}`)
       if (other === undefined) return []
-      const { app, titleUnique, ...rest } = r
-      return [{ ...rest, at: Math.max(other.at, r.at), ...(app !== undefined && app === other.app ? { app } : {}), ...(titleUnique === true && other.titleUnique === true ? { titleUnique } : {}) }]
+      const { app, titleUnique, n, ...rest } = r
+      return [{ ...rest, at: Math.max(other.at, r.at), ...(app !== undefined && app === other.app ? { app } : {}), ...(titleUnique === true && other.titleUnique === true ? { titleUnique } : {}), ...(n !== undefined && n === other.n ? { n } : {}) }]
     })
     return runs.length > 0 ? [{ session: d.session, runs }] : []
   })

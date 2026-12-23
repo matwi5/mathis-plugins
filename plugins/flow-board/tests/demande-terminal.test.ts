@@ -21,7 +21,7 @@ const TMP = '/var/tmp/essai'
 const SCRIPT = '/opt/poste/.claude/plugins/cache/m/flow-board/1.0.0/scripts/lancer-worker.mjs'
 
 /** Les options que la demande d'un groupe passe à `launchHow` (`effort` : la consigne d'effort, ici un mot témoin). */
-const GROUP = { many: false, isRepo: true, ownFolder: true, trustInProcedure: true, title: 'Boutique · Groupe <id> · <thème>', oldHead: undefined, worktree: 'groupe-boutique-<id>', effort: 'EFFORT', ref: null } as const
+const GROUP = { many: false, isRepo: true, ownFolder: true, trustInProcedure: true, title: 'Boutique · Groupe <id> · <thème>', worktree: 'groupe-boutique-<id>', effort: 'EFFORT', ref: null } as const
 
 /** Ce qui vaut toujours, quelle que soit la voie : la sortie relevée, la confiance du dossier, pas de filet d'inactivité. */
 const ALWAYS = [
@@ -59,7 +59,7 @@ test('un groupe, ses briefs écrits, le script en état de servir : une seule vo
   expect(one).toContain(`Puis lance la session par le shell, au premier plan, par la commande de son groupe, telle qu'écrite ci-dessous, sans guillemets : node <script> <brief> --ajout <ajout>. C'est le script de lancement de flow-board (${SCRIPT}) : il lit le titre, le worktree, le modèle et l'effort de la session dans la fiche posée à côté du brief et lance claude --bg lui-même ; ne lance pas claude --bg toi-même. `)
   for (const absent of ['claude --bg -n', "-w '", 'groupe-boutique-<id>', 'Boutique · Groupe <id> · <thème>', '"$(cat', 'test -s', "'<ajout>'", '<prompt>', '--effort <effort>', '--model']) expect([absent, one.includes(absent)]).toEqual([absent, false])
   // Ce qui s'ajoute, et rien d'autre.
-  expect(one).toContain("À la fin de la commande, ajoute seulement : --effort high s'il reste au groupe un choix de conception (l'effort du groupe, celui de sa ligne, est déjà dans la fiche) ; --permission-mode <mode> au mode de cette discussion si tu le connais : sinon, ses messages attendraient mon accord. Rien d'autre : ni guillemets, ni autre commande avant ou après elle sur la même ligne. ")
+  expect(one).toContain("À la fin de la commande, ajoute seulement : --conception, sans valeur, s'il reste au groupe un choix de conception (l'effort qu'il donne, groupe par groupe : dit après les commandes) ; --permission-mode <mode> au mode de cette discussion si tu le connais : sinon, ses messages attendraient mon accord. Rien d'autre : ni guillemets, ni autre commande avant ou après elle sur la même ligne. ")
   // La vérification du brief : le script la fait, et la demande dit quoi faire de son refus.
   expect(one).toContain("Le script vérifie lui-même que le brief et sa fiche sont là et en forme : s'il refuse (« REFUS : … »), ne lance pas cette session autrement et dis-le-moi (« Annuler » sur sa ligne au tableau de bord, puis un nouveau lancement écrit un nouveau brief). ")
   expect(one).toContain('Le script rend la sortie de claude --bg telle quelle : claude --bg affiche « backgrounded · <id> · <titre> »')
@@ -122,8 +122,8 @@ test('la commande que la demande écrit pour un groupe est celle que le hook d�
   expect(got).toEqual({ command: `node ${SCRIPT} ${brief} --ajout ${TMP}/flow-board-ajout-m1-A-17.md`, addition: `${TMP}/flow-board-ajout-m1-A-17.md` })
   expect(launchWords(got!.command, SCRIPT)).toEqual({ brief, addition: `${TMP}/flow-board-ajout-m1-A-17.md` })
   // Ce que la demande dit d'ajouter à la fin : toujours lu par le hook.
-  expect(launchWords(`${got!.command} --effort high`, SCRIPT)).toEqual({ brief, addition: `${TMP}/flow-board-ajout-m1-A-17.md`, effort: 'high' })
-  for (const mode of APPROVED_MODES) expect([mode, launchWords(`${got!.command} --effort high --permission-mode ${mode}`, SCRIPT) !== null]).toEqual([mode, true])
+  expect(launchWords(`${got!.command} --conception`, SCRIPT)).toEqual({ brief, addition: `${TMP}/flow-board-ajout-m1-A-17.md`, isDesign: true })
+  for (const mode of APPROVED_MODES) expect([mode, launchWords(`${got!.command} --conception --permission-mode ${mode}`, SCRIPT) !== null]).toEqual([mode, true])
   // Le brief Fable a son fichier d'ajout à lui ; un chemin à lettre de lecteur s'écrit de même.
   expect(launchCommand(SCRIPT, `${TMP}/flow-board-brief-m1-A-17-fable.md`)!.addition).toBe(`${TMP}/flow-board-ajout-m1-A-17-fable.md`)
   expect(launchCommand('C:/w/.claude/plugins/flow-board/scripts/lancer-worker.mjs', 'C:/w/Temp/flow-board-brief-m1-A-17.md')!.command).toBe('node C:/w/.claude/plugins/flow-board/scripts/lancer-worker.mjs C:/w/Temp/flow-board-brief-m1-A-17.md --ajout C:/w/Temp/flow-board-ajout-m1-A-17.md')
@@ -221,7 +221,7 @@ test('monde : le clic « ↗ Worker » donne la seule commande du script, écrit
   const command = /groupe E : (node \S+ \S+ --ajout \S+)\. /.exec(text)![1]!
   expect(command).toBe(commandOf(w, 'E'))
   expect(launchWords(command, POSED)).toEqual({ brief: briefOf(w, 'E'), addition: additionOf(briefOf(w, 'E')) })
-  expect(launchWords(`${command} --effort high --permission-mode auto`, POSED)).not.toBeNull()
+  expect(launchWords(`${command} --conception --permission-mode auto`, POSED)).not.toBeNull()
   // Rien de la commande directe, et aucun toast de repli.
   for (const absent of ['claude --bg -n', '"$(cat', 'test -s', 'Briefs écrits par flow-board']) expect([absent, text.includes(absent)]).toEqual([absent, false])
   expect(w.toasts.some(t => t.includes('sans le script de lancement'))).toBe(false)

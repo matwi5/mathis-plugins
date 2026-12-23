@@ -51,7 +51,7 @@ class ModuleSizesTest(unittest.TestCase):
     def module(self, rel, text):
         path = self.plugin / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(text.encode("utf-8"))  # à l'octet près : `write_text` écrirait des CRLF sous Windows
 
     def test_le_plafond_tout_juste_passe_un_octet_de_plus_echoue(self):
         self.module("hooks/register.tsx", sized(CEILING))
@@ -184,7 +184,7 @@ class StagedSizeTest(unittest.TestCase):
     def write(self, rel, text):
         path = self.repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(text.encode("utf-8"))  # à l'octet près : `write_text` écrirait des CRLF sous Windows
 
     def staged(self):
         with mock.patch.object(check, "WARNINGS", []) as warnings, redirect_stdout(io.StringIO()):

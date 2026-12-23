@@ -20,6 +20,8 @@ import { ROADMAP_STATUSES, isRoadmapId, roadmapIdsIn, type Roadmap, type Roadmap
 import { isOpenPending } from './complement.ts'
 import { TRUST_COMMAND } from './catalog.ts'
 import { shellSafeTitle } from './named-mark.ts'
+import { numberHead } from './noted-number.ts'
+import { ROLES, ROLE_EFFORTS, type RoleEffort } from './roles.ts'
 
 export type { RunLaunch }
 
@@ -72,8 +74,13 @@ const startOf = (start: unknown, of: unknown): { start: CardStart; of?: string }
   isStart(start) && of === undefined ? { start } : start === RETRO_START && isSafeId(of) ? { start: RETRO_START, of } : null
 
 export type LaunchMode = 'auto' | 'manual'
-export type LaunchEffort = 'medium' | 'high' | 'xhigh'
+/** L'effort d'une carte : une constante de la liste des rôles. Claude n'y propose que `EFFORTS` ; une carte du mod porte celui de son rôle. */
+export type LaunchEffort = RoleEffort
 const EFFORTS: readonly LaunchEffort[] = ['medium', 'high', 'xhigh']
+/** L'effort par défaut du rôle « Worker de rétro ou de pistes », que prennent les cartes du mod sans réglage lu. */
+export const RETRO_PISTES_EFFORT: LaunchEffort = ROLES.find(r => r.id === 'retro-pistes')!.default.effort
+/** Pourquoi une carte du mod porte son effort : le réglage du rôle, à l'instant où la carte est posée. */
+export const RETRO_PISTES_WHY = 'le réglage du rôle « Worker de rétro ou de pistes »'
 
 /** Une carte de lancement, gardée par la discussion du COO (`$.state`), recalculée à chaque envoi de Claude. */
 export type LaunchCard = {
@@ -274,6 +281,13 @@ export const pistesCardFolder = (id: string): string => `${PISTES_CARD_PREFIX}${
 export const isPistesCard = (card: Pick<LaunchCard, 'id' | 'start' | 'folder' | 'of'>): boolean => card.of === undefined && card.start === 'to-tickets' && sameFolder(card.folder, pistesCardFolder(card.id))
 /** Une carte de lancement ordinaire, proposée par le Claude du COO : ni carte de rétro, ni carte « Pistes de rétro ». */
 export const isOrdinaryCard = (card: Pick<LaunchCard, 'id' | 'start' | 'folder' | 'of'>): boolean => card.of === undefined && !isPistesCard(card)
+/** Une carte que le mod compose lui-même (rétro, « Pistes de rétro ») : son effort est celui d'un rôle, tous permis. */
+const isOwnCard = (card: Pick<LaunchCard, 'id' | 'start' | 'folder' | 'of'>): boolean => !isOrdinaryCard(card)
+/**
+ * Une carte qui ne se lance qu'en manuel : en xhigh, proposée par Claude. Une carte que le mod compose (rétro, « Pistes de
+ * rétro ») porte l'effort que la personne a réglé pour son rôle : elle se lance dans les deux modes, xhigh compris.
+ */
+export const isManualOnly = (card: Pick<LaunchCard, 'id' | 'start' | 'folder' | 'of' | 'effort'>): boolean => card.effort === 'xhigh' && isOrdinaryCard(card)
 
 /**
  * Les entrées de la feuille de route qu'une carte cite : son champ `idea`, puis les ids `R<chiffres>` ou `I<chiffres>` de
@@ -294,7 +308,7 @@ export const launchFirstLine = (launch: string): string => `Lancée par le COO :
 /** Une carte qui a un tour d'intention (`demande.md`) : ni une rétro (la mission close est sa demande) ni des pistes de rétro (ses pistes). */
 export const hasIntentTurn = (card: Pick<LaunchCard, 'id' | 'start' | 'folder' | 'of'>): boolean => card.of === undefined && !isPistesCard(card)
 
-export const pistesCard = (id: string, now: number): LaunchCard => ({
+export const pistesCard = (id: string, now: number, effort: LaunchEffort = RETRO_PISTES_EFFORT): LaunchCard => ({
   id,
   // L'heure du clic la distingue d'une autre carte « Pistes de rétro » (la vue nomme la carte de chaque piste).
   title: `Pistes de rétro · ${new Date(now).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`,
@@ -303,8 +317,8 @@ export const pistesCard = (id: string, now: number): LaunchCard => ({
   alts: [],
   mode: 'manual',
   modeWhy: 'tu suis le découpage',
-  effort: 'high',
-  effortWhy: 'découpage en tickets',
+  effort,
+  effortWhy: RETRO_PISTES_WHY,
   folder: pistesCardFolder(id),
   at: now,
   goal: 'Découper en tickets les pistes cochées dans « Pistes en attente ».',
@@ -318,7 +332,7 @@ export const cardLine = (v: unknown, max: number): string => (typeof v === 'stri
 
 /**
  * La carte que propose Claude (le champ `card` de l'outil `flow`), contrôlée : un départ de la liste, un
- * mode et un effort connus, jamais xhigh en auto, un dossier en forme, un objectif (exigé de Claude, facultatif à la relecture). Rend la carte, ou la raison du refus. Le rang
+ * mode et un effort connus, jamais xhigh en auto (sauf une carte du mod relue, qui porte l'effort de son rôle, `low` compris), un dossier en forme, un objectif (exigé de Claude, facultatif à la relecture). Rend la carte, ou la raison du refus. Le rang
  * ne se lit qu'à la relecture de la liste (`isMod`) : un rang donné par Claude est ignoré.
  */
 export const parseCard = (raw: unknown, now: number, id: string, isMod = false): { card: LaunchCard } | { refused: string } => {
@@ -332,8 +346,10 @@ export const parseCard = (raw: unknown, now: number, id: string, isMod = false):
   const askMatt = cardLine(x.askMatt, 240)
   if (askMatt === '') return { refused: '"askMatt" must quote the line of ask-matt that justifies the start (read it first)' }
   if (x.mode !== 'auto' && x.mode !== 'manual') return { refused: '"mode" must be "auto" or "manual"' }
-  if (!EFFORTS.includes(x.effort as LaunchEffort)) return { refused: '"effort" must be "medium", "high" or "xhigh"' }
-  if (x.mode === 'auto' && x.effort === 'xhigh') return { refused: 'xhigh is never proposed for a mission in auto: high at most' }
+  // Seule une carte relue peut être une carte du mod : ce que Claude envoie se juge toujours comme sa proposition.
+  const isOwn = isMod && isOwnCard({ id, start: started.start, folder: typeof x.folder === 'string' ? x.folder : '', of: started.of })
+  if (!(isOwn ? ROLE_EFFORTS : EFFORTS).includes(x.effort as LaunchEffort)) return { refused: '"effort" must be "medium", "high" or "xhigh"' }
+  if (x.mode === 'auto' && x.effort === 'xhigh' && !isOwn) return { refused: 'xhigh is never proposed for a mission in auto: high at most' }
   if (!isFolderName(x.folder)) return { refused: `"folder" must be the subject of travail/<subject>/: letters, digits and dashes only (no "/", no ".."); ask the user for one` }
   if (!isMod && x.folder.toLowerCase().startsWith(PISTES_CARD_PREFIX)) return { refused: `a folder that starts with "${PISTES_CARD_PREFIX}" is the dashboard's own (« Pistes de rétro » cards): choose another` }
   if (x.idea !== undefined && !isRoadmapId(x.idea)) return { refused: '"idea" must be the id of an idea of the roadmap, as the COO statement gives it' }
@@ -415,7 +431,7 @@ export const soundRecord = (raw: unknown): LaunchRecord | null => {
   const x = raw as Record<string, unknown>
   const started = startOf(x.start, x.of)
   if (x.v !== 1 || !isLaunchId(x.id) || !isCardId(x.card) || typeof x.root !== 'string' || !started || (x.mode !== 'auto' && x.mode !== 'manual')) return null
-  if (!EFFORTS.includes(x.effort as LaunchEffort) || !isFolderName(x.folder) || !isTime(x.at) || !isSafeId(x.by) || typeof x.title !== 'string') return null
+  if (!isFolderName(x.folder) || !(isOwnCard({ id: x.card, start: started.start, folder: x.folder, of: started.of }) ? ROLE_EFFORTS : EFFORTS).includes(x.effort as LaunchEffort) || !isTime(x.at) || !isSafeId(x.by) || typeof x.title !== 'string') return null
   const c = x.claim as Record<string, unknown> | undefined
   const claim = c && isSafeId(c.by) && isTime(c.at) ? { by: c.by, at: c.at } : undefined
   if (x.claim !== undefined && !claim) return null
@@ -622,9 +638,14 @@ export const isRetroCardDue = (run: Run, runs: readonly Run[]): boolean =>
 /** Le début de la demande de lancement d'une carte : il la reconnaît dans le prompt du COO. */
 export const LAUNCH_ASK_START = '◆ COO : lance maintenant la mission'
 
-/** Le texte de `missionLaunchText`, la commande du départ déjà lue (`/<skill>` tel que ce poste le nomme). */
-export const launchText = (card: LaunchCard, launchId: string, mode: LaunchMode, command: string): string => {
+/**
+ * Le texte de `missionLaunchText`, la commande du départ déjà lue (`/<skill>` tel que ce poste le nomme). `n`, le numéro
+ * de la carte : en forme, les deux titres de la nouvelle discussion (app, terminal) commencent par « M<n> » (`numberHead`),
+ * devant le titre déjà neutralisé ou nettoyé ; sinon, rien ne s'y ajoute. Le reste du texte garde le titre de la carte.
+ */
+export const launchText = (card: LaunchCard, launchId: string, mode: LaunchMode, command: string, n?: number): string => {
   const title = neutralInPrompt(card.title)
+  const head = numberHead(n)
   // Le titre qui entre dans la commande du shell : lettres, chiffres, espaces et ponctuation simple, rien d'autre.
   const shellTitle = shellSafeTitle(card.title)
   const firstLine = launchFirstLine(launchId)
@@ -632,10 +653,13 @@ export const launchText = (card: LaunchCard, launchId: string, mode: LaunchMode,
   // Pas pour une rétro : son premier message n'a « rien d'autre », la mission close est sa demande (son titre en reprend les ids).
   const ids = card.of ? [] : cardRoadmapIds(card)
   const roadmap = ids.length > 0 ? `La carte cite ${ids.join(', ')} de la feuille de route : dans le premier message, écris à côté de ${ids.length > 1 ? 'ces entrées' : 'cette entrée'} le chemin de la feuille de route que donne ton relevé, pour que la nouvelle discussion la lise sans la chercher. ` : ''
+  // En auto (une carte du mod, à l'effort de son rôle), rien n'arrête le lancement : la limite de l'app se dit, sans rien demander.
   const xhigh =
-    card.effort === 'xhigh'
-      ? "Effort xhigh : si tu as start_session (l'app), demande-moi d'abord de taper /effort xhigh dans cette discussion (l'app ne donne jamais à la session un effort plus haut que le sien), attends que ce soit fait, lance, puis rappelle-moi de redescendre cette discussion en high. "
-      : ''
+    card.effort !== 'xhigh'
+      ? ''
+      : mode === 'auto'
+        ? "Effort xhigh : dans l'app, la session ne part jamais à un effort plus haut que celui de cette discussion ; si elle n'est pas en xhigh, lance quand même et dis-le-moi en une ligne. "
+        : "Effort xhigh : si tu as start_session (l'app), demande-moi d'abord de taper /effort xhigh dans cette discussion (l'app ne donne jamais à la session un effort plus haut que le sien), attends que ce soit fait, lance, puis rappelle-moi de redescendre cette discussion en high et, si le bandeau dit « réglage du rôle suspendu », de cliquer « ↩ Réglage du rôle ». "
   return (
     `${LAUNCH_ASK_START} « ${title} » dans une nouvelle discussion (je viens de cliquer « ${mode === 'auto' ? 'Lancer en auto' : 'Lancer en manuel'} » sur sa carte ; le lancement vaut 10 minutes). ` +
     (card.of
@@ -643,8 +667,8 @@ export const launchText = (card: LaunchCard, launchId: string, mode: LaunchMode,
       : `Son premier message : ${command} suivi du sujet de la mission en quelques phrases (ce que je t'ai demandé, dans mes mots ; son dossier est travail/${card.folder}/), puis cette ligne telle quelle : « ${firstLine} » Rien d'autre sur le mode : le tableau de bord de la nouvelle discussion le lit lui-même ; l'effort part au lancement, ci-dessous. `) +
     roadmap +
     xhigh +
-    `Dans l'app (tu as l'outil start_session) : start_session avec initiation user_asked, context "fresh", effort "${card.effort}", use_worktree false, titre « ${title} ». ` +
-    `Dans le CLI (pas de start_session) : par le shell, au premier plan, claude --bg -n ${shellQuote(shellTitle)} --effort ${card.effort} "<premier message>" (sans -w : elle travaille dans ce dossier ; le premier message écrit dans un fichier temporaire passé par "$(cat <fichier>)") ; ajoute --permission-mode au mode de cette discussion si tu le connais. S'il répond « Workspace not trusted », demande-moi de lancer claude une fois dans ce dossier, puis lis cette seule valeur par ${TRUST_COMMAND} (python sous Windows), jamais le fichier entier, qui peut porter des jetons. ` +
+    `Dans l'app (tu as l'outil start_session) : start_session avec initiation user_asked, context "fresh", effort "${card.effort}", use_worktree false, titre « ${head}${title} ». ` +
+    `Dans le CLI (pas de start_session) : par le shell, au premier plan, claude --bg -n ${shellQuote(`${head}${shellTitle}`)} --effort ${card.effort} "<premier message>" (sans -w : elle travaille dans ce dossier ; le premier message écrit dans un fichier temporaire passé par "$(cat <fichier>)") ; ajoute --permission-mode au mode de cette discussion si tu le connais. S'il répond « Workspace not trusted », demande-moi de lancer claude une fois dans ce dossier, puis lis cette seule valeur par ${TRUST_COMMAND} (python sous Windows), jamais le fichier entier, qui peut porter des jetons. ` +
     `La nouvelle discussion tourne dans le même mode que celle-ci (app ou terminal) : l'enregistrement du lancement est dans le stockage du tableau de bord, propre à chacun. ` +
     (mode !== 'auto'
       ? ''

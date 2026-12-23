@@ -11,6 +11,8 @@ node_modules/
 
 # Sauvegardes et secrets
 *.bak-sync-*
+# Le temporaire de scripts/sync.py, resté s'il est tué : non ignoré, il ferait sauter son git pull.
+config/personal/modeles-par-role.json.*.tmp
 .env*
 
 # Propre à un poste : jamais versionné, sauf .claude/settings.json, les réglages du dépôt quand il en

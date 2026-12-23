@@ -65,7 +65,7 @@ test('la commande du script au chemin posé compte comme un lancement, comme cla
   expect(backgroundLaunchCount(direct, SCRIPT)).toBe(backgroundLaunchCount(command, SCRIPT))
   expect(backgroundLaunches(direct, OUT, SCRIPT)).toEqual(backgroundLaunches(command, OUT, SCRIPT))
   // Avec ses options.
-  expect(backgroundLaunchCount(`node ${SCRIPT} ${BRIEF} --effort high --ajout /private/var/tmp/ajout-A.md --permission-mode auto`, SCRIPT)).toBe(1)
+  expect(backgroundLaunchCount(`node ${SCRIPT} ${BRIEF} --conception --ajout /private/var/tmp/ajout-A.md --permission-mode auto`, SCRIPT)).toBe(1)
   // claude --bg reste reconnu sans chemin posé, comme aujourd'hui.
   expect(backgroundLaunchCount(direct, null)).toBe(1)
   expect(backgroundLaunches(direct, OUT, null)).toEqual([{ id: '60481870', title: 'Boutique · Groupe A · Synchro' }])
@@ -163,7 +163,7 @@ test('la commande du script se lit telle qu’écrite : derrière un préfixe, u
     `echo 'x'; ${one}`,
     `echo \`date\`; ${one}`,
     `echo $(date); ${one}`,
-    `${one} \\\n--effort high`,
+    `${one} \\\n--conception`,
   ]
   for (const command of never) expect([command, backgroundLaunchCount(command, SCRIPT), backgroundLaunches(command, OUT, SCRIPT)]).toEqual([command, 0, []])
   // Les commandes composées sans aucun de ces signes restent comptées, segment par segment.

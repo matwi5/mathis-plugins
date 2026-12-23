@@ -4,6 +4,16 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.16.0 — 2026-12-23
+
+### Ajouté
+- **Récap d'une mission par son numéro court** : `--parcours M51` retrouve la discussion et les workers de la mission, dans le seul projet en cours et ses worktrees.
+
+### Corrigé
+- Une discussion du même id dans un autre projet ne remplace plus la racine lue pour le projet en cours.
+
+---
+
 ## 0.15.0 — 2026-12-21
 
 ### Ajouté

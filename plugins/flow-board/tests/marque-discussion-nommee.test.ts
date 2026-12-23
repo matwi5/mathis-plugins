@@ -3,6 +3,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { activeRun, LIMITS } from '../hooks/basics.ts'
+import { neutralInPrompt } from '../hooks/closing.ts'
 import { launchKey, type LaunchRecord } from '../hooks/launch.ts'
 import { applyReport, applySkill, dropRun, emptyBoard, newRun } from '../hooks/model.ts'
 import { claimName, discussionNamedKey, isCardTitle, markNamed, shellSafeTitle } from '../hooks/named-mark.ts'
@@ -12,8 +13,10 @@ import { TOOL, settle, start, world, writeBoard } from './monde-coordination.ts'
 
 // Une discussion que flow-board a nommée ne l'est jamais une seconde fois : ni par une nouvelle mission née chez elle
 // après la suppression ou l'élagage de la première, ni par le premier titre d'un manager lancé par une carte du COO.
-// Invariant : « Une discussion que flow-board a nommée n'est jamais renommée par flow-board, et la marque qui le
-// retient n'est jamais effacée ni réécrite avec un autre titre par flow-board. »
+// Invariant, fixé avec la personne : « Une discussion que flow-board a nommée n'est jamais renommée par flow-board,
+// sauf une seule fois pour mettre le numéro court de sa mission devant le titre qu'il lui a donné, sans rien y changer
+// d'autre, et jamais si la personne l'a renommée entre-temps ; la marque qui retient ce nom n'est jamais effacée ni
+// réécrite avec un autre titre par flow-board. » L'ajout du numéro : `numero-devant-titre.test.ts`.
 
 const NAME = (title: string) => `name this discussion "${title}"`
 const KEEPS = 'this discussion keeps its name'
@@ -64,6 +67,19 @@ test('le titre de la carte se reconnaît tel quel, tel que l’app et le termina
   expect(isCardTitle('Autre titre', card)).toBe(false)
   expect(isCardTitle(undefined, card)).toBe(false)
   expect(isCardTitle('  ', card)).toBe(false)
+})
+
+test('le titre d’une carte numérotée se reconnaît : « M », 1 à 5 chiffres, une espace, puis une des trois formes du titre', () => {
+  const card = 'Export «CSV» de l’équipe'
+  for (const form of [card.trim(), neutralInPrompt(card), shellSafeTitle(card)]) {
+    for (const head of ['M1 ', 'M51 ', 'M99999 ']) expect(isCardTitle(head + form, card), head + form).toBe(true)
+    for (const head of ['M ', 'M', 'M123456 ', 'M51', 'M51  ', 'M51\u00a0', 'M51\t', 'M51 · ', 'L51 ', 'm51 ', '51 ', 'M-1 ', 'M5a ', 'M５１ ', 'M51 M52 ', 'x M51 ']) expect(isCardTitle(head + form, card), head + form).toBe(false)
+  }
+  // Un numéro seul, ou devant un autre titre, n'est pas la carte ; une carte dont le titre commence ainsi se reconnaît telle quelle.
+  for (const seen of ['M51', 'M51 ', 'M51 Autre titre', `M51 ${card.trim()} bis`]) expect(isCardTitle(seen, card), seen).toBe(false)
+  expect(isCardTitle('M51 Export', 'M51 Export')).toBe(true)
+  expect(isCardTitle('Export', 'M51 Export')).toBe(false)
+  expect(isCardTitle('M51 ', '  ')).toBe(false)
 })
 
 test('deux poses de la marque en même temps dans un processus : la première l’écrit, la seconde ne la réécrit pas', async () => {
@@ -209,6 +225,15 @@ const launched = async ($: any, on: any, now: number, seen?: string) => {
 
 test('launch et title dans un appel, la discussion porte déjà le titre de la carte : marque posée avec ce titre, la mission seule prend le titre', { timeoutMs: 20000 }, async ($, on) => {
   const { w, text } = await launched($, on, 410_000_000, 'Export CSV des tickets')
+  expect(text).toMatch(/Launch: consumed/)
+  expect(text).toContain(KEEPS)
+  expect(text).not.toContain('name this discussion')
+  expect(w.mem[MARK_A]).toEqual({ title: 'Export CSV des tickets', at: expect.any(Number) })
+  expect(w.mem[discussionTitleKey('session-A')]).toBeUndefined()
+})
+
+test('launch et title, la discussion est née « M51 <titre de la carte> » : marque posée avec le titre de la carte sans numéro, le premier titre ne la renomme pas', { timeoutMs: 20000 }, async ($, on) => {
+  const { w, text } = await launched($, on, 418_000_000, 'M51 Export CSV des tickets')
   expect(text).toMatch(/Launch: consumed/)
   expect(text).toContain(KEEPS)
   expect(text).not.toContain('name this discussion')

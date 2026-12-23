@@ -6,7 +6,7 @@ import { cooStatement, statementText, type CooRoadmap } from '../hooks/coo.ts'
 import { emptyBoard } from '../hooks/model.ts'
 import { parseRoadmap, roadmapTextPrint, type RoadmapEntry } from '../hooks/roadmap.ts'
 import { partialTitles, planTitles, titleOf, untitledIds } from '../hooks/titles.ts'
-import { PANE, PLUGIN, TOOL, openCoo, seatOf, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seatOf, seedBoard, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
 import { storageMode } from './stockage.ts'
 
 // Les titres des entrées « À reprendre ». Invariant : « Écrire, changer ou perdre un titre ne modifie jamais le texte
@@ -155,7 +155,7 @@ const hasAside = (w: World): boolean => Object.keys(w.asides).some(k => k.includ
 const seatedWithRoadmap = async ($: any, on: any, state: Record<string, unknown> = { root: '', where: WHERE, seen: {} }) => {
   const clock = mock.clock(on, { now: NOW })
   const w = world(on)
-  writeBoard(w, b => ({ ...b, runs: [] }))
+  seedBoard(w)
   w.files[ROADMAP_FILE] = ROADMAP_TEXT
   putState(w, state)
   await start($)

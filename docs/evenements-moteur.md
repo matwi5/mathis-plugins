@@ -24,6 +24,8 @@ Les mots (requête, tâche de fond, durée réelle…) sont ceux de `GLOSSARY.md
 | 02/11/2026 | 2.1.316, terminal | `/rename` lancé par un mod (`$.command.run`, section « Titre de la session ») |
 | 10/11/2026 | 2.1.321, terminal, et 2.1.321, moteur embarqué par l'app desktop, lancé dans le terminal | modèle d'une requête réécrit par `turn.step` vers Fable 5.2 puis ramené sur Opus, entre deux tours et en plein tour ; advisor, fork et agent pendant la réécriture (section « Modèle réécrit par `turn.step` (Fable 5.2) ») |
 | 12/12/2026 | 2.1.346, terminal | corps d'un message envoyé par un mod à une autre discussion (`$.session.send`), tel que le voit la discussion qui le reçoit (section « Le corps d'un message reçu d'une autre session ») |
+| 22/12/2026 | 2.1.354, terminal, et 2.1.354, moteur embarqué par l'app desktop, lancé dans le terminal | `session_title` après un `/rename` tapé, tapé pendant un tour (terminal seulement) ou lancé par un mod ; `classic.UserPromptSubmit` sur un message envoyé par un mod ; `sessionTitle` rendu après un renommage, et rendu par `classic.SessionStart` après une compaction (section « Titre de la session ») |
+| 22/12/2026 | 2.1.355, terminal, et 2.1.354, moteur embarqué par l'app desktop, lancé dans le terminal | modèle et effort d'un spécialiste posés par `tool.call`, `agent.spawn` ou `turn.step` ; noms courts dans une requête ; `$.fs` sous condition ; `lasts: "transcript"` ; temps de deux lectures par requête, une session seule puis quatre ; effort par défaut et clés de `modelSettings` ; origine d'un `/effort` (section « Essais du réglage “modèle et effort par rôle” ») |
 | 25/11/2026 | 2.1.332, terminal | taille au-delà de laquelle un contexte joint par un mod n'est plus montré entier (sonde `SONDE_CONTEXTE_SIGNES`, `SONDE_CONTEXTE_LETTRE` ; section « Seuil d'affichage d'un contexte joint ») ; trace au transcript d'une compaction tapée, envoyée par `$.command.run` et lancée par `$.session.compact` (section « Compaction ») |
 
 Le moteur est le même dans les deux binaires. L'interface graphique de l'app desktop n'a pas été pilotée : son dessin reste couvert par les tests des mods sur la surface `desktop`. Les deux versions se comportent pareil sur tous les points ci-dessous, sauf ceux qu'un seul essai montre (signalés).
@@ -105,8 +107,16 @@ Un hook classique peut renommer la session : `hookSpecificOutput.sessionTitle` d
 | Session lancée depuis le shell d'une autre session Claude Code (variables `CLAUDE_CODE_SESSION_ID`, `CLAUDECODE` héritées) | 2.1.312, terminal, 28/10/2026 | le `sessionTitle` du démarrage ne prend pas : la session porte le titre de la session parente. `scripts/sonde.py` retirait alors ces deux variables et `CLAUDE_CODE_SESSION_ATTENDED` ; il retire depuis le 17/11/2026 toutes les variables d'identité (deux lignes plus bas, l'essai du 02/11/2026) |
 | Un mod lance `$.command.run({ command: 'rename', args })` (sonde) | 2.1.316, terminal, 02/11/2026 | la session prend le titre donné dans `args` |
 | Sonde lancée depuis le Claude d'un manager, trois variables retirées, puis `/sonde-envoi --commande /rename …` | 2.1.316, terminal, 02/11/2026 | la discussion du manager est renommée : la sonde partageait son identité. La variable qui la portait n'est pas identifiée (aucun essai de `/rename` depuis une discussion de mission). Indice relevé le 17/11/2026, noms seuls : l'environnement global du serveur tmux (`tmux show-environment -g`) porte toutes les variables d'identité de la session qui a démarré le serveur, et chaque session tmux en hérite ; `CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_BRIDGE_SESSION_ID` et `CLAUDE_CODE_CHILD_SESSION` n'étaient pas retirées. Depuis, `scripts/sonde.py` retire toute la liste `IDENTITY` (partagée avec `scripts/mesure-depart.py`), donne à une session neuve un `--session-id` tiré par lui, et passe l'id du lanceur à son mod (`SONDE_LANCEUR`), qui refuse sous cet id chaque envoi, compaction, changement de modèle et titre (pas la note de `SONDE_CONTEXTE` ni l'effort de `SONDE_EFFORT`) ; un `--env` qui pose une variable d'identité ou porte cet id, et un `--dir … --reprise` dans un dossier où le lanceur a son transcript (ou lancé depuis une session dont l'id ne se lit pas), sont refusés au lancement ; le client tmux part lui aussi sans ces variables, pour qu'un serveur qu'il démarre ne les garde pas |
+| `/rename Titre tapé par la personne` tapé (`command.run` d'origine `composer`), puis un message | 2.1.354, terminal et moteur de l'app, 22/12/2026 | avant, aucun `session_title` (l. 5 des trois journaux) ; après, le `session_title` du message suivant est ce titre (terminal : l. 17 de `sonde-9_so9wkf` et de `sonde-80_9x2zl` ; moteur de l'app : l. 17 de `sonde-ovo4wk9b`) |
+| `/rename` tapé pendant un tour | 2.1.354, terminal, 22/12/2026 | le `session_title` du message d'après, envoyé par un mod, est le nouveau titre (`sonde-9_so9wkf`, l. 47 et 58) |
+| Un message envoyé par un mod (`$.prompt.submit`) | 2.1.354, terminal et moteur de l'app, 22/12/2026 | il déclenche `classic.UserPromptSubmit`, avec le `session_title` du moment (terminal : l. 28 et 29 de `sonde-9_so9wkf`, l. 39 et 40 de `sonde-80_9x2zl` ; moteur de l'app : l. 39 et 40 de `sonde-ovo4wk9b`) |
+| `classic.UserPromptSubmit` renvoie « M51 » devant le `session_title` reçu, sur un message tapé après un `/rename` tapé, puis sur un message de mod après un `/rename` lancé par un mod | 2.1.354, terminal et moteur de l'app, 22/12/2026 | appliqué dans les deux cas : le `session_title` suivant est « M51 Titre tapé par la personne » (l. 40 de `sonde-80_9x2zl` et de `sonde-ovo4wk9b`), puis « M51 Renommée par un mod » (l. 66 des deux) |
+| `classic.SessionStart` d'après une compaction tapée (`source: "compact"`) renvoie un titre | 2.1.354, terminal et moteur de l'app, 22/12/2026 | **ignoré** : l'événement porte bien `session_title` (l. 30 de `sonde-lm_1miob` et de `sonde-hlln6wrx`), mais le message suivant porte encore l'ancien titre (l. 33 des deux). Un titre en attente ne se consomme donc pas à cet événement |
+| Renommage fait à la main dans la liste des discussions de l'app desktop | non mesuré (la sonde ne pilote pas la fenêtre de l'app) | à confirmer : `session_title` porte-t-il alors le nouveau titre au message suivant ? |
 
-Ce que flow-board en tire : le titre qu'une discussion doit prendre part une fois, au prochain message ou à la reprise, et seulement s'il diffère de `session_title` ; une session qui connaît `/rename` et n'a pas l'outil `set_session_title` de l'app est renommée dès la fin du tour où le titre est né (`renameNow`, dans `plugins/flow-board/hooks/register.tsx`).
+Le 22/12/2026, « l. N » nomme la ligne du journal de la sonde (`journaux/<heure>.jsonl` du dossier jetable cité) d'où vient le résultat ; ces dossiers ne sont pas gardés.
+
+Ce que flow-board en tire : le titre qu'une discussion doit prendre part une fois, au prochain message ou à la reprise, et seulement s'il diffère de `session_title` ; une session qui connaît `/rename` et n'a pas l'outil `set_session_title` de l'app est renommée dès la fin du tour où le titre est né (`renameNow`, dans `plugins/flow-board/hooks/register.tsx`). Rien de ce qui attend n'est envoyé à l'événement d'après une compaction, que le moteur ignore : `classic.SessionStart` ne rend un titre que pour `startup` et `resume`. Le numéro court d'une mission se met une fois devant le titre de sa discussion d'après le seul `session_title` du message en cours (`numberedTitle`, dans `plugins/flow-board/hooks/named-mark.ts`), sauf quand le titre du premier nommage attend encore (dans l'app, jusqu'au message suivant) : les deux partent alors ensemble, quel que soit ce `session_title`, et un titre posé entre-temps par la personne est remplacé.
 
 ## Compaction (`session.compact`)
 
@@ -180,9 +190,153 @@ Scénario, le même dans les deux Claude Code : un tour sur Opus (`echo` par Bas
 
 **Conclusion : réécriture utilisable**, dans le Claude Code du terminal comme dans celui de l'app (2.1.321 tous les deux). Ce que le mod en tire : réécrire `model` à chaque étape du fil principal (rien ne se reporte), lire le modèle de la session par `$.session.model()` (égal à `e.model` d'une étape non repliée), et savoir que les forks et les agents sans modèle propre (general-purpose ici) gardent le modèle de la session, pas celui que le mod impose au fil principal. Un spécialiste lancé avec son propre modèle (paramètre `model` de l'outil Agent) le garde : essai du 19/12/2026, un `general-purpose` lancé avec le modèle `fable` et l'effort medium depuis un manager en cadrage, dont le mod réécrit le fil principal vers Fable, a répondu sur Fable 5.2 (comptage du champ `message.model` des lignes `assistant` de son transcript, `subagents/agent-<id>.jsonl` : `{'claude-fable-5-2': 2}`) ; essai du 20/12/2026, le même spécialiste lancé avec le modèle `fable` et l'effort medium depuis un worker, dont le mod garde le fil principal sur Opus, a répondu sur Fable 5.2 (même comptage : `{'claude-fable-5-2': 1}`).
 
-**Retour d'une session Fable sur Opus** (essai du 14/11/2026, Claude Code 2.1.325 au terminal, `scripts/sonde.py --model fable --effort low` ; extrait du journal dans `travail/fable-apres-cadrage/sonde/retour-opus.txt`) : une session elle-même sur Fable 5.2, chaque étape du fil principal réécrite par `/sonde-modele opus` vers l'alias `opus` répond en `claude-opus-5-5` (`turn.step:stop`, `model`), sans erreur, sur un tour neuf comme après un tour sur Fable ; `$.session.model()` reste `claude-fable-5-2`. Le moteur n'offre aucun appel qui change le modèle de la session elle-même. C'est le retour sur Opus hors du cadrage de flow-board (`withOpusBack`).
+**Retour d'une session Fable sur Opus** (essai du 14/11/2026, Claude Code 2.1.325 au terminal, `scripts/sonde.py --model fable --effort low` ; extrait du journal dans `travail/fable-apres-cadrage/sonde/retour-opus.txt`) : une session elle-même sur Fable 5.2, chaque étape du fil principal réécrite par `/sonde-modele opus` vers l'alias `opus` répond en `claude-opus-5-5` (`turn.step:stop`, `model`), sans erreur, sur un tour neuf comme après un tour sur Fable ; `$.session.model()` reste `claude-fable-5-2`. Le moteur n'offre aucun appel qui change le modèle de la session elle-même. flow-board s'en sert pour le retour depuis Fable, vers le modèle du rôle qui joue (`leadRequest` et `workerRequest` de `effort.ts`).
 
 Non vérifié : un fork de `/code-review` (l'essai a lancé un fork ordinaire et un agent general-purpose, sans modèle explicite : les relecteurs de `/code-review`, s'ils sont lancés autrement, restent à voir), le repli du filtre de sécurité de Fable, une requête refusée faute de quota Fable (`rate_limit`, `billing_error` : la sonde note `classic.StopFailure` et `turn.step:erreur` pour le prochain essai), une compaction pendant la réécriture, l'interface graphique de l'app desktop elle-même.
+
+## Essais du réglage “modèle et effort par rôle”
+
+Essais du 22/12/2026, faits avant le code de la mission « Modèle et effort par rôle » (`travail/modeles-par-role/spec.md`, § 13) : neuf questions, dont la réponse décide pour chaque ticket entre sa voie directe et son repli. **Surfaces** : Claude Code 2.1.355 au terminal, et 2.1.354 embarqué par l'app desktop, lancé dans le terminal (`scripts/sonde.py --desktop`) ; sauf mention contraire, les deux donnent le même résultat. L'interface graphique de l'app n'a pas été pilotée. **Preuves** : les journaux de la sonde, copiés dans `travail/modeles-par-role/journaux/` ; ci-dessous, « `1-app-appel-high`, l. 17 » veut dire ligne 17 de `essai-1-app-appel-high.log`, et « brut `<nom>` » le fichier `essai-brut-<nom>.txt` du même dossier. La version, le programme lancé, les options et les réglages de chaque journal sont dans le brut `conditions` : les journaux eux-mêmes n'en portent rien (leur champ `surface` dit « terminal » pour les deux programmes). L'essai 5 (`start_session`) est dans `docs/regles-app-desktop.md`, l'essai 6 (`claude --bg`) dans `docs/commandes-claude.md`. Les verdicts sont réunis dans le tableau « Voies prises », à la fin.
+
+### Essai 1 : le modèle et l'effort d'un spécialiste, remplis dans l'appel de l'outil Agent
+
+Une session Haiku en effort low lance un `general-purpose` et un `agents:explorer` (en-tête : Haiku, xhigh), sans `model` ni `effort`. La sonde (`SONDE_AGENT`) les pose de trois façons.
+
+| Voie | Ce que la requête du spécialiste porte | Journal |
+|---|---|---|
+| `tool.call` sur l'outil Agent : `next({ ...e, model: "sonnet", effort: "high" })` | **Sonnet 5.6 et high pour les deux**, à chaque étape ; l'en-tête de l'explorateur est remplacé, modèle et effort. Avec `medium` à la place : medium pour les deux | `1-terminal-appel-high`, l. 10-11 (appels remplis), 18, 26 et 27 ; `1-app-appel-high`, l. 10-11, 17, 23 et 29 ; `1-terminal-appel-medium`, l. 17, 25 et 30 |
+| `agent.spawn` : `next({ ...e, model: "sonnet" })` | Sonnet 5.6 pour les deux, mais **l'effort ne se pose pas là** (l'entrée d'`agent.spawn` n'a pas de champ `effort`) : l'explorateur garde le xhigh de son en-tête, le `general-purpose` part en medium alors que la session est en low | `1-terminal-spawn`, l. 19 à 22 ; `1-app-spawn`, l. 16, 20, 22 et 23 |
+| `turn.step` d'une requête qui porte un `agentId` : `next({ ...e, model: "sonnet", effort: "high" })` | la requête arrive au modèle et à l'effort d'origine et repart réécrite ; `claude-sonnet-5-6` répond. À refaire à chaque étape, rien ne se reporte (l'étape 1 arrive encore en Haiku) | `1-app-etape-high`, l. 17 à 18, 24, 27 à 29 et 41 ; `1-terminal-etape-medium`, l. 20, 22 à 24, 29, 31 et 40 |
+
+Le transcript de chaque spécialiste dit la même chose que le journal, effort compris (brut `transcripts-specialistes`). Champs de l'entrée d'`agent.spawn` : `tool_use_id`, `prompt`, `description`, `subagentType`, `provider`, `model`, `parentModel`, `permissionMode`, `background`, `fork`, `name`, `cwd` (`1-app-appel-high`, l. 18) ; `isTeammate` n'y est que pour un coéquipier (types du moteur), et aucun coéquipier n'a été lancé.
+
+### Essai 2 : les noms courts dans une requête du fil principal
+
+`/sonde-modele <nom>` réécrit `model` dans `turn.step`. Les trois noms courts passent, sans erreur :
+
+| Session | Nom posé | Modèle qui répond | Terminal | App |
+|---|---|---|---|---|
+| Haiku 5.5 | `sonnet` | `claude-sonnet-5-6` | `2-terminal-haiku`, l. 10 et 13 | `2-app-haiku`, l. 10 et 13 |
+| Haiku 5.5 | `opus` | `claude-opus-5-6` | `2-terminal-haiku`, l. 23 et 26 | `2-app-haiku`, l. 23 et 26 |
+| Sonnet 5.6 | `haiku` | `claude-haiku-5-5` | `2-terminal-sonnet`, l. 10 et 13 | `2-app-sonnet`, l. 11 et 16 |
+
+Réécriture arrêtée, la session répond de nouveau sur son modèle (`2-terminal-haiku`, l. 36 et 39 ; `2-app-sonnet`, l. 22 et 25).
+
+### Essai 3 : écrire, retirer et renommer un fichier sous condition
+
+Le fichier d'en face est créé, lu ou changé par un script Python, un autre processus (`/sonde-fs` pour le côté du mod).
+
+| Appel | Vu | Journal |
+|---|---|---|
+| `$.fs.write(f, texte, { ifVersion: 0 })`, fichier créé par un autre processus | rend `{ isSet: false, version: <celle du fichier> }`, ne lève rien ; le fichier est intact | `3-7-terminal-a`, l. 6 ; `3-7-app`, l. 8 ; brut `autre-processus-terminal` et `-app`, l. 2 |
+| le même, fichier absent | `{ isSet: true, version }`, la version que `$.fs.stat` rend ensuite | `3-7-terminal-a`, l. 8 et 9 ; `3-7-app`, l. 10 et 11 |
+| le même, sur un lien symbolique | lève « refused: a condition takes a file, not a link or a directory » | `3-7-terminal-a`, l. 14 ; `3-7-app`, l. 16 |
+| les deux processus créent 600 fichiers au même moment | un seul gagnant par fichier : 465 pour le mod et 135 pour l'autre au terminal, 416 et 184 dans l'app, le contenu de chaque fichier étant celui de son gagnant | brut `course-terminal-c2` et `course-app-c1` ; `3-7-terminal-b`, l. 4 ; `3-7-app`, l. 6 |
+| `$.fs.stat(f)` | `{ kind, size, mtimeMs, isLink, version }`, `version` un entier à comparer par égalité seulement (types du moteur) ; fichier absent : lève (`ENOENT`) | `3-7-terminal-a`, l. 7 et 10 ; `3-7-app`, l. 9 et 12 |
+| `$.fs.remove(f, { ifVersion })` à une version périmée | `{ isDeleted: false, version: <l'actuelle> }`, fichier gardé ; `$.fs.write` à une version périmée : `isSet: false` de même | `3-7-terminal-a`, l. 11 et 12 ; `3-7-app`, l. 13 et 14 |
+| `$.fs.remove(absent, { ifVersion: 5 })` | `{ isDeleted: false, version: 0 }`, sans lever ; sans condition, lève (`ENOENT`) | `3-absents-terminal`, l. 4 et 5 ; `3-absents-app`, l. 4 et 5 |
+| `$.fs.rename(de, vers)`, cible présente | la cible prend le contenu de la source, qui disparaît ; rend `undefined` | `3-7-terminal-a`, l. 13 ; `3-7-app`, l. 15 ; brut `autre-processus-*`, l. 5 |
+| 1 000 renommages de suite sur une cible que l'autre processus relit en boucle | en un coup : jamais absente ni incomplète, sur 117 791 lectures (terminal) et 115 923 (app) | brut `autre-processus-terminal` et `-app`, dernière ligne ; `3-7-terminal-a`, l. 16 ; `3-7-app`, l. 17 |
+| le protocole entier (verrou créé par `ifVersion: 0`, relecture, temporaire, renommage, verrou retiré à sa version), 300 ajouts dans chacune de deux sessions (terminal et app) en même temps | 300 ajouts de chaque côté, aucune erreur, aucun ajout perdu (compteur à 600) | `3-7-terminal-b`, l. 5 ; `3-7-app`, l. 7 ; brut `compteur-final` |
+
+**Depuis quand.** `ifVersion`, la `version` de `$.fs.stat`, `$.fs.remove` et `$.fs.rename` arrivent avec Claude Code **2.1.333**, comme `lasts: "transcript"` de `$.state.set` (journal des versions de Claude Code, brut `changelog`). Le moteur de test de 2.1.325 ne les a pas, celui de 2.1.333 les a (brut `appels-absents`).
+
+**Le piège d'une version plus ancienne.** Dans le moteur de test de 2.1.325, `$.fs.write(f, texte, { ifVersion: 0 })` **perd sa condition et rend `undefined`** (l'écriture arrive au système de fichiers sans `ifVersion` ; brut `appels-absents`) : rien ne lève, le fichier présent serait écrasé, et le verrou n'en est plus un. Une vraie session de cette version n'a pas été lancée. Un mod doit donc savoir avant sa première écriture : `await $.fs.remove(<chemin absent>, { ifVersion: 1 })` dans un `try` lève un `TypeError` (« is not a function ») quand les appels manquent, et rend `isDeleted: false` sans rien toucher quand ils sont là. Garde de secours : un résultat sans `isSet` compte comme un refus. `typeof $.fs.rename` ne sert pas : le moteur refuse de charger un module qui prend un appel de `$` comme une valeur (brut `appels-absents-typeof`).
+
+Non vérifié : Windows (un renommage pendant qu'un autre programme lit la cible), faute de poste Windows ici ; `$.fs.rename` sur un disque réseau.
+
+### Essai 4 : une valeur gardée avec la conversation (`lasts: "transcript"`)
+
+`/sonde-etat <valeur>` pose la même valeur dans deux clés : `essai` avec `lasts: "transcript"`, `temoin` sans. Ce qu'une lecture rend ensuite :
+
+| Après | `essai` | `temoin` | Terminal (`4-terminal-…`) | App (`4-app-…`) |
+|---|---|---|---|---|
+| `/reload-plugins` | gardée | gardée | `a`, l. 78 et 79 | `a`, l. 60 et 61 |
+| `/compact` | gardée, lisible dès `classic.SessionStart` (`source` « compact ») | gardée | `a`, l. 132 à 138 | `a`, l. 114 à 120 |
+| retour en arrière (`/rewind`) avant un message, la valeur v5 ayant été posée après lui | **revient à v4**, celle d'avant ce message | reste à v5 | `a`, l. 172, 188 à 190 | `a`, l. 154, 170 à 172 |
+| `/branch` | gardée dans la bifurcation | perdue (`null`) | `a`, l. 205 à 210 | `a`, l. 187 à 192 |
+| `/clear` | perdue (une conversation neuve) | perdue | `a`, l. 225 à 229 | `a`, l. 207 à 211 |
+| `/resume <id>` dans la même session de terminal | revient | perdue | `a`, l. 243 à 248 | `a`, l. 225 à 230 |
+| reprise dans un processus neuf (`--continue`) | revient | perdue | `b`, l. 1 à 6 | `b`, l. 1 à 6 |
+
+**Quand elle revient.** Toujours avant la première requête : `prompt.submit` et `turn.step` de l'étape 0 la lisent (`4-terminal-b`, l. 7 et 12 ; `4-app-b`, l. 7 et 12 ; après `/resume`, `4-terminal-a`, l. 248 et 253). Le moteur la repose lui-même, par un `state.set` d'origine `{ "plugin": "engine", "tier": "core" }` : dans un processus neuf, avant `session.start` (`4-terminal-b`, l. 1 et 2).
+
+**Le piège.** Dans un `/resume` ou un `/branch` tapés, `classic.SessionStart` passe **avant** cette remise : après `/resume`, il lit `null` (`4-terminal-a`, l. 246, la remise à la l. 247 ; `4-app-a`, l. 228 et 229), et après `/branch` il lit encore les valeurs de la conversation quittée (`4-terminal-a`, l. 208). Ne rien décider sur cette lecture : lire la valeur à la requête, ou écouter `state.set`.
+
+Autre détail : le numéro de version de la clé n'est pas gardé, donc aucun `ifVersion` ne traverse une reprise. Il vaut 7 avant la bifurcation (`4-terminal-a`, l. 208 ; `4-app-a`, l. 190), 89 et 80 après elle (l. 210 ; l. 192), 105 et 96 après un `/resume` (l. 248 ; l. 230), 1 dans un processus neuf (`4-terminal-b` et `4-app-b`, l. 2).
+
+### Essai 7 : lire deux petits fichiers avant chaque requête
+
+`SONDE_LECTURES` lit deux fichiers de 24 à 46 signes l'un après l'autre avant chaque requête du fil principal, dans une session qui enchaîne des `echo` par Bash. Le Mac a 12 cœurs. Seuils du ticket : médiane sous 10 ms et pire sous 100 ms.
+
+| Mesure | Requêtes | Médiane | Pire | Seuils | Journal |
+|---|---|---|---|---|---|
+| 1. trois autres sondes lancées pendant la série, terminal (brut `conditions`, fin) | 56 | 9,8 ms | 342 ms | dépassés | `3-7-terminal-b`, l. 11 à 396 |
+| 1. onze autres sondes lancées, trois juste avant la série et huit pendant, app (brut `conditions`, fin) | 56 | 34,8 ms | 534 ms | dépassés | `3-7-app`, l. 24 à 409 |
+| 2. une session seule, terminal | 61 | 1,4 ms | 33,9 ms | tenus | `7-terminal-calme`, l. 8 à 368 |
+| 2. une session seule, app | 61 | 1,4 ms | 25,3 ms | tenus | `7-app-calme`, l. 8 à 368 |
+| 3. quatre sessions au travail (deux au terminal, deux dans l'app) | 245 | 14,7 à 28,4 ms selon la session | 239 à 327 ms | dépassés | brut `7-quatre-sessions` |
+| 4. les quatre mêmes, une seconde fois | 256 | 4,7 à 6,9 ms | 161 à 319 ms | dépassés par le pire | brut `7-quatre-sessions` |
+
+Les mesures 3 et 4 sont celles qui ressemblent à l'usage : plusieurs sessions au travail, et la suite de tests d'un autre groupe qui tournait en même temps (charge moyenne de 32 à 35, brut `7-quatre-sessions`). Leur règle a été écrite avant de les lancer : seuils tenus dans les quatre sessions, voie directe ; seuils dépassés, repli, sauf si lire les dates dépassait les deux seuils aussi. **Verdict : repli.**
+
+**Ce que le repli fait gagner est mince.** Il relit à chaque requête la date des deux fichiers, soit deux appels de `$.fs.stat` au lieu de deux `$.fs.read`. Dans la mesure 4, où l'ordre des deux alterne d'une requête à l'autre, les dates prennent 2,5 à 3,8 ms en médiane contre 4,7 à 6,9 pour la lecture, mais leur pire est le même : 117 à 322 ms. Sur un poste chargé, le premier appel de `$.fs` d'une requête peut donc attendre, quel qu'il soit ; seul un réglage qui ne touche pas au disque pendant la requête l'éviterait, au prix d'un changement pris plus tard.
+
+Pour reconnaître un fichier changé, `$.fs.stat` rend `version`, tirée de la taille et des dates du fichier. D'après les types du moteur, elle peut se répéter après une écriture simple du même nombre d'octets dans le même instant de l'horloge du disque, et ne se compare que par égalité. Elle manque avant Claude Code 2.1.333 : comparer alors `mtimeMs` et `size`.
+
+Un fichier changé par une autre session se lit à la requête suivante : écrit par une session du terminal à 09:50:09.359 (`7-autre-session`, l. 4), lu 0,4 s plus tard, à la requête suivante de la session de l'app (`7-app-calme`, l. 164). Dans l'autre sens, écrit par la session de l'app (`3-7-app`, l. 18, 09:37:16.009), lu par celle du terminal à 09:37:16.814 (`3-7-terminal-b`, l. 207).
+
+### Essai 8 : l'effort que le moteur donne à un modèle
+
+Sessions lancées sans `--effort`, un seul message, l'effort lu dans `turn.step` à la ligne 8 de chaque journal (`8-<surface>-<cas>`) ; les réglages exacts de chaque cas sont dans le brut `conditions`. Les réglages sont passés par `--settings`, jamais écrits dans ceux du poste, et les cas « sans réglages » ne chargent pas ceux du poste (`--setting-sources project,local`, donc aucun plugin du poste non plus).
+
+| Réglages | Opus 5.6 | Sonnet 5.6 | Cas |
+|---|---|---|---|
+| aucun | **medium** | **medium** | `defaut-opus`, `defaut-sonnet` |
+| ceux du poste, où la clé de Sonnet 5.6 manque (celle de Sonnet 5.5 dit high) | sans objet | **medium** | `poste-sonnet` |
+| `modelSettings.opus` et `modelSettings.sonnet` à high (nom court) | **high** | **high** | `court-opus`, `court-sonnet` |
+| `modelSettings["claude-opus-5-6"]` et `["claude-sonnet-5-6"]` à high (contrôle) | high | high | `entier-opus`, `entier-sonnet` |
+| nom court à high et nom complet à low | **low** : le nom complet l'emporte | non essayé | `conflit-opus` |
+| `effortLevel: "high"` au premier niveau, hors de `modelSettings`, passé par `--settings` | **high** | **high** | `global-opus`, `global-sonnet` |
+| `effortLevel: "low"` au premier niveau et nom complet à high | **high** : `modelSettings` l'emporte | **high** | `deux-opus`, `deux-sonnet` |
+| ceux du poste (`claude-opus-5-6` à medium), plus `effortLevel: "high"` par `--settings` | **high** : la source la plus forte l'emporte, même sur la clé du modèle | non essayé | `poste-opus` |
+
+- **Une clé au nom court marche**, sans numéro de version. Elle vaut pour le modèle que ce nom désigne aujourd'hui : avec `modelSettings.opus` à high, Opus 5.5 reste à medium (`court-opus55`), comme sans réglage (`defaut-opus55`). À la sortie d'un nouvel Opus, c'est donc à lui qu'elle devrait s'appliquer, et plus au précédent ; ce passage-là n'a pas pu être essayé.
+- **Une clé au nom complet, déjà présente, la masque** : sur le poste, `claude-opus-5-6` est à medium (brut `reglages-avant`), et `/effort <niveau>` tapé dans une session enregistre le sien (« saved as your default for new sessions », vu à l'écran). L'effort d'une clé `opus` n'aurait aujourd'hui aucun effet sur ce poste tant que la clé complète y reste.
+- **La fenêtre de compaction suit la même clé.** Sans réglage, Opus 5.6 compacte à 400 000 tokens (« Auto-compact window: auto (400k tokens) » dans `/context`) ; `modelSettings.opus.autoCompactWindow` à 600 000 la porte à 600 000, terminal et app ; la clé au nom complet fait de même au terminal, seul endroit où elle a été essayée (brut `fenetre-compaction`, relevé d'écran : le journal de la sonde ne la porte pas).
+- **Le masque joue champ par champ** : avec `opus` à high et 600 000, et `claude-opus-5-6` qui ne donne que l'effort low, la session a l'effort low et la fenêtre de 600 000 (brut `fenetre-compaction`, cas `masque`).
+- **Écrite dans un fichier de réglages, la clé courte marche de même** : `modelSettings.opus` à high et 600 000 dans le `.claude/settings.json` du dossier de l'essai, présent au lancement, donne high et 600 000, terminal et app (brut `cle-courte-fichier`). Le même fichier écrit pendant une session n'a pas changé l'effort de sa requête suivante (medium) ; `/context` y montrait alors une fenêtre de 1 million, sans explication trouvée. Compter donc sur les sessions neuves seulement.
+- **L'effort global n'est pas une voie pour la config commune** : la documentation de Claude Code (« Settings reference », `effortLevel`, lue le 22/12/2026) dit que, dans `~/.claude/settings.json`, cette clé est ignorée pour Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 et les modèles plus récents. Il n'a marché ici que parce qu'il passait par `--settings`. La même page dit que `modelSettings` vaut dans tout fichier de réglages et reconnaît l'alias d'un modèle.
+- Pour lever un effort déjà enregistré sous le nom complet, la même page donne `/effort auto`, tapé dans une session sur ce modèle. Pas essayé : il change les réglages du poste.
+- `~/.claude/settings.json` lui-même n'a pas été écrit, le ticket l'interdisant : la clé courte y est à vérifier après la première synchro.
+- Les réglages du poste sont les mêmes après qu'avant, clé `model` comprise (bruts `reglages-avant` et `reglages-apres`, même empreinte).
+
+### Essai 9 : qui a lancé `/effort`
+
+| `/effort` | `origin` reçu par un hook `command.run` | Terminal (`9-terminal`) | App (`9-app`) |
+|---|---|---|---|
+| tapé dans le terminal, `/effort high` | `{ "kind": "composer" }` | l. 6 | l. 6 |
+| tapé seul (le curseur s'ouvre ; `s` pour la session seulement) | `{ "kind": "composer" }`, `args` vide : le niveau choisi n'y est pas | l. 7 | l. 7 |
+| lancé par un autre mod (`$.command.run`) | `{ "kind": "plugin", "name": "lanceur" }` | l. 5 | l. 5 |
+
+- Un mod n'entend pas la commande qu'il lance lui-même : l'essai passe par un second mod, `travail/modeles-par-role/essais/lanceur/`.
+- `/effort <niveau>` lancé par un mod enregistre aussi le niveau comme défaut des nouvelles sessions, comme s'il était tapé (vu à l'écran, terminal et app).
+- Avec le curseur, l'événement dit qu'un `/effort` a été tapé, pas s'il a été validé ni à quel niveau : lire l'effort de la requête suivante (`turn.step`, champ `effort`).
+- **Non vérifié** : la fenêtre de l'app, qui ne se pilote pas depuis un terminal, ni son sélecteur d'effort, ni un `/effort` tapé dans son champ de saisie. La colonne « App » est le Claude Code de l'app lancé dans un terminal.
+
+### Voies prises
+
+| Essai | Voie | Ce qui en découle |
+|---|---|---|
+| 1. Modèle et effort d'un spécialiste | **voie directe** | `tool.call` sur l'outil Agent remplit `model` et `effort` ; il remplace aussi ceux de l'en-tête d'un agent |
+| 2. Noms courts dans une requête | **voie directe** | `sonnet`, `haiku` et `opus` acceptés dans `turn.step`, comme `fable`, mesuré le 10/11/2026 (section « Modèle réécrit par `turn.step` (Fable 5.2) ») |
+| 3. Fichier écrit sous condition | **voie directe** partout, à partir de Claude Code 2.1.333 ; mesurée sur le Mac, **non vérifiée** sous Windows, où elle repose sur les types du moteur (essai à faire sur le PC) | sonder les appels avant la première écriture (« Le piège d'une version plus ancienne »), et ne rien écrire quand ils manquent. Sous Windows, un renommage refusé pendant qu'un autre programme lit le fichier se retente deux fois, puis se dit : le fichier d'avant reste entier. Pas de script Node de repli : rien ne mesure ce qu'il ferait de mieux, et il serait un second écrivain du même fichier |
+| 4. Valeur gardée avec la conversation | **voie directe** | la suspension vit dans `$.state` avec `lasts: "transcript"` ; ne pas la lire dans `classic.SessionStart` d'un `/resume` ou d'un `/branch` |
+| 5. `model` de `start_session` | **voie directe**, lue dans le code de l'app (`docs/regles-app-desktop.md`) | un nom court passe ; jamais un modèle plus cher que celui de la discussion |
+| 6. `claude --bg --model haiku`, `--effort low` | **voie directe** (`docs/commandes-claude.md`) | les deux valeurs restent dans les listes de la fiche |
+| 7. Deux fichiers lus par requête | **repli** | le réglage est gardé en mémoire et relu quand la `version` (`$.fs.stat`) d'un des fichiers change. Seuils tenus par une session seule, dépassés par quatre sessions au travail ; le repli baisse la médiane, pas le pire |
+| 8. Effort d'un modèle sans numéro de version | **voie directe** | une clé `opus` ou `sonnet` dans `modelSettings`, effort et fenêtre de compaction, pas l'effort global. Un effort enregistré sous le nom complet du modèle (`/effort` tapé, et le poste de l'essai en a un pour Opus 5.6) la masque tant qu'il y reste |
+| 9. Un `/effort` tapé se reconnaît | **voie directe** pour `/effort` tapé dans un terminal ; **repli** pour la fenêtre de l'app, sélecteur et saisie (non vérifiés) | l'origine `composer` le dit, avec le terminal comme avec le Claude Code de l'app ; `/effort` sans niveau arrive avec `args` vide : seul l'effort de la requête suivante dit s'il a été validé. Dans la fenêtre de l'app, la suspension ne joue que là où elle se voit, et le bandeau ne promet rien d'autre |
 
 ## Appels à l'advisor dans un transcript
 
@@ -274,6 +428,11 @@ python3 scripts/sonde.py --name sonde-a --env SONDE_CONTEXTE=pamplemousse  # une
 python3 scripts/sonde.py --name sonde-c --env SONDE_EFFORT=max             # l'effort de chaque requête du fil principal réécrit
 python3 scripts/sonde.py --name sonde-s --env SONDE_CONTEXTE_SIGNES=100001 # une note de 100 001 signes jointe à chaque message (SONDE_CONTEXTE_LETTRE=é : remplie de « é »)
 python3 scripts/sonde.py --model opus --effort medium   # puis /sonde-modele fable [<n>] et /sonde-modele : le modèle du fil principal réécrit, puis ramené
+python3 scripts/sonde.py --env SONDE_AGENT=appel,sonnet,high   # modèle et effort d'un spécialiste : voie appel (tool.call), spawn (agent.spawn) ou etape (turn.step) ; « - » pour ne pas en poser un
+python3 scripts/sonde.py --env SONDE_ETAT=1    # puis /sonde-etat <valeur> et /sonde-etat : une valeur gardée avec la conversation, lue à chaque moment
+python3 scripts/sonde.py --env SONDE_FS=<dossier> --env SONDE_LECTURES=a.json,b.json  # /sonde-fs (stat, lire, ecrire, retirer, renommer…) dans ce dossier, et ces fichiers et leurs dates lus avant chaque requête, le temps au journal
+python3 scripts/sonde.py --model opus --effort aucun --sources project,local --reglages '{"effortLevel":"high"}'  # sans --effort, sans les réglages du poste (ni ses plugins), avec ceux-là
+python3 scripts/sonde.py --plugin travail/modeles-par-role/essais/lanceur  # puis /lance /effort high : une commande lancée par un autre mod
 tmux attach -t sonde                  # jouer les scénarios, puis Ctrl-b d
 python3 scripts/sonde.py --touches Down Enter      # sans s'attacher : des touches tmux (le dialogue de confiance d'un dossier neuf)
 python3 scripts/sonde.py --envoyer "/compact garde le mot banane" --attendre 30 --voir  # un texte puis Entrée, 30 s d'attente, la fin du volet

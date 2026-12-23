@@ -43,7 +43,7 @@ const PANE = {
 } as const
 const BAND = {
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} },
 } as const
 
 /** Une mission active dans la discussion `session`, après un appel de l'outil `flow`. */
@@ -326,17 +326,17 @@ test('sans git : les lots partent dans des workers ; raisons et autres lots affi
   // Un autre lot, dans des workers : une session par groupe, la mission reste ici.
   await ui.press({ key: 'launch-parallel-linked-1' })
   const text = filled.at(-1)!
-  expect(text).toMatch(/^Confie chacun de ces groupes à son worker, en parallèle, pour la mission « Boutique » : Groupe C \(Statut de commande\) : 1\) c1 — Statut de commande — effort calculé : medium ∥ Groupe E \(Enquêtes\) : 1\) e1 — Enquête transporteur — effort calculé : medium\./)
+  expect(text).toMatch(/^Confie chacun de ces groupes à son worker, en parallèle, pour la mission « Boutique » : Groupe C \(Statut de commande\) : 1\) c1 — Statut de commande — Opus medium ∥ Groupe E \(Enquêtes\) : 1\) e1 — Enquête transporteur — Opus medium\./)
   expect(text).toMatch(/Puis lance une session par groupe, avec un titre qui commence par « Boutique · Groupe <id> · »/)
   for (const word of ['start_session', 'use_worktree', 'branch_name', "Dans l'app Desktop", 'Dans le CLI']) expect([word, text.includes(word)]).toEqual([word, false])
   expect(text).toMatch(/puis lance chaque session par le shell : claude --bg -n 'Boutique · Groupe <id> · <thème>' --effort <effort>/)
   // Plusieurs groupes : l'effort calculé se lit groupe par groupe.
-  expect(text).toContain('Effort de chaque session (<effort>) : l’effort calculé sur la ligne de son groupe ; high si un choix de conception reste à faire à son groupe.')
+  expect(text).toContain('Effort de chaque session (<effort>) : l’effort calculé, celui de la ligne de son groupe, sauf si un choix de conception reste à faire à son groupe (comment le dire au lancement : plus bas).')
   expect(text).toContain("Dis-moi en une ligne, pour chaque groupe, l'effort pris et, s'il s'écarte du calcul, pourquoi.")
   // Plus de question d'effort : xhigh vient de la ligne « Jugement » d'un ticket, Fable du seul bouton.
-  expect(text).toContain('pendant un ticket « Jugement : oui », en xhigh : ne relève pas son effort pour ces tickets')
+  expect(text).toContain('Pendant un ticket sensible, « Jugement : oui » ou « Design : oui », le mod de la session relève lui-même son effort')
   expect(text).toContain("Ne me pose aucune question sur l'effort.")
-  expect(text).toContain('Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable » le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »).')
+  expect(text).toContain('Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable », ou un rôle que j’ai réglé sur Fable, le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »).')
   expect(text).not.toContain('(Recommandé)')
   expect(text).not.toContain('si son effort est xhigh')
   expect(text).toContain('(sans -w : ce dossier n’a pas de git)')
@@ -373,7 +373,7 @@ test('dans un dépôt git aussi, chaque lot part dans des workers, jamais par /i
   expect(await ui.find({ key: 'launch-parallel-2' })).toBeUndefined()
   await ui.press({ key: 'launch-parallel-linked-2' })
   await ui.unmount()
-  expect(filled.at(-1)).toMatch(/^Confie chacun de ces groupes à son worker, en parallèle, pour la mission « Boutique » : Groupe D \(Commandes\) : 1\) d1 — Délai de livraison — effort calculé : medium ∥ Groupe E \(Enquêtes\)/)
+  expect(filled.at(-1)).toMatch(/^Confie chacun de ces groupes à son worker, en parallèle, pour la mission « Boutique » : Groupe D \(Commandes\) : 1\) d1 — Délai de livraison — Opus medium ∥ Groupe E \(Enquêtes\)/)
 })
 
 test('le worker se déclare : son panneau le dit, ses skills ne lancent aucune mission', { timeoutMs: 15000 }, async ($, on) => {
@@ -861,9 +861,9 @@ test('un groupe rendu sans revue : « Revue du groupe · worker » la demande à
   // Aucune branche principale dans une commande ; seule la fusion du manager, en avance rapide, nomme la branche du groupe.
   expect(text).not.toMatch(/git merge --ff-only (?!<branche du groupe>)/)
   // La fusion passe par le script de fusion du plugin installé, que le mod chargé connaît (`mergeMovedText` de closing.ts).
-  expect(text).toContain("Au compte rendu : vérifier son travail, fusionner sa branche (par le script de fusion, depuis le clone principal, timeout Bash à 600000 (au-delà : arrière-plan et Monitor) : node '")
+  expect(text).toContain("Au compte rendu : vérifier son travail, fusionner sa branche (par le script de fusion, depuis le clone principal, lancé d’emblée en arrière-plan, sous Monitor : node '")
   // e1 ne dit pas s'il touche une zone sensible : dans le doute, le groupe est sensible, sa revue part sans --fix.
-  expect(text).toContain('2) lancer elle-même la revue, par l\'outil Skill, sans spécialiste qui l\'enveloppe : /code-review tourne en exécution dérivée de celui qui la lance, à l\'effort de son niveau (seule une session qui ne tourne pas sur Opus la confie à un spécialiste relecteur de modèle opus, qui la lance lui-même ; règle des revues, config/rules/agents.md et son détail config/reference/revues.md, une fois installés) ; la revue est /code-review high (outil Skill « code-review », arguments « high <plage> consignes : <chemin> ») sur les seuls commits du groupe')
+  expect(text).toContain('2) lancer elle-même la revue, par l\'outil Skill, sans spécialiste qui l\'enveloppe : /code-review tourne en exécution dérivée de celui qui la lance, à l\'effort de son niveau (si cette session ne tourne pas sur la famille opus (le modèle que nomme son prompt système), ou si son mod envoie ses requêtes sur un modèle d\'une autre famille que celle-là (une note de flow-board, « tes requêtes partent sur … », ou la réponse à son appel « delegate » le nomme ; un effort seul changé ne compte pas), elle confie cette revue à un spécialiste relecteur (outil Agent, type general-purpose, modèle opus, effort high, passés explicitement), qui la lance lui-même ; le relecteur à qui elle est confiée la fait lui-même, sans la confier à nouveau ; une session qui doit la confier et ne peut pas lancer de spécialiste s\'arrête et le dit, sans relire sur un autre modèle ; règle des revues, config/rules/agents.md et son détail config/reference/revues.md, une fois installés) ; la revue est /code-review high (outil Skill « code-review », arguments « high <plage> consignes : <chemin> ») sur les seuls commits du groupe')
   expect(text).not.toContain('high --fix')
   // Dit hors zone sensible, le groupe garde --fix.
   await $.tool.call({ tool: TOOL, tickets: [{ id: 'e1', name: 'Enquête transporteur', status: 'done', sensitive: false, logic: true }, { id: 'e2', name: 'Enquête relances', status: 'done', sensitive: false, logic: true }] } as any)
@@ -875,7 +875,7 @@ test('un groupe rendu sans revue : « Revue du groupe · worker » la demande à
   // La consigne des relecteurs : celle de la procédure des sessions de groupe, citée par son chemin.
   expect(text).toMatch(/en lui donnant la liste des choix déjà déclarés dans \{"decided": …\} de l'outil flow \(ceux que tu connais, ceux de la session compris\), à ne pas défaire par préférence, en signalant tout cas où l.un d.eux produit un défaut, avec son scénario et la consigne des relecteurs \(section 7 de la procédure des workers de groupe, \S*reference\/procedure-groupe\.md\), par son fichier de consignes, et en lui demandant de se concentrer sur les interactions entre les tickets/)
   // La sécurité par un spécialiste relecteur limité aux commits du groupe, jamais /security-review.
-  expect(text).toMatch(/4\) juger si une revue de sécurité vaut la peine .* la confier à un spécialiste relecteur \(outil Agent, type general-purpose, modèle opus, effort high, en une seule passe : il cherche et vérifie lui-même, sans lancer d'agent\), en lecture seule, avec pour seul périmètre les commits du groupe/)
+  expect(text).toMatch(/4\) juger si une revue de sécurité vaut la peine .* la confier à un spécialiste relecteur \(outil Agent, type general-purpose, description « Sécurité · groupe <lettre> », modèle opus, effort high, en une seule passe : il cherche et vérifie lui-même, sans lancer d'agent\), en lecture seule, avec pour seul périmètre les commits du groupe/)
   expect(text).not.toMatch(/sécurité[^;]*effort xhigh\)/)
   expect(text).toContain('{"reviewed": ["E"]}')
   expect(text).not.toMatch(/copie/)
@@ -1078,8 +1078,8 @@ test('le brief des sessions de groupe : plus de renommage à la main, background
   // La fusion d'un groupe, par le script de fusion (`mergeMovedText` de closing.ts) : l'avance rapide dans le clone
   // principal, refusée, la branche de travail amenée dans le worktree du groupe et une avance rapide de plus ; jamais une
   // fusion en cours ici ; une série de décisions commitée après la fusion ou avant.
-  expect(first).toContain("fusionner sa branche (par le script de fusion, depuis le clone principal, timeout Bash à 600000 (au-delà : arrière-plan et Monitor) : node '")
-  expect(first).toContain("/scripts/fusion-groupe.mjs' --worktree '<nom du worktree du groupe>' --travail '<branche de travail>', valeurs citées et en forme (sinon ne lance rien, dis-le-moi) ; il fait l’avance rapide, amène au besoin la branche de travail dans le worktree, et rend en dernière ligne son verdict (FUSIONNÉ, ARRÊT, ÉCHEC) et son bilan, à suivre tel quel ; une série de décisions se commite après la fusion ou avant, jamais pendant (elle casserait l’avance rapide))")
+  expect(first).toContain("fusionner sa branche (par le script de fusion, depuis le clone principal, lancé d’emblée en arrière-plan, sous Monitor : node '")
+  expect(first).toContain("/scripts/fusion-groupe.mjs' --worktree '<nom du worktree du groupe>' --travail '<branche de travail>', valeurs citées et en forme (sinon ne lance rien, dis-le-moi) ; il fait l’avance rapide, amène au besoin la branche de travail dans le worktree, et rend en dernière ligne son verdict et son bilan, à suivre tel quel ; RELECTURE : le geste nommé fait, relance avec --regles-vues ; une série de décisions se commite après la fusion ou avant, jamais pendant)")
   expect(first).not.toContain('--no-ff')
   // Un groupe déjà confié : la discussion a déjà son nom, pas de nouvelle demande.
   await ui.press({ key: 'launch-linked-A' })

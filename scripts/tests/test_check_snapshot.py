@@ -3,6 +3,7 @@ check_snapshots) : au pre-commit d'un worktree, un fichier indexé qu'une réfé
 `refs/worktree/flow-board/<id>` porte à une autre version est signalé, sans refuser le commit.
 python3 -m unittest discover -s scripts/tests."""
 
+import os
 import re
 import subprocess
 import sys
@@ -239,6 +240,7 @@ class StaleSnapshotTest(unittest.TestCase):
         [warning], _ = check.stale_snapshots()
         self.assertIn("snapshot.mjs --staged 07 'plugins/essai/hooks/un fichier.ts'", warning)
 
+    @unittest.skipIf(os.name == "nt", "caractère de contrôle dans un nom de fichier : refusé par Windows")
     def test_chemin_avec_caractere_de_controle_jamais_cite_tel_quel(self):
         odd = "plugins/essai/hooks/a\u202e\x1b[31m.ts"
         self.write(odd, "x 1\n")

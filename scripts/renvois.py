@@ -10,11 +10,25 @@ d'une adresse (`https://hôte:8080`) n'en est pas un. Chaque renvoi des fichiers
 - un chemin absolu, avec un segment « .. », qui sort du dépôt (lien symbolique compris) ou qui n'est
   pas dans `git ls-files` (chemin comparé tel qu'écrit, et le fichier qu'il vise aussi) : « refusé,
   non lu », sans échec ;
+- un nom de fichier nu (sans « / » ni « \\ », qui finit par une extension de fichier connue : `.py`, `.ts`,
+  `.md`, `.json`… ; un hôte et son port, `example.com:8080`, reste « refusé, non lu ») que git ne suit pas
+  tel quel : quand un seul chemin suivi
+  a exactement ce nom pour dernier segment, le renvoi est relu contre lui (avec les mêmes gardes), une
+  ligne « nom nu résolu en <chemin> ; écris le chemin entier » le dit, et un constat sur lui porte
+  « (nom nu résolu en <chemin>) » ; quand aucun ou plusieurs le portent, « chemin incomplet » (les
+  candidats nommés, cinq au plus), sans rien ouvrir. Un nom de la racine non suivi (un `.env` ignoré,
+  comparé en chaîne exacte à la liste de la racine) reste « refusé, non lu », sans échec ; absent de la
+  copie relue (un worktree n'a pas le `.env` du clone principal), il sort « chemin incomplet » ;
 - une ligne (la première ou la dernière d'une plage) au-delà de la fin du fichier : « hors fichier » ;
 - sinon, le nom entre accents graves le plus proche du renvoi dans la même phrase (un identifiant, pas
   un chemin ni un nom de fichier ; la distance se compte du bord du renvoi, avant ou après lui ; à
   égalité, celui d'avant) : présent à 3 lignes au plus de la plage citée, le renvoi est juste ; présent
-  ailleurs dans le fichier, « décalé : <nom> est ligne <n> » ; absent du fichier, « absent ». Un nom
+  ailleurs dans le fichier, « décalé : <nom> est ligne <n> », sauf quand la plage tient tout entière
+  dans la déclaration de premier niveau de ce nom (de sa première à sa dernière ligne, lue comme
+  `scripts/show.py --decl`), loin de son mot-clé : juste aussi. Cette lecture des déclarations ne se fait
+  que pour un renvoi qui serait « décalé », et la règle des 3 lignes reste seule pour un nom qualifié, un
+  nom déclaré zéro ou plusieurs fois, une déclaration peut-être coupée ou un fichier dont les
+  déclarations ne se lisent pas ; absent du fichier, « absent ». Un nom
   qualifié (`Type.membre`) se cherche entier, sinon par son dernier membre (`membre`), qu'un fichier
   déclare seul ;
 - sans nom dans la phrase, le renvoi est juste si la ligne existe.
@@ -81,7 +95,7 @@ portait déjà (même commande, mêmes comptes) sur une ligne qui change autour 
 par famille (renvois, noms, recherches, citations), et une famille dont rien n'est vérifié le dit à part
 (« <famille> : aucun relu », « aucune citation relue »).
 
-Code 1 dès qu'un renvoi est décalé, absent ou hors fichier, qu'une citation est fausse, qu'un nom est
+Code 1 dès qu'un renvoi est décalé, absent, hors fichier ou à chemin incomplet, qu'une citation est fausse, qu'un nom est
 absent ou qu'un compte diffère ; 2 quand un
 fichier nommé est illisible (les autres sont relus quand même) ou que `git ls-files` échoue (rien
 n'est relu). Un fichier cité admis mais illisible est refusé, non lu. Les fichiers nommés
@@ -100,8 +114,9 @@ comprises). Une ligne « corrigé : <constat> → <numéro> » par renvoi rééc
 un renvoi dont le nom n'est pas une déclaration unique (absente, déclarée plusieurs fois, ou d'une lecture
 que `show.py` dit incertaine), dont le nom est qualifié (`Type.membre` : un membre), dont la phrase nomme
 aussi une autre déclaration du fichier cité (le renvoi la visait peut-être), dont la plage décalée sortirait
-du fichier, un renvoi « absent » ou « hors
-fichier » (les renvois refusés restent sur leur ligne « refusé, non lu », hors du compte des laissés) ; il
+du fichier, un renvoi « absent », « hors
+fichier » ou « chemin incomplet », un renvoi dont le chemin est un nom nu résolu (ni son chemin ni son
+numéro ne sont réécrits : « nom nu : écris le chemin entier, puis relance ») (les renvois refusés restent sur leur ligne « refusé, non lu », hors du compte des laissés) ; il
 n'écrit pas, et le dit (« non écrit »), un fichier nommé qui est un lien symbolique, hors du dépôt, non
 suivi par git, nommé par un chemin qui passe par un dossier lien symbolique sous la racine, aux fins de
 ligne en retour chariot seul (relu alors comme en texte, mais pas réécrit), ou changé entre sa lecture et
@@ -113,7 +128,8 @@ montre ce qui changerait (« corrigerait : … ») sans rien écrire, et les fic
 (code 2). Les renvois de
 ligne se périment dès qu'une autre mission touche le fichier : un ticket nomme plutôt une déclaration
 par son nom (`scripts/show.py --decl <fichier> <nom>`), et un renvoi cite son chemin depuis la racine
-du dépôt (un nom de fichier seul est refusé, non lu).
+du dépôt (un nom de fichier seul n'est relu que s'il désigne un seul fichier suivi ; sinon il échoue, sauf
+un nom refusé pour une autre raison ou un nom de la racine non suivi, refusés, non lus, comme plus haut).
 """
 
 import os
@@ -129,6 +145,7 @@ from pathlib import Path
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
 except Exception:
     pass
 
@@ -285,8 +302,9 @@ def resolved(lines, name):
     return name, found
 
 
-# Les déclarations lues de chaque fichier cité pendant un passage de --fix, par (chemin, lignes lues) : un
-# fichier n'est lu qu'une fois, quel que soit le nombre de ses renvois et de noms de leurs phrases.
+# Les déclarations lues de chaque fichier cité pendant un passage (--fix, ou un renvoi qui serait « décalé »),
+# par (chemin, lignes lues) : un fichier n'est lu qu'une fois, quel que soit le nombre de ses renvois et de
+# noms de leurs phrases.
 DECLARATIONS = {}
 
 
@@ -296,7 +314,7 @@ def declarations_of(target, lines):
     key = (str(target), hash("\n".join(lines)))
     if key in DECLARATIONS:
         return DECLARATIONS[key]
-    # Chargé seulement pour --fix (il charge deplace.py), depuis le dossier de ce script même lancé par
+    # Chargé seulement pour --fix ou un renvoi qui serait « décalé » (il charge deplace.py), depuis le dossier de ce script même lancé par
     # `python3 -I`, qui ne l'ajoute pas au chemin des modules ; ajouté une fois.
     here = str(Path(__file__).resolve().parent)
     if here not in sys.path:
@@ -335,6 +353,22 @@ def declaration_line(target, lines, name):
     if [d for d in decls if d[0] == name][0][4]:
         return None, f"{name} est peut-être coupé dans un gabarit (lecture par lignes)"
     return mine[0], None
+
+
+def inside_declaration(target, lines, name, first, last):
+    """Vrai quand la plage citée (`first` à `last`) tient tout entière entre la première et la dernière ligne
+    de la déclaration de premier niveau `name` du fichier cité, lue comme `scripts/show.py --decl` : un
+    renvoi vers le corps d'une fonction, loin de son mot-clé. Faux pour un nom qualifié (`Type.membre`), un
+    nom déclaré zéro ou plusieurs fois au premier niveau, une déclaration peut-être coupée, ou un fichier
+    dont les déclarations ne se lisent pas (sa lecture incertaine comprise) : la règle des 3 lignes reste."""
+    if "." in name.strip("."):
+        return False
+    decls, _ = declarations_of(target, lines)
+    mine = [d for d in decls or [] if d[0] == name]
+    if len(mine) != 1 or mine[0][4]:
+        return False
+    low, high = min(first, last), max(first, last)
+    return mine[0][1] <= low and high <= mine[0][3]
 
 
 def fix_line(target, lines, name, sentence, start, end):
@@ -406,9 +440,36 @@ def paragraphs(text):
     return out
 
 
-def check_text(text, label, root, known, cache, fixes=None):
+def bare_name(path, root, known, root_names):
+    """Pour un chemin cité sans « / » ni « \\ » que git ne suit pas tel quel (un nom nu, « model.ts ») :
+    (l'unique chemin suivi dont le dernier segment est exactement ce nom, None), ou (None, le constat
+    « chemin incomplet … ») quand aucun ou plusieurs chemins suivis le portent. None pour tout autre chemin,
+    jugé comme aujourd'hui par `admitted` : un chemin qui porte un « / », un chemin suivi, un chemin
+    qu'`admitted` refuse pour une autre raison (absolu, « .. »), ou un nom de la racine du dépôt qui n'est
+    pas suivi (un `.env` ignoré par git), comparé en chaîne exacte à `root_names` (les noms de la racine, lus
+    une fois) : aucun chemin n'est bâti depuis le texte relu. Rien n'est ouvert ici : seul `known` est lu,
+    et le chemin rendu passe ensuite par `admitted` comme tout autre."""
+    if "/" in path or "\\" in path or admitted(path, root, known)[1] != "non suivi par git":
+        return None
+    # Un hôte et son port (`proxy.local:3128`, `example.com:8080`) a la forme d'un nom nu : seul un nom qui
+    # finit par une extension de fichier connue (`FILE_NAME`) est résolu, les autres restent refusés.
+    if not FILE_NAME.search(path) or path in root_names:
+        return None
+    found = sorted(p for p in known if p.rsplit("/", 1)[-1] == path)
+    if len(found) == 1:
+        return found[0], None
+    if not found:
+        return None, "chemin incomplet : aucun fichier suivi ne porte ce nom ; écris le chemin depuis la racine du dépôt"
+    shown = ", ".join(found[:5]) + (f" et {len(found) - 5} autre(s)" if len(found) > 5 else "")
+    return None, f"chemin incomplet : {len(found)} fichiers suivis portent ce nom ({shown}) ; écris le chemin entier"
+
+
+def check_text(text, label, root, known, cache, fixes=None, resolved=None):
     """Les constats d'un texte : (faux, refusés, relus), chaque constat « <label>:<n> : `<renvoi>` : … ».
-    `cache` garde, par chemin cité, ce qu'`admitted` en a dit, les lignes lues et le chemin résolu. Avec
+    Un nom nu (`bare_name`) est relu contre l'unique chemin suivi qui le porte, son constat suivi de « (nom nu
+    résolu en <chemin>) », et `resolved` (une liste) reçoit une ligne qui le dit ; sinon c'est un renvoi faux,
+    « chemin incomplet ». `cache` garde, par chemin cité, ce qu'`admitted` en a dit, les lignes lues et le
+    chemin résolu, et, sous la clé (« nom nu », <nom>), ce que `bare_name` en a dit. Avec
     `fixes` (une liste, pour --fix), chaque renvoi « décalé » y ajoute sa correction : (constat, None,
     [(début, fin, chiffres)…] : la place dans `text` des chiffres de chaque numéro et leur nouvelle valeur)
     quand son nom est une déclaration de premier niveau unique du fichier cité, sa plage gardant sa
@@ -425,12 +486,34 @@ def check_text(text, label, root, known, cache, fixes=None):
             offset = at + len(sentence)
             for m in REF.finditer(sentence):
                 path, first = m.group(1), int(m.group(2))
-                if path.startswith("//"):  # l'hôte d'une adresse, pas un fichier
+                if not is_file_ref(path):
                     continue
                 seen += 1
                 last = int(m.group(3)) if m.group(3) else first
                 n = start + block.count("\n", 0, at + m.start())
                 where = f"{label}:{n} : `{m.group(0)}`"
+                # Un nom nu (« model.ts ») : relu contre l'unique chemin suivi qui porte ce nom, sinon « chemin
+                # incomplet ». Sa résolution se garde à part dans `cache`, sous une clé qui n'est pas un chemin :
+                # `cited_lines` (noms et recherches cités) ne la voit jamais, et garde son refus d'aujourd'hui.
+                bare_key = ("nom nu", path)
+                if bare_key not in cache:
+                    if ("racine",) not in cache:
+                        try:
+                            cache[("racine",)] = set(os.listdir(root))
+                        except OSError:
+                            cache[("racine",)] = set()
+                    cache[bare_key] = bare_name(path, root, known, cache[("racine",)])
+                bare = cache[bare_key]
+                if bare and bare[1]:
+                    wrong.append(f"{where} : {bare[1]}")
+                    if fixes is not None:
+                        fixes.append((wrong[-1], None, []))
+                    continue
+                note = ""
+                if bare:
+                    path, note = bare[0], f" (nom nu résolu en {bare[0]})"
+                    if resolved is not None:
+                        resolved.append(f"{where} : nom nu résolu en {path} ; écris le chemin entier")
                 if path not in cache:
                     target, reason = admitted(path, root, known)
                     lines = None
@@ -446,13 +529,19 @@ def check_text(text, label, root, known, cache, fixes=None):
                     continue
                 name = name_near(sentence, m.start(), m.end())
                 said = judge(path, lines, first, last, name)
+                if said and said.startswith("décalé") and inside_declaration(target, lines, name, first, last):
+                    said = None
                 if not said:
                     continue
-                wrong.append(f"{where} : {said}")
+                wrong.append(f"{where} : {said}{note}")
                 if fixes is None:
                     continue
                 if not said.startswith("décalé"):
                     fixes.append((wrong[-1], None, []))
+                    continue
+                # Un nom nu résolu n'est jamais réécrit, ni son numéro : le fichier n'est choisi que par son nom.
+                if note:
+                    fixes.append((wrong[-1], "nom nu : écris le chemin entier, puis relance", []))
                     continue
                 line, why = fix_line(target, lines, name, sentence, m.start(), m.end())
                 shift = line - first if line else 0
@@ -699,6 +788,29 @@ def cited_lines(path, root, known, cache, read=None):
     return cache[path][:2]
 
 
+def is_file_ref(path):
+    """Vrai si le chemin d'un renvoi `chemin:ligne` vise un fichier : l'hôte d'une adresse (`//hôte:8080`) n'en
+    est pas un."""
+    return not path.startswith("//")
+
+
+def is_read_pair(path, known):
+    """Vrai si le second terme d'une paire « `nom` (`chemin`) » se relit : il a l'air d'un chemin (un `/` ou une
+    extension de fichier, ou il est dans `known`, les fichiers suivis), sans « :<ligne> » (la forme d'un renvoi)
+    et sans être l'hôte d'une adresse ; `objet.champ` n'en est pas un."""
+    return not (LINE_SUFFIX.search(path) or not PATH_SHAPED.fullmatch(path) or path.startswith("//")
+                or "/" not in path and not FILE_NAME.search(path) and path not in known)
+
+
+def has_reference(text, known=frozenset()):
+    """Vrai si un paragraphe du texte (`paragraphs` : blocs de code sautés) porte un renvoi `chemin:ligne` ou
+    une paire « `nom` (`chemin`) » que ce script relit (`is_file_ref`, `is_read_pair`, comme `check_text` et
+    `check_names`), sans rien ouvrir ni juger s'il est juste. Lu par `scripts/decision.py`."""
+    return any(any(is_file_ref(m.group(1)) for m in REF.finditer(block))
+               or any(is_read_pair(m.group("path"), known) for m in NAME_PAIR.finditer(block))
+               for _, block in paragraphs(text))
+
+
 def check_names(text, label, root, known, cache):
     """Les paires « `nom` (`chemin`) » d'un texte : (absentes, non lues, relues). Seul un second terme qui a
     l'air d'un chemin (un `/` ou une extension de fichier, sans « :<ligne> », la forme d'un renvoi) se relit ; il passe
@@ -708,8 +820,7 @@ def check_names(text, label, root, known, cache):
     for start, block in paragraphs(text):
         for m in NAME_PAIR.finditer(block):
             name, path = m.group("name"), m.group("path")
-            if LINE_SUFFIX.search(path) or not PATH_SHAPED.fullmatch(path) or path.startswith("//") \
-                    or "/" not in path and not FILE_NAME.search(path) and path not in known:
+            if not is_read_pair(path, known):
                 continue
             seen += 1
             where = f"{label}:{start + block.count(chr(10), 0, m.start())} : « {m.group(0)} »"
@@ -982,6 +1093,8 @@ def main(argv=None, root=None):
     search_wrong, search_skipped, search_seen, search_failed = [], [], 0, 0
     # Avec --fix : ce qui est corrigé (ou le serait, avec --essai), ce qui est laissé, les fichiers non écrits.
     fixed, left, unwritten = [], [], []
+    # Les noms nus résolus : une ligne d'information chacun, hors des comptes.
+    resolved = []
     for name in args:
         try:
             # Lu en octets puis décodé : les fins de ligne restent telles quelles, et --fix réécrit le reste
@@ -997,7 +1110,7 @@ def main(argv=None, root=None):
         if lone_cr:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
         fixes = [] if fix else None
-        w, s, n = check_text(text, name, root, known, cache, fixes)
+        w, s, n = check_text(text, name, root, known, cache, fixes, resolved)
         skipped += s
         seen += n
         if fix:
@@ -1027,8 +1140,8 @@ def main(argv=None, root=None):
         search_skipped += [said for _, _, said in s]
         search_seen += n
     shown = fixed + left + unwritten if fix else wrong
-    for line in (shown + names_wrong + search_wrong + cited_wrong + skipped + names_skipped + search_skipped
-                 + cited_skipped + cited_unparsed + unread):
+    for line in (shown + names_wrong + search_wrong + cited_wrong + resolved + skipped + names_skipped
+                 + search_skipped + cited_skipped + cited_unparsed + unread):
         print(line)
     print(f"{len(wrong)} renvoi(s) faux, {len(skipped)} refusé(s) non lu(s), sur {seen} relu(s)")
     print(f"{len(names_wrong)} nom(s) absent(s), {len(names_skipped)} non lu(s), sur {names_seen} relu(s)")

@@ -8,7 +8,7 @@
 // `tests/dessin.test.mjs` refuse deux espaces ordinaires de suite dans un texte, `gap` et une
 // prop à `undefined`, ici comme dans `cells.ts` et `svg.ts`.
 
-import type { SyncState, AgentStatus, AgentsWindow, AdvisorCall, AdvisorLane, Artifact, ArtifactKind, Board, Closing, Detour, FlowItem, FlowPhase, FlowStep, FoundTask, ItemStatus, Live, Relay, Run, SecurityCheck, Tab, AgentLane, AgentMark, AgentType, RegistryAgent, SegmentKind, SessionRegistry, Ticket, ToolFamily, TicketGroup, TicketStatus, Tone, UiState } from '../types'
+import type { Suspension, SyncState, AgentStatus, AgentsWindow, AdvisorCall, AdvisorLane, Artifact, ArtifactKind, Board, Closing, Detour, FlowItem, FlowPhase, FlowStep, FoundTask, ItemStatus, Live, Relay, Run, SecurityCheck, Tab, AgentLane, AgentMark, AgentType, RegistryAgent, SegmentKind, SessionRegistry, Ticket, ToolFamily, TicketGroup, TicketStatus, Tone, UiState } from '../types'
 import { ANYTIME_GROUPS, C, CODE_SKILLS, COMMAND_GROUPS, FLOW_COMMANDS, LAUNCHERS, SKILLS, commandLineOf, slashOf, type AnytimeTool, type SkillDef, type StepDef } from './catalog.ts'
 import {
   holdMapOf,
@@ -91,7 +91,8 @@ import type { LinkedSession, LinkedState } from './linked.ts'
 import type { HistoryEntry } from './history.ts'
 import { forgetCount, forgetText } from './erase.ts'
 import { seatState } from './seat.ts'
-import { FABLE_STUCK_WORDS, leadEffort, leadEffortPill, opusBack, quotaText, type LeadEffort, type QuotaWindow } from './effort.ts'
+import { DEFAULT_ROLES, fableStuckWords, NO_STEP, cooSetting, leadEffortPill, leadRequest, leadSetting, quotaText, type LeadEffort, type LeadStep, type QuotaWindow, type RoleSettings } from './effort.ts'
+import { suspensionText } from './suspension.ts'
 import { cooAgentRows, type CooStatement, type CooStation } from './coo.ts'
 import { WORKING_LABEL, workerLabel } from './worker-label.ts'
 import { agentsListRows, cooBandParts, coordinationRows, foldLines, nightParts, type CooAction, type CooDo, type CooBar, type CooFrame, type CooPart, type CooPill, type CooRoad, type CooRow, type CooShow, type CooTile } from './coo-view.tsx'
@@ -196,18 +197,16 @@ export type View = {
   relay?: Relay | null
   /** Le registre des spécialistes de cette session (onglet Agents). */
   agents?: SessionRegistry | null
-  /** Dans un worker : la règle d'effort que le mod a appliquée à sa dernière requête (un ticket sensible ou de jugement en cours), null sinon. */
+  /** Dans un worker : la règle de sa dernière requête (un ticket sensible, de jugement ou de design en cours, la marque « worker Fable »), sous ce que la personne a tapé depuis ; null sans règle. */
   workerEffort?: LeadEffort | null
-  /** Le mod peut imposer Fable 5.2 au fil principal (aucun `/model` tapé, Fable pas éteint) ; absent : non. */
-  isFableOn?: boolean
-  /** Fable éteint par le repli « Fable indisponible », sans `/model` tapé ; absent : non. */
-  isFableOff?: boolean
-  /** La dernière requête du fil principal partait déjà sur Fable sans réécriture du mod (un `/model` tapé) ; absent : non. */
-  isOnFable?: boolean
-  /** La dernière requête du fil principal partait sur Fable et le mod l'a ramenée sur Opus (`withOpusBack`) ; absent : non. */
-  isOpusBack?: boolean
-  /** Chez un manager, le cadrage fini et la session restée sur un modèle Fable (`isFableStuck`) : le bandeau dit « tape /model opus » ; absent : non. */
-  isFableStuck?: boolean
+  /** Le réglage en vigueur de chaque rôle, relu à ce rendu ; absent : les défauts. */
+  roles?: RoleSettings
+  /** La dernière requête du fil principal, d'où le bandeau tire le modèle qui part (`leadRequest`) ; absent : aucun ne se dit. */
+  leadStep?: LeadStep
+  /** Ce que la personne a tapé ici (un modèle, un effort), qui l'emporte sur le réglage du rôle : le bandeau le dit ; absent : rien. */
+  suspension?: Suspension
+  /** Chez un manager en cadrage ou au suivi de ses groupes, la session restée sur un modèle Fable (`fableStuckModel`) : le modèle de son rôle, que le bandeau dit de taper (« tape /model opus ») ; absent ou null : rien. */
+  fableStuck?: Parameters<typeof fableStuckWords>[0] | null
   /** Le suivi en défaut (S11, R2) : `true`, une écriture du registre refusée ; `'lost'`, un changement perdu. */
   agentsAlert?: boolean | 'lost'
   /** Le réglage « revue de sécurité » du projet, relu à ce rendu ; absent ou `unread` : montré « activée ». Jamais lu par une décision. */
@@ -293,7 +292,7 @@ export type Actions = {
   launchGroupLinked: (id: string) => unknown
   /** Le même worker, en xhigh imposé. */
   launchGroupLinkedXhigh: (id: string) => unknown
-  /** Le worker Fable (Fable 5.2 high par son mod), imposé sans question, avec son seul brief Fable. */
+  /** Le worker Fable (Fable à l'effort de son rôle, par son mod), imposé sans question, avec son seul brief Fable. */
   launchGroupLinkedFable: (id: string) => unknown
   /** Annule l'envoi d'un groupe à un worker qui n'a pas été lancé. */
   cancelGroupLinked: (id: string) => unknown
@@ -382,6 +381,8 @@ export type Actions = {
   cooTake: () => unknown
   /** Bandeau du COO : « Laisser », cette discussion ne demande plus le siège et redevient une discussion ordinaire. */
   cooLeave: () => unknown
+  /** « ↩ Réglage du rôle » : ce que la personne a tapé ne l'emporte plus, la requête suivante suit le réglage. */
+  resumeRole: () => unknown
   /** Vue Coordination : un geste sur la feuille de route (demande au Claude du COO, ou choix de l'endroit où elle vit). */
   cooDo: (d: CooDo) => unknown
   /** Un geste d'affichage de la vue Coordination (changer de page, déplier) : il n'écrit que l'état d'affichage du panneau, même pendant un tour. */
@@ -1250,7 +1251,7 @@ const groupsSection = (k: Kit, run: Run, plan: GroupPlan, view: View, act: Actio
       {plan.delegated.length > 0 &&
         T(k, `↗${NB}${plan.delegated.join(', ')} dans un worker : son avancement (tickets d'après Asana, commits, tests) s'affiche sur le groupe, marqué ↗. Claude vérifie le travail à sa note de fin, puis rend les statuts ici.`, { dim: true, wrap: 'wrap' })}
       {isNewHere &&
-        T(k, `↗${NB}« Worker » : Claude lance une session qui fait le groupe, à l'effort calculé, et la mission reste ici ; son mod la passe en xhigh le temps d'un ticket « Jugement : oui ». « ↗ xhigh » : la même session, lancée en xhigh, sans question sur l'effort, pour tout le groupe. « ↗ Fable » : un worker Fable, sur Fable 5.2 high, sans question : le seul chemin vers Fable.`, { dim: true, wrap: 'wrap' })}
+        T(k, `↗${NB}« Worker » : Claude lance une session qui fait le groupe, au modèle et à l'effort de son rôle, et la mission reste ici ; son mod monte l'effort le temps d'un ticket de jugement ou de design. « ↗ xhigh » : la même session, lancée en xhigh, sans question sur l'effort, pour tout le groupe. « ↗ Fable » : un worker Fable, à l'effort de son rôle, sans question.`, { dim: true, wrap: 'wrap' })}
     </Box>
   )
 }
@@ -2875,14 +2876,68 @@ const cooRoad = (k: Kit, key: string, road: CooRoad): unknown => {
   return <k.Box key={key}>{svgOf(k, laneRoadSvg(road.stations, px(cells), road.isLive, C.green), alt, road.isLive, false)}</k.Box>
 }
 
+/** La largeur du panneau sous laquelle une ligne en colonnes passe sa valeur et ses boutons sous son libellé. */
+const COLUMNS_MIN = 90
+/** Les largeurs, en cases, de la valeur (« Sonnet · medium modifié ») et des boutons (« [ Défaut ] [ Changer ] », leurs marges comprises) d'une ligne en colonnes. */
+const COLUMN_VALUE_CELLS = 24
+const COLUMN_ACTS_CELLS = 23
+
+/** Une ligne en colonnes (`CooRow.layout`) : son libellé, sa valeur, ses boutons à droite ; dans un panneau étroit, ou quand la valeur dépasse sa colonne (une raison en ambre), les deux derniers sous le premier, en retrait. */
+const cooColumns = (k: Kit, row: CooRow, act: Actions, now: number): unknown => {
+  const isNarrow = k.width < COLUMNS_MIN || (row.aside ?? []).map(p => p.text).join(' ').length > COLUMN_VALUE_CELLS
+  const label = line(k, cooTexts(k, row.parts, now), true)
+  const value = line(k, cooTexts(k, row.aside ?? [], now), true)
+  const acts = (row.actions ?? []).map(a => (
+    <k.Box key={`${a.key}-box`} marginLeft={1}>
+      {cooButton(k, a, act)}
+    </k.Box>
+  ))
+  if (isNarrow)
+    return (
+      <k.Box key={row.key} flexDirection="column">
+        {row.parts.length > 0 ? label : null}
+        <k.Box flexDirection="row" flexWrap="wrap" alignItems="center" marginLeft={2}>
+          {value}
+          {acts}
+        </k.Box>
+      </k.Box>
+    )
+  return (
+    <k.Box key={row.key} flexDirection="row" alignItems="center" justifyContent="space-between">
+      <k.Box flexShrink={1}>{label}</k.Box>
+      <k.Box flexDirection="row" alignItems="center" flexShrink={0}>
+        {row.aside ? <k.Box width={COLUMN_VALUE_CELLS} flexShrink={0}>{value}</k.Box> : null}
+        <k.Box {...(row.aside ? { width: COLUMN_ACTS_CELLS } : {})} flexDirection="row" justifyContent="flex-end" flexShrink={0}>
+          {acts}
+        </k.Box>
+      </k.Box>
+    </k.Box>
+  )
+}
+
+/** Un choix d'une ligne ouverte (`CooRow.layout`) : son libellé, puis ses boutons à la suite, en retrait. */
+const cooChoice = (k: Kit, row: CooRow, act: Actions, now: number): unknown => (
+  <k.Box key={row.key} flexDirection="row" flexWrap="wrap" alignItems="center" marginLeft={4}>
+    {line(k, cooTexts(k, row.parts, now))}
+    {(row.actions ?? []).map(a => (
+      <k.Box key={`${a.key}-box`} marginLeft={1}>
+        {cooButton(k, a, act)}
+      </k.Box>
+    ))}
+  </k.Box>
+)
+
 /**
  * Une ligne de la vue Coordination (les tuiles du point et la frise d'un couloir à part) : ses cases à cocher en tête (texte simple), ses morceaux de texte (précédés de la pastille
  * de nature de son rectangle quand elle l'ouvre), puis la rangée de ses boutons encadrés, sauf ceux que son rectangle pose à
  * son bas (`isActsLast`). Hors d'un rectangle, une ligne vide avant elle, sauf la suite d'un élément (`isPart`) ; dans un
- * rectangle, aucune. Une ligne à `maxLines` est repliée sur ses lignes, la dernière coupée par « … ».
+ * rectangle, aucune, sauf avant un sous-titre (`layout: 'title'`). Une ligne en colonnes ou un choix (`layout`) se dessine à
+ * part, ses boutons à la suite de son texte (`cooColumns`, `cooChoice`). Une ligne à `maxLines` est repliée sur ses lignes, la dernière coupée par « … ».
  */
 const cooRow = (k: Kit, row: CooRow, act: Actions, inFrame: boolean, chipOf: unknown, now: number): unknown => {
-  const top = inFrame || row.isPart ? 0 : 1
+  if (row.layout === 'columns') return cooColumns(k, row, act, now)
+  if (row.layout === 'choice') return cooChoice(k, row, act, now)
+  const top = (inFrame && row.layout !== 'title') || row.isPart ? 0 : 1
   if (row.kind === 'tiles') return cooTiles(k, row.key, row.tiles ?? [], now)
   if (row.kind === 'road' && row.road !== undefined) return cooRoad(k, row.key, row.road)
   // Un en-tête sans boutons ; un en-tête qui en porte (« Au départ ») se dessine comme une ligne, ses boutons sous lui. Ses
@@ -3013,7 +3068,7 @@ const cooPane = (k: Kit, view: View, s: CooStatement, act: Actions): unknown => 
   // L'onglet Agents du COO : le détail d'une mission ouverte depuis l'Historique, sinon la liste des managers ; un état
   // gardé qui désigne « Ici, maintenant » ou une discussion sans mission montre la liste (jamais la frise du COO).
   const isMissionShown = view.ui.agentsHistory?.startsWith('run:') === true
-  const body: unknown = tab === 'commands' ? commandsTab(k, act) : tab === 'agents' ? (isMissionShown ? agentsTab(k, view, act, cooDetailHead(k, view, act)) : cooAgentsTab(k, s, act, view.now)) : tab === 'history' && view.board ? historyTab(k, view.board, view, act) : coordinationTab(k, s, act, view.security ?? 'unread', view.ui, view.now)
+  const body: unknown = tab === 'commands' ? commandsTab(k, act, view.roles) : tab === 'agents' ? (isMissionShown ? agentsTab(k, view, act, cooDetailHead(k, view, act)) : cooAgentsTab(k, s, act, view.now)) : tab === 'history' && view.board ? historyTab(k, view.board, view, act) : coordinationTab(k, s, act, view.security ?? 'unread', view.ui, view.now)
   return (
     <k.Box flexDirection="column" paddingX={1} paddingBottom={1}>
       {tabsRow(k, view, null, act)}
@@ -3046,7 +3101,7 @@ const launcher = (k: Kit, act: Actions): unknown => {
 }
 
 /** Une ligne de commande : le bouton (qui met la commande dans le prompt) et ce qu'elle fait. */
-const commandRow = (k: Kit, skill: string, act: Actions): unknown => {
+const commandRow = (k: Kit, skill: string, act: Actions, roles: RoleSettings): unknown => {
   const { Box, Button } = k
   const d = SKILLS[skill]!
   return (
@@ -3054,12 +3109,12 @@ const commandRow = (k: Kit, skill: string, act: Actions): unknown => {
       <Box marginRight={1} flexShrink={0}>
         <Button key={`cmd-${skill}`} label={`${d.glyph} ${d.label}`} onPress={() => act.prepare(skill)} />
       </Box>
-      <Box flexShrink={1}>{T(k, `/${commandLineOf(skill)}${SEP}${d.verb}`, { dim: true, wrap: 'truncate-end' })}</Box>
+      <Box flexShrink={1}>{T(k, `/${commandLineOf(skill, roles)}${SEP}${d.verb}`, { dim: true, wrap: 'truncate-end' })}</Box>
     </Box>
   )
 }
 
-const commandsTab = (k: Kit, act: Actions): unknown[] => {
+const commandsTab = (k: Kit, act: Actions, roles: RoleSettings = DEFAULT_ROLES): unknown[] => {
   const { Box } = k
   return [
     launcher(k, act),
@@ -3069,7 +3124,7 @@ const commandsTab = (k: Kit, act: Actions): unknown[] => {
       {COMMAND_GROUPS.map(group => (
         <Box key={`g-${group.title}`} flexDirection="column" marginTop={1}>
           {T(k, group.title, { color: C.slate, bold: true })}
-          {group.skills.map(skill => commandRow(k, skill, act))}
+          {group.skills.map(skill => commandRow(k, skill, act, roles))}
         </Box>
       ))}
     </Box>,
@@ -3162,7 +3217,7 @@ const AUTO_BLOCKS: readonly string[] = [
   'fixer ou affaiblir un invariant, ou un changement qui contredit une décision déjà prise ;',
   'une suppression sans retour ou une exposition de tes données hors du poste (une publication) ;',
   'laisser une faille de sécurité sans correctif ;',
-  'le chemin Fable d’un worker (Claude ne le prend jamais seul : il le suggère seulement pour un bug qu’Opus n’a pas résolu ; xhigh vient de la ligne « Jugement » d’un ticket, déclarée) ;',
+  'le chemin Fable d’un worker (Claude ne le prend jamais seul : il le suggère seulement pour un bug non résolu ; un rôle que tu as réglé sur Fable s’applique sans question ; l’effort relevé d’un ticket de jugement vient de sa ligne « Jugement », déclarée) ;',
   'une dépense ou une action externe hors de la mission (dépendance lourde, service tiers).',
 ]
 
@@ -3553,7 +3608,7 @@ export const drawPane = (k: Kit, view: View, act: Actions): unknown => {
       <Box flexDirection="column" paddingX={1} paddingBottom={1}>
         {welcome(k, board)}
         {tabsRow(k, view, null, act)}
-        {view.ui.tab === 'commands' ? commandsTab(k, act) : view.ui.tab === 'agents' ? agentsTab(k, view, act) : [launcher(k, act), anytimeCard(k, act)]}
+        {view.ui.tab === 'commands' ? commandsTab(k, act, view.roles) : view.ui.tab === 'agents' ? agentsTab(k, view, act) : [launcher(k, act), anytimeCard(k, act)]}
       </Box>
     )
   }
@@ -3566,7 +3621,7 @@ export const drawPane = (k: Kit, view: View, act: Actions): unknown => {
   const tab = view.ui.tab
   const body: unknown[] =
     tab === 'commands'
-      ? commandsTab(k, act)
+      ? commandsTab(k, act, view.roles)
       : tab === 'agents'
         ? agentsTab(k, view, act)
         : tab === 'history' || !run
@@ -3599,6 +3654,33 @@ const bandTag = (k: Kit, label: string | null, color: string): unknown => (
   </k.Box>
 )
 
+/** Le bouton du bandeau qui rend la main au réglage du rôle. */
+const RESUME_ROLE = `↩${NB}Réglage${NB}du${NB}rôle`
+
+/**
+ * Ce que la personne a tapé et qui l'emporte sur le réglage du rôle, avec le bouton qui le lève : le texte se coupe
+ * quand la place manque, le bouton jamais. Rien quand rien n'est suspendu.
+ */
+const suspensionNodes = (k: Kit, view: View, act: Actions, separator = false): unknown[] => {
+  const text = suspensionText(view.suspension)
+  if (text === null) return []
+  const { Box, Button } = k
+  return [
+    ...(separator ? [T(k, '·', { dim: true })] : []),
+    <Box flexShrink={1}>{T(k, text.replace(/ /g, NB), { color: C.amber, bold: true, wrap: 'truncate-end' })}</Box>,
+    <Button key="band-role" plain={true} label={RESUME_ROLE} onPress={() => act.resumeRole()} />,
+  ]
+}
+
+/**
+ * L'effort de la discussion, pour ce que dit le bandeau : celui de la piste, le dernier connu ; sous un effort tapé, celui
+ * du dernier relevé, inconnu après `/effort auto` ou son curseur, jusqu'à la requête suivante.
+ */
+const bandEffort = (view: View): string | undefined => {
+  const main = view.agents?.main
+  return view.suspension?.effort && main?.sent ? main.sent.session.effort : main?.effort
+}
+
 /**
  * Le bandeau d'accueil, tant que la discussion n'a pas de mission active : une ligne qui le dit,
  * et, si le projet en a une en pause ou suivie ailleurs, la plus récente à reprendre. Un
@@ -3616,18 +3698,19 @@ export const drawWelcomeBand = (k: Kit, view: View, act: Actions): unknown => {
   // La discussion du COO ne reprend pas de mission : pas de proposition de reprise.
   const latest = view.board && !delegated && !isCoo && !isCooAway ? [...resumable(view.board)].sort((x, y) => y.updatedAt - x.updatedAt)[0] : undefined
   const def = latest ? SKILLS[latest.entry] : undefined
-  // Dans un worker : l'effort que le mod impose pendant un ticket sensible ou de jugement en cours, quand il change celui de la session.
-  const effortPill = delegated !== undefined && view.workerEffort ? leadEffortPill(view.workerEffort, view.agents?.main?.effort) : null
+  // Dans un worker : l'effort que le mod impose pendant un ticket sensible, de jugement ou de design en cours, quand il change celui de la session.
+  const effortPill = delegated !== undefined && view.workerEffort ? leadEffortPill(view.workerEffort, bandEffort(view)) : null
   if (isCoo || isCooAway) {
     return (
       <Box key="flow-welcome" flexDirection="row" alignItems="center" justifyContent="space-between" width={width}>
         <Box flexShrink={1}>
           {line(k, [
             bandTag(k, 'Flow', C.violet),
-            ...(isCoo && view.coo ? cooBandParts(view.coo, view.agents?.main?.effort).map(p => T(k, p.text, { ...(p.color ? { color: p.color } : {}), ...(p.bold ? { bold: true } : {}), ...(p.dim ? { dim: true } : {}) })) : [T(k, `◆${NB}COO`, { color: C.teal, bold: true })]),
+            ...(isCoo && view.coo ? cooBandParts(view.coo, bandEffort(view), leadRequest(cooSetting(view.roles ?? DEFAULT_ROLES), view.leadStep ?? NO_STEP)).map(p => T(k, p.text, { ...(p.color ? { color: p.color } : {}), ...(p.bold ? { bold: true } : {}), ...(p.dim ? { dim: true } : {}) })) : [T(k, `◆${NB}COO`, { color: C.teal, bold: true })]),
             isCoo && view.coo?.night && T(k, '·', { dim: true }),
             ...(isCoo && view.coo?.night ? nightParts(view.coo.night).map(p => T(k, p.text, { ...(p.color ? { color: p.color } : {}), ...(p.bold ? { bold: true } : {}) })) : []),
             isCoo && view.coo?.night && <Button key="band-night-stop" plain={true} label="Arrêter" onPress={() => act.cooDo({ kind: 'night-stop' })} />,
+            ...(isCoo ? suspensionNodes(k, view, act, true) : []),
             isCooAway && T(k, '·', { dim: true }),
             isCooAway && <Box flexShrink={1}>{T(k, seat === 'other' ? 'siège tenu par une autre discussion' : 'siège libre', { color: C.amber, wrap: 'truncate-end' })}</Box>,
             isCooAway && <Button key="band-coo-take" plain={true} label={`↻${NB}Reprendre${NB}ici`} onPress={() => act.cooTake()} />,
@@ -3653,6 +3736,7 @@ export const drawWelcomeBand = (k: Kit, view: View, act: Actions): unknown => {
           delegated !== undefined && <Box flexShrink={1}>{T(k, `« ${delegated} »`, { wrap: 'truncate-end' })}</Box>,
           effortPill !== null && T(k, '·', { dim: true }),
           effortPill !== null && T(k, effortPill.replace(/ /g, NB), { color: C.blue }),
+          ...(delegated !== undefined ? suspensionNodes(k, view, act, true) : []),
           delegated === undefined && T(k, width < 40 ? 'Aucune mission' : `Aucune${NB}mission${NB}sélectionnée`, { dim: true }),
           latest && def && T(k, '·', { dim: true }),
           latest && def && T(k, def.glyph, { color: def.color, bold: true }),
@@ -3718,22 +3802,20 @@ const autoPill = (run: Run, view: View): BandPill | null => {
   return null
 }
 
-/** Les pastilles du bandeau après la phase : l'effort imposé, « tape /model opus » (resté sur Fable après le cadrage), les tickets, les groupes dans des workers, les agents au travail, les choix à relire. */
+/** Les pastilles du bandeau après la phase : l'effort imposé, « tape /model opus » (resté sur Fable, le modèle du rôle nommé), les tickets, les groupes dans des workers, les agents au travail, les choix à relire. */
 const bandPills = (run: Run, view: View): BandPill[] => {
   const t = countTickets(run.tickets)
   const running = agentsAtWork(view)
   const unseen = unseenDecisions(run, view.relay)
-  // L'effort (et le modèle, en cadrage) que le mod impose à chaque requête du manager, et sa raison (règle des workers, suivi des groupes, phase,
+  // L'effort (et le modèle, quand il change) que le mod impose à chaque requête du manager, et sa raison (règle des workers, suivi des groupes, phase,
   // cadrage en auto), quand il joue ; l'état de l'auto relu à chaque dessin, comme pour sa pastille.
   const isAutoHere = view.board ? autoStateOf(run, view.board, view.here ?? view.board.session ?? '', view.autoConfirmedAt).kind === 'on' : false
-  const own = leadEffort(run, view.isFableOn === true, { isAutoHere, isFableOff: view.isFableOff === true, isOnFable: view.isOnFable === true })
-  // Ramenée sur Opus hors du cadrage : le bandeau nomme le modèle qui part vraiment.
-  const effort = view.isOpusBack === true ? opusBack(own) : own
-  const pill = effort ? leadEffortPill(effort, view.agents?.main?.effort) : null
+  const effort = leadRequest(leadSetting(run, { isAutoHere }, view.roles ?? DEFAULT_ROLES), view.leadStep ?? NO_STEP)
+  const pill = effort ? leadEffortPill(effort, bandEffort(view)) : null
   return [
     ...(pill ? [{ text: pill.replace(/ /g, NB), color: C.blue }] : []),
     // Resté sur Fable après le cadrage : seule la personne peut retaper le modèle.
-    ...(view.isFableStuck === true ? [{ text: FABLE_STUCK_WORDS.replace(/ /g, NB), color: C.amber, bold: true }] : []),
+    ...(view.fableStuck ? [{ text: fableStuckWords(view.fableStuck).replace(/ /g, NB), color: C.amber, bold: true }] : []),
     ...(t.total > 0 ? [{ text: `${t.done}/${t.total}`, bold: true }] : []),
     ...relayPills(run, view),
     // Retenu par une autre mission : ce qui attend, et quoi (titre neutralisé).
@@ -3771,7 +3853,7 @@ export const drawBand = (k: Kit, view: View, act: Actions): unknown => {
   // lui ; lui ne vient que si les pastilles, qui ne se coupent pas, gardent leur place. La place se
   // compte dès qu'il y a un bouton, même trop large pour venir : la frise ne passe jamais devant lui.
   const found = nextStepOf(run, view, act)?.lead ?? null
-  const pillCells = pills.reduce((n, p) => n + bandCells(p.text) + 1, 0)
+  const pillCells = pills.reduce((n, p) => n + bandCells(p.text) + 1, 0) + (suspensionText(view.suspension) === null ? 0 : bandCells(RESUME_ROLE) + 1)
   const room = found === null ? 0 : leadCells(found) + pillCells
   const lead = found !== null && width >= BAND_KEEP + room ? found : null
   const mini =
@@ -3798,6 +3880,7 @@ export const drawBand = (k: Kit, view: View, act: Actions): unknown => {
           mini,
           <Box flexShrink={1}>{T(k, `${skill.glyph}${NB}${skill.label}`, { color: skill.color, bold: true, wrap: 'truncate-end' })}</Box>,
           auto !== null && <Box flexShrink={1}>{T(k, auto.text, { ...auto, wrap: 'truncate-end' })}</Box>,
+          ...suspensionNodes(k, view, act),
           ...pills.map(p => T(k, p.text, p)),
         ])}
       </Box>

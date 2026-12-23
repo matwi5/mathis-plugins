@@ -39,7 +39,7 @@ const delivered = (now: number, title: string, bornIn?: string): Run => {
 }
 
 /** Le texte, rendu non nul. */
-const textOf = (all: { title: string; id?: string; app?: string; byTitle?: boolean }[], repo: string | null = REPO): string => {
+const textOf = (all: { title: string; id?: string; app?: string; byTitle?: boolean; n?: number }[], repo: string | null = REPO): string => {
   const text = missionSessionsArchiveText(all, repo)
   expect(text).not.toBeNull()
   return text ?? ''
@@ -428,6 +428,22 @@ test('app : deux missions d’une discussion, une seule au titre cherchable : se
   expect(text).not.toContain('cherchable dans l’app : « A » ou « B »')
 })
 
+test('app : le numéro noté de la mission ajoute « M51 <titre> » aux titres cherchables, aux mêmes conditions, et rien d’autre ne change', () => {
+  const bare = textOf([{ title: '« A »', id: UUID, byTitle: true }])
+  const text = textOf([{ title: '« A »', id: UUID, byTitle: true, n: 51 }])
+  expect(text).toContain(`la discussion de la mission « A » (id de session ${UUID}), titre cherchable dans l’app : « A » ou « M51 A »`)
+  // Le seul écart de tout le texte : ce second titre. Ni claude stop ni claude rm ne partent d'un titre.
+  expect(text.replace(' ou « M51 A »', '')).toBe(bare)
+  // Un numéro hors forme, ou un titre qui n'est pas cherchable : rien de plus.
+  for (const n of [0, 1.5, 100_000, Number.NaN]) expect(textOf([{ title: '« A »', id: UUID, byTitle: true, n }]), String(n)).toBe(bare)
+  expect(textOf([{ title: '« A »', id: UUID, n: 51 }])).toBe(textOf([{ title: '« A »', id: UUID }]))
+  expect(textOf([{ title: '« A »', id: LOCAL, byTitle: true, n: 51 }])).not.toContain('M51')
+  expect(textOf([{ title: '« A »', id: UUID, byTitle: true, n: 51 }], null)).not.toContain('M51')
+  // Deux missions d'une même discussion : chacune son numéro, jamais celui de l'autre.
+  const two = textOf([{ title: '« A »', id: UUID, byTitle: true, n: 51 }, { title: '« B »', id: UUID, byTitle: true, n: 60 }])
+  expect(two).toContain('titre cherchable dans l’app : « A » ou « M51 A » ou « B » ou « M60 B »')
+})
+
 test('sans id d’app ni titre cherchable, les étapes (1) et (2) sont celles d’avant ; l’étape (3) rappelle une fois un refus « no verdict »', () => {
   const text = textOf([{ title: '« A »', id: UUID }, { title: '« B »', id: LOCAL }])
   expect(text).not.toContain('(2a)')
@@ -463,6 +479,25 @@ test('le titre cherchable : unique dans tout le fichier, archivé ou non, non vi
   expect(isTitleSearchable({ title: 'Mission A' }, '« Mission A »')).toBe(false)
   expect(isTitleSearchable({ title: ' ', titleUnique: true }, '«   »')).toBe(false)
   expect(isTitleSearchable({ title: 'Mission A', titleUnique: true }, '« Mission  A »')).toBe(false)
+})
+
+test('le numéro noté suit la mission dans la liste à fermer, en forme seulement ; les deux copies doivent donner le même', () => {
+  const at = T0 - 60_000
+  const a = archivedRun('Mission A', UUID)
+  const numbered = (n: unknown): Run => ({ ...a, shortNumber: { n, at } }) as Run
+  expect(discussionsToClose([numbered(51)], [], COO)[0]?.runs[0]?.n).toBe(51)
+  for (const n of ['51', 0, 100_000]) expect(discussionsToClose([numbered(n)], [], COO)[0]?.runs[0], String(n)).not.toHaveProperty('n')
+  expect(discussionsToClose([a], [], COO)[0]?.runs[0]).not.toHaveProperty('n')
+  expect(discussionsToCloseBoth([numbered(51)], [numbered(51)], [], COO)[0]?.runs[0]?.n).toBe(51)
+  for (const [here, there] of [[numbered(51), numbered(52)], [numbered(51), a], [a, numbered(51)]] as const) {
+    const run = discussionsToCloseBoth([here], [there], [], COO)[0]?.runs[0]
+    expect(run?.id).toBe(a.id)
+    expect(run).not.toHaveProperty('n')
+  }
+  // Un titre porté par deux missions n'est pas cherchable, numéro ou non.
+  const twin = { ...newRun('implement', T0, 'Mission A'), status: 'done' } as Run
+  expect(closeTaskText(discussionsToClose([numbered(51)], [], COO), REPO)).toContain('titre cherchable dans l’app : « Mission A » ou « M51 Mission A »')
+  expect(closeTaskText(discussionsToClose([numbered(51), twin], [], COO), REPO)).not.toContain('titre cherchable')
 })
 
 test('la tâche des fermetures : un titre de plus de 80 signes, avec « » ou une fin de ligne, ou porté par deux missions, n’est pas cherchable', () => {

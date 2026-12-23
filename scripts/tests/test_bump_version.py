@@ -75,6 +75,9 @@ class RetiredTermsTest(unittest.TestCase):
         git(self.repo, "config", "user.name", "essai")
         git(self.repo, "config", "user.email", "essai@localhost")
         git(self.repo, "config", "commit.gpgsign", "false")
+        # Les octets commités tels quels, comme dans le dépôt (`.gitattributes`) : sous `core.autocrlf`, un
+        # changement des seules fins de ligne ne serait pas un changement, et le commit échouerait.
+        git(self.repo, "config", "core.autocrlf", "false")
         self.plugin = self.repo / "plugins" / "essai"
         (self.plugin / ".claude-plugin").mkdir(parents=True)
         self.manifest = self.plugin / ".claude-plugin" / "plugin.json"

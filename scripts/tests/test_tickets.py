@@ -91,6 +91,16 @@ class TicketsSearchTest(unittest.TestCase):
         self.assertIn("« lireRegistre », « garde la carte » : 3 tickets ouverts\n", text)
         self.assertIn("« garde la carte » : 1 ticket ouvert\n", self.run_script("garde la carte").stdout)
 
+    def test_compte_ne_rend_que_le_compte_par_mission_et_le_total(self):
+        out = self.run_script("--compte", "lireRegistre")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("travail/alpha (1 ticket)", out.stdout)
+        self.assertIn("travail/beta (2 tickets)", out.stdout)
+        self.assertIn("total : 3 tickets dans 2 missions", out.stdout)
+        self.assertNotIn("Le registre garde la carte", out.stdout)
+        self.assertNotIn("rend la carte", out.stdout)
+        self.assertIn("--compte", self.run_script("--aide").stdout)
+
     def test_aucun_ticket_sort_en_zero_et_le_dit(self):
         out = self.run_script("introuvable")
         self.assertEqual(out.returncode, 0, out.stderr)

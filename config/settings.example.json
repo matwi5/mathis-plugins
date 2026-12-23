@@ -4,6 +4,13 @@
   },
   "model": "opus",
   "modelSettings": {
+    "opus": {
+      "effortLevel": "high",
+      "autoCompactWindow": 600000
+    },
+    "sonnet": {
+      "effortLevel": "high"
+    },
     "claude-opus-5-5": {
       "effortLevel": "high",
       "autoCompactWindow": 600000

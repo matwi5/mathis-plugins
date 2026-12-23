@@ -9,9 +9,10 @@ import { atom, read, update } from 'claude-code'
 
 import type { Board } from '../types'
 import { applyCardChange, cardsListFile, keepsAllButRanks, keepsCards, parseCardsList, type CardChange, type CardWriteState } from './cards-list.ts'
-import { cardStateOf, hasRetro, isAppSessionId, isLaunchId, isRecordStale, isRetroCardDue, retroOf, sameFolder, soundCard, type LaunchCard } from './launch.ts'
+import { cardStateOf, hasRetro, isAppSessionId, isLaunchId, isRecordStale, isRetroCardDue, pistesCard, retroOf, sameFolder, soundCard, type LaunchCard, type LaunchEffort } from './launch.ts'
 import { seatForWrite } from './register.tsx'
 import { retroCard, retroCardId } from './retro-coo.ts'
+import { loadRoles } from './roles-store.ts'
 import { normRoot } from './basics.ts'
 import { claudeHome } from './socle-session.ts'
 import { isSettingMissing } from './relais-choix.ts'
@@ -448,6 +449,17 @@ export function noteLaunchApp($: any, prompt: unknown, result: unknown, isMain: 
   })
 }
 
+/** L'effort des cartes que le mod compose (rétro, « Pistes de rétro ») : le réglage de leur rôle, tel que les fichiers le gardent. */
+async function ownCardEffort($: any): Promise<LaunchEffort> {
+  return (await loadRoles($)).settings['retro-pistes'].value.effort
+}
+
+/** Une carte « Pistes de rétro » neuve par id, à l'effort réglé pour son rôle. */
+export async function newPistesCards($: any, ids: readonly string[], now: number): Promise<LaunchCard[]> {
+  const effort = await ownCardEffort($)
+  return ids.map(id => pistesCard(id, now, effort))
+}
+
 /**
  * Pose la carte de rétro de chaque mission livrée qui n'en a pas encore, sauf une mission qui est elle-même une rétro
  * (sa première phase est `retro`, lancée par le COO ou à la main) : pas de rétro d'une rétro, elle n'a que sa ligne
@@ -458,11 +470,12 @@ export async function offerRetros($: any, ids: readonly string[]): Promise<numbe
   if (!board) return 0
   const now = await $.clock.now()
   const fresh: LaunchCard[] = []
+  const effort = await ownCardEffort($)
   for (const id of ids) {
     const run = board.runs.find(r => r.id === id)
     if (!run || run.phases[0]?.skill === 'retro' || retroOf(run) || hasRetro(board.runs, id)) continue
     const kept = await readMissionReport($, id)
-    fresh.push(retroCard(run, kept && kept !== 'unread' ? kept.text : null, now))
+    fresh.push(retroCard(run, kept && kept !== 'unread' ? kept.text : null, now, effort))
   }
   if (fresh.length === 0) return 0
   // La carte de rétro de même id encore prête est remplacée par la neuve ; une carte en lancement ou lancée reste telle
@@ -488,9 +501,10 @@ export async function offerDueRetros($: any, board: Board): Promise<number> {
   if (due.length === 0) return 0
   const now = await $.clock.now()
   const fresh: LaunchCard[] = []
+  const effort = await ownCardEffort($)
   for (const run of due) {
     const kept = await readMissionReport($, run.id)
-    fresh.push(retroCard(run, kept && kept !== 'unread' ? kept.text : null, now))
+    fresh.push(retroCard(run, kept && kept !== 'unread' ? kept.text : null, now, effort))
   }
   // Relue à l'écriture : une carte posée entre-temps (une livraison) n'est pas doublée.
   const added = (await writeCards($, { kind: 'add', cards: fresh })).changed.length

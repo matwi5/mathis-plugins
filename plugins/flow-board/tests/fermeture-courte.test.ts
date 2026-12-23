@@ -152,14 +152,17 @@ test('la consigne de fusion d’un groupe cite le script de fusion à côté du 
   // Un chemin que le script des vérifications refuserait ne donne aucun script de fusion.
   for (const bad of [null, 'relatif/fermeture.mjs', '/a b/fermeture.mjs', '/x/../fermeture.mjs', '/x/autre.mjs']) expect(mergeScriptPath(bad)).toBeNull()
   const text = withScript(SCRIPT, () => mergeMovedText())
-  expect(text).toContain("par le script de fusion, depuis le clone principal, timeout Bash à 600000 (au-delà : arrière-plan et Monitor) : node '/opt/poste/.claude/plugins/cache/m/flow-board/1.0.0/scripts/fusion-groupe.mjs' --worktree '<nom du worktree du groupe>' --travail '<branche de travail>', valeurs citées et en forme (sinon ne lance rien, dis-le-moi) ; ")
-  expect(text).toContain('rend en dernière ligne son verdict (FUSIONNÉ, ARRÊT, ÉCHEC) et son bilan, à suivre tel quel')
+  expect(text).toContain("par le script de fusion, depuis le clone principal, lancé d’emblée en arrière-plan, sous Monitor : node '/opt/poste/.claude/plugins/cache/m/flow-board/1.0.0/scripts/fusion-groupe.mjs' --worktree '<nom du worktree du groupe>' --travail '<branche de travail>', valeurs citées et en forme (sinon ne lance rien, dis-le-moi) ; ")
+  expect(text).not.toContain('600000')
+  expect(text).toContain('rend en dernière ligne son verdict et son bilan, à suivre tel quel')
+  // L'arrêt d'un groupe qui change une règle chargée partout, et l'option qui le lève une fois le geste fait.
+  expect(text).toContain(' ; RELECTURE : le geste nommé fait, relance avec --regles-vues ; ')
   expect(text).not.toContain('--no-ff')
   // Sans script connu, le geste à la main d'avant, toujours en avance rapide.
   const manual = withScript(null, () => mergeMovedText())
   expect(manual).toContain('seulement en avance rapide, dans le clone principal : git merge --ff-only <branche du groupe> ; ')
   expect(manual).not.toContain('fusion-groupe.mjs')
-  for (const t of [text, manual]) expect(t).toContain('une série de décisions se commite après la fusion ou avant, jamais pendant (elle casserait l’avance rapide)')
+  for (const t of [text, manual]) expect(t).toContain('une série de décisions se commite après la fusion ou avant, jamais pendant')
 })
 
 // L'appel que dicte l'exception d'une session figée, rejoué contre le modèle : la question bloquante sur le groupe, sous

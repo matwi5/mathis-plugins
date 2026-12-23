@@ -10,6 +10,6 @@ Quand le prompt dit que le dossier de travail n'a pas de git (pas de worktree, p
 - **Point fixe d'un ticket** (section 2, points 4 et 5) : la copie de ses fichiers prise avant le ticket, comparée aux fichiers actuels ; la passe « bogues » prend pour arguments « <niveau> --max-findings all consignes : <chemin> », sans plage ; pas d'instantané (point 6).
 - **Fichier de consignes** (point 7) : `/code-review <niveau> consignes : <chemin>` (la revue de Claude Code ; le fichier liste les copies et les fichiers à comparer).
 - **Commit** (point 9) : pas de commit avant la revue ; la revue passe avant le suivi du ticket.
-- **Revue du groupe** (section 4) : arguments « high --fix consignes : <chemin> », sur les changements du groupe (point fixe : pour chaque fichier, la plus ancienne copie parmi les tickets du groupe — un fichier touché seulement par un ticket suivant n'a pas de copie du premier —, comparée au fichier actuel, les fichiers nouveaux en entier ; lui donner la liste des copies et des fichiers).
+- **Revue du groupe** (section 4) : arguments « <niveau> --fix consignes : <chemin> », sur les changements du groupe (point fixe : pour chaque fichier, la plus ancienne copie parmi les tickets du groupe — un fichier touché seulement par un ticket suivant n'a pas de copie du premier —, comparée au fichier actuel, les fichiers nouveaux en entier ; lui donner la liste des copies et des fichiers).
 - **Revue de sécurité** (section 5) : pour seul périmètre les changements du groupe, au même point fixe.
 - **Compte rendu** (section 6) : sans branche.

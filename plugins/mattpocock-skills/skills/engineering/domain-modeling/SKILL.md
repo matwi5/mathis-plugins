@@ -45,6 +45,10 @@ Create files lazily: only when you have something to write. If no `GLOSSARY.md` 
 
 When the user uses a term that conflicts with the existing language in `GLOSSARY.md`, call it out immediately. "Your glossary defines 'cancellation' as X, but you seem to mean Y. Which is it?"
 
+### Name new roles during framing
+
+When the design introduces a new role, agent or actor, give it its name during the framing (the grilling), not after the spec: set the candidate name against the names of the same family the project's glossary already holds (its roles and their forms to avoid), settle it with the user, and add it to `GLOSSARY.md` before the spec uses it. A name refused after the spec has to be changed across every text already written. When an existing name changes in prose already written, use the command the project's `CLAUDE.md` names for finding the words still agreeing with the old name (articles, pronouns, participles), if it names one.
+
 ### Sharpen fuzzy language
 
 When the user uses vague or overloaded terms, propose a precise canonical term. "You're saying 'account': do you mean the Customer or the User? Those are different things."

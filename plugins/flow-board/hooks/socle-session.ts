@@ -52,10 +52,10 @@ export const isMarkedFor = (board: Board | null, runId: string): boolean => boar
 
 /**
  * La réponse à un appel `delegate` qui portait `"model"` sans que rien ne s'écrive : la marque n'est pas posée, la
- * session tourne sur le modèle de la session (Opus) ; l'appel se renvoie, et le compte rendu le dit s'il échoue encore.
+ * session tourne sur le modèle de son lancement ; l'appel se renvoie, et le compte rendu le dit s'il échoue encore.
  */
 export const FABLE_MARK_NOT_SET =
-  ' The Fable worker mark was NOT set: this session runs on the session\'s model (Opus), not on Fable. Send the same delegate call once more; if the mark is still not set, say so in your final report.'
+  ' The Fable worker mark was NOT set: this session runs on the model it was launched on, not on Fable. Send the same delegate call once more; if the mark is still not set, say so in your final report.'
 
 export const storeKey = (root: string): string => `board:${normRoot(root).toLowerCase()}`
 
@@ -143,7 +143,7 @@ const LAUNCH_SCRIPT_FILE = 'scripts/lancer-worker.mjs'
 
 /**
  * Leurs chemins, tirés de `$.plugin.root` au premier hook qui construit une consigne qui les cite ; ceux des
- * deux fichiers de méthode des relectures vivent dans `decoupage.ts` (`setMethodPaths`).
+ * deux fichiers de méthode des relectures et des règles d'une mission vivent dans `decoupage.ts` (`setMethodPaths`).
  */
 export let procedurePath = PROCEDURE_FILE
 

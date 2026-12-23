@@ -17,6 +17,7 @@
 import type { Board, Run, SessionRegistry } from '../types'
 import { SKILLS } from './catalog.ts'
 import { type OutsideHold, type SuggestOpts, autoDecision, groupDone, nextLaunchFor } from './model.ts'
+import { missionRulesCited } from './decoupage.ts'
 import { linkedSessionsOf } from './link.ts'
 import { activeRun, currentPhase } from './basics.ts'
 import { lastCompactionAt } from './registry.ts'
@@ -88,12 +89,15 @@ const TRANSCRIPT_HINT = 'the .jsonl file of this session under ~/.claude/project
 
 /** Les consignes de compaction d'un rôle, en anglais comme les autres consignes du mod au modèle. */
 export const compactionInstructions = (role: CompactionRole): string => {
+  // Le même texte pour les trois rôles ; la fin de ligne suit la liste de chacun.
+  const rules = `- keep the path of the mission rules, ${missionRulesCited()}, and reread it after the compaction, before acting`
   if (role.kind === 'coo') {
     return [
       'Compaction instructions from flow-board: this discussion is the COO of the project (the seat holder). Its memory is in files: keep pointers, never a copied state.',
       '- the roadmap file (its path, as the COO statement names it) and the coordination file of the project, kept by the dashboard;',
       `- the missions followed, by id only: ${role.missions.length > 0 ? role.missions.join(', ') : 'none'} (their state is reread in the COO statement of each message, never from memory);`,
       '- the questions still open with the user, word for word, and the decisions relayed but not yet written in a DECISIONS.md;',
+      `${rules};`,
       '- after the compaction, speak about the project only from the next COO statement and the files you read again.',
     ].join('\n')
   }
@@ -104,7 +108,7 @@ export const compactionInstructions = (role: CompactionRole): string => {
       `Compaction instructions from flow-board: this discussion is a worker working on group ${role.group} of the mission ${run}. The summary must keep:`,
       ...(between
         ? [
-            `- this compaction runs between two tickets: ticket ${between.done} is done${between.next ? `, and the next one to start is ${between.next}` : ''}; keep its commit hashes (the ticket's, and its review fixes') and, for the final report, its tracks (bug-pass findings that do not break the invariant, except a regression the diff introduces, or a finding on the code of the lot that makes a ticket criterion fail without a signal, which gets fixed), its findings on code older than the lot and what the CHANGELOG must say for it, but not the rest of the detail of its work (its diffs, its fixed findings, its fixes); the place in the procedure: the next ticket starts at step 1 of section 2 of the procedure${between.next ? '' : ' (when no ticket of the group is left, the group review and the report follow, sections 4 to 6, in reference/procedure-groupe-fin.md of flow-board)'};`,
+            `- this compaction runs between two tickets: ticket ${between.done} is done${between.next ? `, and the next one to start is ${between.next}` : ''}; keep its commit hashes (the ticket's, and its review fixes') and, for the final report, its tracks (bug-pass findings that do not break the invariant, except a regression the diff introduces, or a finding on the code of the lot that makes a ticket criterion fail without a signal, or, when the security review is turned off, a defect in one of the zones of its list, which gets fixed), its findings on code older than the lot and what the CHANGELOG must say for it, but not the rest of the detail of its work (its diffs, its fixed findings, its fixes); the place in the procedure: the next ticket starts at step 1 of section 2 of the procedure${between.next ? '' : ' (when no ticket of the group is left, the group review and the report follow, sections 4 to 6, in reference/procedure-groupe-fin.md of flow-board)'};`,
           ]
         : []),
       '- the work plan or spec path, the current task (N of M), a summary of the progress, what is done, left or blocked, the files changed, the results of the checks, the last error, the branch and the worktree;',
@@ -113,6 +117,7 @@ export const compactionInstructions = (role: CompactionRole): string => {
       '- the review findings not yet applied (each with its file:line and the expected fix), or the path of the file that holds them (the notes-compte-rendu.md of the session\'s temporary folder, kept up to date with them before the compaction): a worker had reread its own transcript to find them again;',
       `- a reviewer report received or awaited before the compaction is reread with node <flow-board folder>/scripts/rapports-specialistes.mjs <transcript> --prefixe "<reviewer name>" (the flow-board folder: the parent of the folder of reference/procedure-groupe.md; the transcript: ${TRANSCRIPT_HINT}), and with the same command on the origin file when the transcript starts with a compaction (${ORIGIN_FILE_RULE}), never by searching the transcript by hand; without a sure name (a bug pass, which /code-review names itself), the same command without --prefixe lists them all;`,
       '- after the compaction, reload with ToolSearch, in one call (select:<names>), the deferred tools the session was using before calling any of them (SendMessage, TaskCreate, TaskUpdate, Monitor): their schemas do not survive it;',
+      `${rules};`,
       role.main ? `- the manager to report to: ${role.main};` : '- the reference of the manager to report to, as the brief gives it;',
       '- the paths of the brief, of DECISIONS.md and of the procedure of a worker: its resume memo, reference/procedure-groupe-reprise.md of flow-board, to reread after the compaction, and, once the last ticket is committed, reference/procedure-groupe-fin.md (group review, security review, report).',
     ].join('\n')
@@ -128,6 +133,7 @@ export const compactionInstructions = (role: CompactionRole): string => {
   if (role.sessions && role.sessions.length > 0) lines.push(`- Other workers: ${role.sessions.join(', ')}.`)
   lines.push(
     '- Keep the paths of DECISIONS.md, of the spec and of the work plans (travail/tasks/…), and the questions still open with the user, word for word.',
+    `${rules}.`,
     // La spec écrite (la compaction de l'auto à sa fin, ou une à la main pendant elle) : le découpage repart des fichiers.
     ...(role.run.skill === 'to-spec'
       ? ['- The spec phase: keep the path of spec.md, the path of DECISIONS.md, every blocking question still open, word for word, and the request of the mission (its demande.md when the mission has one, else the request as the user gave it); after the compaction, reread the spec in its file before /to-tickets, never from the summary.']
@@ -253,7 +259,7 @@ export const workerCompactStep = (s: {
 
 /**
  * L'annonce de compaction d'un ticket passé « done » par l'écriture de son fichier attend le commit qui porte ce
- * statut (la règle des lots écrit « fait » avant le commit du ticket) : `pending`, les tickets ainsi clos et pas encore
+ * statut (la règle « Un commit par ticket » de reference/regles-mission.md écrit « fait » avant le commit du ticket) : `pending`, les tickets ainsi clos et pas encore
  * annoncés (en mémoire : perdus à un rechargement, rien ne s'annonce, le côté prudent) ; `closedByFile`, ceux que cet
  * outil vient de clore par un fichier ; `isMainCommit`, un commit réussi du fil principal relayé par cet outil, après
  * ses fichiers. Rend les tickets à annoncer maintenant (tous ceux qui attendaient, au premier commit) et ceux qui

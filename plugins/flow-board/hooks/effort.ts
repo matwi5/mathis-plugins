@@ -1,43 +1,36 @@
-// La règle d'effort des workers, en un seul endroit : le mod calcule l'effort de chaque groupe et
-// l'écrit sur sa ligne de la demande de lancement (Claude n'y juge que le choix de conception restant ; xhigh vient
-// du drapeau « Jugement » d'un ticket, le temps du ticket, et Fable du seul bouton « ↗ Fable »),
-// et il l'applique lui-même à un manager qui fait le travail d'un worker (un lot
-// sans groupes, un départ `/implement` ou `/tdd`, un diagnostic de bug), requête par requête. Un
-// changement de la règle vaut ainsi pour les deux. Un ticket sensible ne compte pas au lancement : le
-// mod d'un worker passe en high au moins chaque requête faite pendant un ticket sensible en cours
-// (`workerTicketEffort`), et un lot sans groupes de même ; pendant un ticket « Jugement : oui » en cours
-// (`isJudgmentTicket`), en xhigh au moins, chez un worker comme dans un lot. Hors de ce travail, l'effort d'une requête suit le
-// rôle et la phase (`leadEffort`) : le COO en medium ; le manager d'une mission à groupes en medium de
-// la fin du découpage au début du compte rendu ; un manager en cadrage sur Fable 5.2 medium, high quand l'auto de la
-// mission envoie de sa discussion, quand le mod peut réécrire le modèle ou que la requête part déjà sur Fable (un `/model`
-// tapé : le mod ne change pas le modèle, il garde l'effort de la règle) ; sinon high au moins, xhigh au moins pour un
-// cadrage en auto dont Fable a été éteint par le repli ; high au moins dans toute autre phase d'un manager.
-// Le mod n'impose xhigh que pendant un ticket « Jugement : oui » en cours (le drapeau qu'envoie la discussion qui
-// tient la mission), au repli d'un worker Fable et au repli d'un cadrage en auto ; il ne choisit jamais le worker Fable.
+// La règle d'effort des workers, en un seul endroit : le mod prend le modèle et l'effort de chaque groupe au réglage de
+// son rôle de lancement et les écrit sur sa ligne de la demande (Claude n'y juge que le choix de conception restant ;
+// Fable vient du bouton « ↗ Fable » ou d'un rôle que la personne a réglé sur Fable),
+// et il l'applique lui-même à un manager qui fait le travail d'un worker (un lot sans groupes, un départ `/implement`
+// ou `/tdd`, un diagnostic de bug), requête par requête. Un changement de la règle vaut ainsi pour les deux.
+// Hors du lancement, le modèle et l'effort de chaque requête du fil principal viennent du réglage du rôle qui joue
+// (`roles.ts`, relu à chaque requête) : le siège du COO, imposé (xhigh et max laissés) ; le manager d'une mission à
+// groupes, imposé de même de la fin du découpage au début du compte rendu ; un manager en cadrage, en manuel ou quand
+// l'auto de la mission envoie de sa discussion, au moins ; toute autre phase d'un manager et un diagnostic, au moins (exact pour un diagnostic sur Fable) ; un
+// lot, exact. Un ticket sensible ne compte pas au lancement : pendant un ticket en cours, l'effort est au moins le plus
+// haut des planchers qui s'appliquent, ceux d'un ticket sensible, d'un ticket « Jugement : oui » et d'un ticket « Design : oui »
+// (`workerTicketEffort` chez un worker, `managerWorkEffort` dans un lot). Le modèle du rôle ne se pose que chez le COO et un
+// manager, sur une requête qui nomme le modèle de la session (`leadRequest`), et ni ce modèle ni cet effort ne s'imposent
+// quand la personne a tapé le sien (`suspension.ts`), sauf le retour depuis Fable ; un worker de groupe
+// garde celui de son lancement.
 //
 // Module pur.
 
-import type { Run, Ticket } from '../types'
-import { currentPhase, isJudgmentTicket, sameTicket } from './basics.ts'
+import type { Board, Run, Ticket } from '../types'
+import { activeRun, currentPhase, isDesignTicket, isJudgmentTicket, sameTicket } from './basics.ts'
 import { skillsWith } from './catalog.ts'
 import { isSafeId } from './closing.ts'
-import { activeDetour } from './model.ts'
+import type { LaunchModel, LaunchSetting } from './fiche-lancement.ts'
+import { activeDetour, isCooDiscussion, isFableMark } from './model.ts'
+import { relaunchButtons, SECURITY_RELAUNCH } from './relance-conseillee.ts'
+import { DEFAULT_ROLES, ROLE_EFFORTS, ROLE_MODELS, withoutFable, type RoleEffort, type RoleModel, type RoleSetting, type RoleSettings } from './roles.ts'
 
-/** L'effort de lancement d'un worker que calcule la règle : jamais xhigh (il vient du drapeau d'un ticket, pendant ce ticket). */
-export type WorkerEffort = 'medium' | 'high'
+export type { RoleSettings }
 
-/**
- * Ce qui fait lancer un worker de groupe en high plutôt qu'en medium (règle « Effort d'un worker de groupe »,
- * section 11 de la procédure, dans reference/effort-workers.md) ; `isMultiModule` : plusieurs modules de code (`codeModuleOf`).
- * Un ticket sensible n'y compte pas : le mod passe le worker en high pendant ce ticket (`workerTicketEffort`).
- */
-export type GroupEffortInputs = { hasDesignChoices: boolean; isMultiModule: boolean }
+export { DEFAULT_ROLES }
 
-/** La règle d'un worker de groupe au lancement : medium par défaut ; high pour des choix de conception ou plusieurs modules de code. */
-export const groupEffortLevel = (x: GroupEffortInputs): WorkerEffort => (x.hasDesignChoices || x.isMultiModule ? 'high' : 'medium')
-
-/** La règle d'un worker de diagnostic de bug : high ; xhigh seulement proposé, à la deuxième tentative. */
-export const diagnosisEffortLevel = (): WorkerEffort => 'high'
+/** Un rôle retombé sur son défaut faute de Fable : dit à Claude avec la règle qui l'applique (`sentNote`). */
+const fableLack = (setting: RoleSetting): { isFableLacking?: true } => (setting.from === 'fableOff' ? { isFableLacking: true } : {})
 
 /** Les dossiers qui regroupent des paquets : sous eux, un module est le paquet (`plugins/flow-board`). */
 const PACKAGE_ROOTS = new Set(['plugins', 'packages'])
@@ -46,7 +39,7 @@ const PACKAGE_ROOTS = new Set(['plugins', 'packages'])
 const DOC_ROOTS = new Set(['travail', 'docs'])
 
 /**
- * Le module de code d'un fichier, pour « plusieurs modules de code à la fois » (`ticketsEffort`) : son
+ * Le module de code d'un fichier, pour « plusieurs modules de code à la fois » (`spansModules`) : son
  * dossier de premier niveau (`scripts`, `config`, `.claude`, `src`…), ou son paquet sous `plugins/` ou
  * `packages/` ; « racine » pour un fichier à la racine ; null pour la documentation (`.md`, `.txt`) et
  * pour un fichier sous `travail/` ou `docs/`, qui ne comptent pas. Un dossier (`scripts/`, `plugins/x/`, ou
@@ -62,87 +55,119 @@ export const codeModuleOf = (path: string): string | null => {
   return isPackage ? `${parts[0]}/${parts[1]}` : parts[0]!
 }
 
-/**
- * L'effort que la règle d'un worker de groupe donne à des tickets ouverts, avec ses raisons (aucune pour
- * medium) : plusieurs modules de code (`codeModuleOf`) parmi leurs fichiers et ceux que le groupe déclare
- * en plus (`files`). Un ticket sensible n'y compte pas (le high vient pendant ce ticket seulement). Un choix
- * de conception restant n'est pas connu du mod : Claude en juge au lancement.
- */
-const ticketsEffort = (tickets: readonly Ticket[], files: readonly string[] = []): { level: WorkerEffort; reasons: string[] } => {
-  const all = [...tickets.flatMap(t => t.files ?? []), ...files]
-  const modules = new Set(all.map(codeModuleOf).filter((m): m is string => m !== null))
-  const reasons = modules.size > 1 ? ['plusieurs modules de code'] : []
-  return { level: groupEffortLevel({ hasDesignChoices: false, isMultiModule: modules.size > 1 }), reasons }
-}
+/** Des tickets, et des fichiers déclarés en plus, touchent plusieurs modules de code (`codeModuleOf`). */
+const spansModules = (tickets: readonly Ticket[], files: readonly string[] = []): boolean =>
+  new Set([...tickets.flatMap(t => t.files ?? []), ...files].map(codeModuleOf).filter(m => m !== null)).size > 1
 
 /**
- * Ce qu'ajoute la ligne d'un groupe dans la demande de lancement : l'effort imposé par un bouton, qui
- * l'emporte (Opus xhigh, ou Fable 5.2 high pour « ↗ Fable » : jamais Sonnet, une tâche de jugement) ; Sonnet high pour un groupe sans
- * logique (`isNoLogic`, l'option fusion, que l'appelant ne donne jamais à un groupe qui porte un ticket de jugement) ;
- * sinon l'effort calculé (`ticketsEffort` de ses tickets ouverts et des fichiers qu'il déclare) et ses raisons, suivi
- * de « , xhigh pendant un ticket de jugement » quand un ticket ouvert est « Jugement : oui » (`isJudgmentTicket`).
- * Des textes fixes seulement : aucun nom ni chemin de ticket n'y entre. L'effort qu'elle dit est celui de
- * `groupLaunchSetting`, que la fiche de lancement porte, et le modèle aussi, sauf sous « ↗ Fable » : elle nomme alors
- * Fable, le modèle que le mod de la session lui donne, quand la fiche porte Opus, celui du lancement.
+ * Ce avec quoi part la session d'un groupe : le modèle et l'effort de sa fiche de lancement ; `isFable`, le rôle vaut
+ * Fable : la session est un worker Fable (son brief porte la marque), que son mod passe de `model` à Fable ; `isMultiModule`,
+ * le groupe touche plusieurs modules de code.
  */
-export const groupLaunchNote = (open: readonly Ticket[], files: readonly string[], imposed: ImposedEffort | undefined, isNoLogic: boolean): string => {
-  const x = groupLaunchSetting(open, files, imposed, isNoLogic)
-  // Les textes fixes de trois réglages (`groupLaunchSetting` : un test croise les deux sur la matrice des cas).
-  if (imposed === 'fable') return ' — Fable 5.2 high, imposé'
-  if (imposed) return ` — effort : ${x.effort}, imposé`
-  if (isNoLogic) return ' — Sonnet high, sans logique'
-  return ` — effort calculé : ${x.effort}${x.reasons.length > 0 ? ` (${x.reasons.join(', ')})` : ''}${open.some(isJudgmentTicket) ? ', xhigh pendant un ticket de jugement' : ''}`
-}
+export type GroupLaunch = LaunchSetting & { isFable: boolean; isMultiModule: boolean }
 
 /**
- * Le modèle et l'effort avec lesquels la session d'un groupe est lancée, par l'alias de `claude --bg --model` : ce
- * que la fiche de lancement porte et ce que la ligne du groupe dit (`groupLaunchNote` en tire son texte). Sous
- * « ↗ Fable », Opus high (le mod de la session la passe ensuite sur Fable) ; sous « ↗ xhigh », Opus xhigh ; un groupe
- * sans logique (`isNoLogic`), Sonnet high ; sinon Opus, à l'effort calculé (`ticketsEffort`), avec ses raisons.
+ * Le modèle et l'effort avec lesquels la session d'un groupe est lancée : le réglage du rôle de lancement, que la fiche
+ * de lancement porte et que la ligne du groupe dit (`groupLaunchNote`). Le rôle, dans cet ordre : le bouton « ↗ Fable »
+ * (`relance-fable`) ou « ↗ xhigh » (`relance-xhigh`) ; un groupe sans logique (`isNoLogic`, que l'appelant ne donne jamais
+ * à un groupe qui porte un ticket de jugement ; `worker-sans-logique`) ; plusieurs modules de code (`codeModuleOf`) parmi les
+ * fichiers de ses tickets ouverts et ceux qu'il déclare en plus (`files` ; `worker-conception`) ; sinon `worker-ordinaire`.
+ * Un ticket sensible n'y compte pas (son minimum ne vient que pendant ce ticket), et un choix de conception restant n'est
+ * pas connu du mod : Claude en juge au lancement. Fable n'entre jamais dans une fiche : un rôle qui le vaut part sur
+ * son modèle par défaut, ou, pour `relance-fable`, dont le défaut est Fable, sur le modèle de `relance-xhigh`
+ * (`withoutFable`) ; son effort est celui de `relance-fable`, le seul que suit un worker marqué (`fableWorkerRequest`),
+ * quel que soit le rôle qui l'a lancé. `conception` : l'effort de `worker-conception` pour un groupe parti au rôle
+ * `worker-ordinaire` (son modèle ne joue pas), null pour tout autre, un worker Fable compris.
  */
-export const groupLaunchSetting = (open: readonly Ticket[], files: readonly string[], imposed: ImposedEffort | undefined, isNoLogic: boolean): { model: 'opus' | 'sonnet'; effort: WorkerEffort | 'xhigh'; reasons: string[] } => {
-  if (imposed === 'fable') return { model: OPUS_CLI_ALIAS, effort: 'high', reasons: [] }
-  if (imposed) return { model: OPUS_CLI_ALIAS, effort: imposed, reasons: [] }
-  if (isNoLogic) return { model: SONNET_CLI_ALIAS, effort: 'high', reasons: [] }
-  const x = ticketsEffort(open, files)
-  return { model: OPUS_CLI_ALIAS, effort: x.level, reasons: x.reasons }
+export const groupLaunchSetting = (open: readonly Ticket[], files: readonly string[], imposed: ImposedEffort | undefined, isNoLogic: boolean, roles: RoleSettings = DEFAULT_ROLES): GroupLaunch => {
+  const isMultiModule = spansModules(open, files)
+  const role = imposed === 'fable' ? 'relance-fable' : imposed ? 'relance-xhigh' : isNoLogic ? 'worker-sans-logique' : isMultiModule ? 'worker-conception' : 'worker-ordinaire'
+  const { model, effort } = roles[role].value
+  if (model !== FABLE_MODEL) return { model, effort, conception: role === 'worker-ordinaire' ? roles['worker-conception'].value.effort : null, isFable: false, isMultiModule }
+  return { model: withoutFable(roles)[role].value.model as LaunchModel, effort: roles['relance-fable'].value.effort, conception: null, isFable: true, isMultiModule }
+}
+
+/** Le modèle et l'effort d'un lancement, en mots : « Opus medium » ; Fable pour un worker Fable, que son mod y passe. */
+export const launchedWords = (x: GroupLaunch): string => `${modelName(x.isFable ? FABLE_MODEL : x.model)} ${x.effort}`
+
+/**
+ * Ce qu'ajoute la ligne d'un groupe dans la demande de lancement : le modèle et l'effort de `groupLaunchSetting`, puis
+ * leur raison (un bouton, un groupe sans logique, plusieurs modules de code), puis le minimum d'un ticket ouvert de jugement
+ * ou de design quand il dépasse cet effort (jamais pour un worker Fable, où ces minimums ne jouent pas).
+ * Des textes fixes et des constantes des listes fermées seulement : aucun nom ni chemin de ticket n'y entre.
+ */
+export const groupLaunchNote = (open: readonly Ticket[], files: readonly string[], imposed: ImposedEffort | undefined, isNoLogic: boolean, roles: RoleSettings = DEFAULT_ROLES): string => {
+  const x = groupLaunchSetting(open, files, imposed, isNoLogic, roles)
+  const reason = imposed ? ', imposé' : isNoLogic ? ', sans logique' : x.isMultiModule ? ' (plusieurs modules de code)' : ''
+  const floor = (isConcerned: boolean, role: 'ticket-jugement' | 'ticket-design', words: string): string => {
+    const { effort } = roles[role].value
+    return isConcerned && !x.isFable && ROLE_EFFORTS.indexOf(effort) > ROLE_EFFORTS.indexOf(x.effort) ? `, ${effort} au moins pendant un ticket de ${words}` : ''
+  }
+  return ` — ${launchedWords(x)}${reason}${floor(open.some(isJudgmentTicket), 'ticket-jugement', 'jugement')}${floor(open.some(isDesignTicket), 'ticket-design', 'design')}`
 }
 
 /** Les phases où un manager fait le travail d'un worker de groupe, quand sa mission n'a pas de groupes. */
 const LOT_PHASES = skillsWith('isLotPhase')
 
+/** Depuis quand un ticket est en cours : son dernier passage (`doingAt`), ou le premier pour un ticket gardé avant ce champ. */
+const doingSince = (t: Ticket): number => {
+  const at = [t.doingAt, t.startedAt].find(x => typeof x === 'number')
+  return at ?? 0
+}
+
+/** Le travail d'un worker fait par un manager : l'effort, la règle et le rôle dont ils viennent. */
+type ManagerWork = { level: RoleEffort; rule: 'group' | 'diagnosis' | 'judgment' | 'design'; ticket?: string; isFableLacking?: true }
+
 /**
  * L'effort que prend un manager qui fait lui-même le travail d'un worker, par la règle de ce worker,
- * d'après ce sur quoi il travaille (le détour actif d'abord) : celle d'un worker de groupe pour un lot
- * (mission sans groupes en `/implement` ou `/tdd`, tant qu'un ticket reste ouvert : xhigh au moins quand le
- * ticket en cours, le dernier passé « doing », est de jugement (`isJudgmentTicket` ; `ticket` : celui-là, quand
- * le bandeau peut l'écrire) ;
- * high pendant un ticket « doing » sensible, ou qui ne dit pas s'il l'est, comme le mod d'un worker ; sinon
- * l'effort calculé sur les tickets ouverts, sans le critère « sensible »), celle d'un worker de diagnostic pour
- * `/diagnosing-bugs` (un plancher : high au moins, un effort plus haut de la discussion, comme la deuxième
- * tentative d'un worker de diagnostic en xhigh, reste). Rien hors de ce travail.
+ * d'après ce sur quoi il travaille (le détour actif d'abord) : pour un lot (mission sans groupes en `/implement` ou
+ * `/tdd`, tant qu'un ticket reste ouvert), celui du rôle `worker-ordinaire`, ou `worker-conception` quand ses tickets
+ * ouverts touchent plusieurs modules de code, monté à celui de `ticket-sensible` pendant un ticket « doing » sensible, ou
+ * qui ne dit pas s'il l'est ; celui de `ticket-jugement` ou de `ticket-design`, s'il n'est pas plus bas, quand le ticket en
+ * cours, le dernier passé « doing », est de jugement ou de design (`isJudgmentTicket`, `isDesignTicket` ; `ticket` :
+ * celui-là, quand le bandeau peut l'écrire ; à égalité, le jugement se dit) ; pour
+ * `/diagnosing-bugs`, celui du rôle `diagnostic` (un plancher : un effort plus haut de la discussion, comme la deuxième
+ * tentative d'un worker de diagnostic, reste ; exact quand la requête part sur Fable, `leadRequest`). Rien hors de ce travail.
  */
-export const managerWorkEffort = (run: Run): { level: WorkerEffort | 'xhigh'; rule: 'group' | 'diagnosis' | 'judgment'; ticket?: string } | null => {
+export const managerWorkEffort = (run: Run, roles: RoleSettings = DEFAULT_ROLES): ManagerWork | null => managerWork(run, roles)?.work ?? null
+
+/** `managerWorkEffort`, avec le modèle du rôle qui le donne. */
+const managerWork = (run: Run, roles: RoleSettings): { work: ManagerWork; model: RoleModel } | null => {
   if (run.status !== 'active') return null
   const phase = currentPhase(run)
   if (phase.status !== 'active') return null
   const skill = activeDetour(phase)?.skill ?? phase.skill
-  if (skill === 'diagnosing-bugs') return { level: diagnosisEffortLevel(), rule: 'diagnosis' }
+  if (skill === 'diagnosing-bugs') return { work: { level: roles.diagnostic.value.effort, rule: 'diagnosis', ...fableLack(roles.diagnostic) }, model: roles.diagnostic.value.model }
   if (!LOT_PHASES.has(skill) || (run.groups ?? []).length > 0) return null
   const open = run.tickets.filter(t => t.status !== 'done')
   // Le lot fini (revue du lot, compte rendu encore dans la phase) : plus le travail d'un worker.
   if (run.tickets.length > 0 && open.length === 0) return null
   // Un détour pris pendant le ticket (un diagnostic, un /grilling) suit sa propre règle, comme pour un ticket sensible :
-  // xhigh ne vaut que pour le travail du lot lui-même.
-  // Le ticket en cours : le dernier passé « doing » (ex aequo compris) ; un ticket fini mais en attente de sa revue
-  // reste « doing » pendant le suivant, qui ne prend pas son xhigh.
+  // le plancher d'un ticket de jugement ne vaut que pour le travail du lot lui-même.
+  const lot = roles[spansModules(open) ? 'worker-conception' : 'worker-ordinaire']
+  const { model, effort } = lot.value
   const doing = run.tickets.filter(t => t.status === 'doing')
-  const latest = doing.reduce((max, t) => Math.max(max, t.startedAt ?? 0), 0)
-  const judgment = doing.find(t => (t.startedAt ?? 0) === latest && isJudgmentTicket(t))
-  if (judgment) return { level: 'xhigh', rule: 'judgment', ...(isShownId(judgment.id) ? { ticket: judgment.id } : {}) }
-  const isSensitiveDoing = run.tickets.some(t => t.status === 'doing' && t.sensitive !== false)
-  return { level: isSensitiveDoing ? 'high' : ticketsEffort(open).level, rule: 'group' }
+  // Le ticket en cours : le dernier passé « doing » (ex aequo compris) ; un ticket fini mais en attente de sa revue
+  // reste « doing » pendant le suivant, qui ne prend pas son plancher. Repris sans changer de statut (les constats de sa
+  // revue), rien ne le dit : le suivant reste alors le ticket en cours.
+  const latest = doing.reduce((max, t) => Math.max(max, doingSince(t)), 0)
+  const current = doing.filter(t => doingSince(t) === latest)
+  const judgment = current.find(isJudgmentTicket)
+  const design = current.find(isDesignTicket)
+  // Le plus haut l'emporte, le premier à égalité. Le plancher d'un ticket sensible relève l'effort du lot, qui reste exact :
+  // une discussion en xhigh y redescend, comme hors de ce ticket.
+  const work = highest<ManagerWork>([
+    ...(judgment ? [{ level: roles['ticket-jugement'].value.effort, rule: 'judgment' as const, ...(isShownId(judgment.id) ? { ticket: judgment.id } : {}) }] : []),
+    ...(design ? [{ level: roles['ticket-design'].value.effort, rule: 'design' as const, ...(isShownId(design.id) ? { ticket: design.id } : {}) }] : []),
+    { level: effort, rule: 'group' },
+    ...(doing.some(t => t.sensitive !== false) ? [{ level: roles['ticket-sensible'].value.effort, rule: 'group' as const }] : []),
+  ])
+  return { work: { ...work!, ...fableLack(lot) }, model }
 }
+
+/** Des règles qui s'appliquent, celle du plus haut effort ; à égalité, la première ; null sans aucune. */
+const highest = <X extends { level: RoleEffort }>(rules: readonly X[]): X | null =>
+  rules.reduce<X | null>((top, x) => (top === null || ROLE_EFFORTS.indexOf(x.level) > ROLE_EFFORTS.indexOf(top.level) ? x : top), null)
 
 /** Un id de ticket que le bandeau peut écrire tel quel : la forme de `isSafeId`, bornée à 24 signes ; sinon il se tait. */
 const isShownId = (id: string): boolean => isSafeId(id) && id.length <= 24
@@ -152,30 +177,35 @@ const isShownId = (id: string): boolean => isSafeId(id) && id.length <= 24
  * en cours (`doing` : ceux que son relais dit « doing » ; null quand son relais ne se lit pas), son ticket en
  * cours parmi eux (`current` : le dernier passé « doing », ex aequo compris ; tous par défaut : un ticket fini
  * mais en attente de sa revue reste « doing » pendant le suivant) et la mission pour laquelle il travaille
- * (`mission`, absente quand elle ne se lit pas) : xhigh au moins quand son ticket en cours est un ticket
- * que la mission dit « Jugement : oui » (`isJudgmentTicket` : seul un drapeau à `true` ; un ticket absent de la
- * mission, une mission ou un relais illisible n'en donnent jamais) ; sinon high au moins (un effort plus
- * haut de la session reste) pendant un ticket sensible, ou dont la sensibilité ne se lit pas (ticket muet,
- * absent de la mission, mission ou relais illisible) ; rien d'imposé sans ticket en cours, ni pendant un
- * ticket dit non sensible. `ticket` : celui qui l'impose, pour le bandeau ; `isUnknown` : sa sensibilité
- * ne se lit pas.
+ * (`mission`, absente quand elle ne se lit pas) : au moins le plus haut des planchers qui s'appliquent. Celui du rôle
+ * `ticket-jugement`, quand son ticket en cours est un ticket que la mission dit « Jugement : oui » (`isJudgmentTicket` :
+ * seul un drapeau à `true` ; un ticket absent de la mission, une mission ou un relais illisible n'en donnent jamais) ;
+ * celui de `ticket-design`, de même, quand elle le dit « Design : oui » (`isDesignTicket`) ;
+ * celui de `ticket-sensible`, pendant un ticket sensible, ou dont la sensibilité ne se lit pas (ticket muet, absent de la
+ * mission, mission ou relais illisible). À égalité, le jugement se dit, puis le sensible. Un effort plus haut de la session reste ; rien
+ * d'imposé sans ticket en cours, ni pendant un ticket sans plancher. `ticket` : celui qui l'impose, pour le bandeau ;
+ * `isUnknown` : sa sensibilité ne se lit pas.
  */
-export const workerTicketEffort = (doing: readonly string[] | null, mission: Run | undefined, current: readonly string[] | null = doing): LeadEffort | null => {
-  const high = (ticket: string | undefined, isUnknown: boolean): LeadEffort => ({
-    level: 'high',
-    rule: 'sensitive',
+export const workerTicketEffort = (doing: readonly string[] | null, mission: Run | undefined, current: readonly string[] | null = doing, roles: RoleSettings = DEFAULT_ROLES): LeadEffort | null => {
+  const floor = (rule: 'sensitive' | 'judgment' | 'design', ticket: string | undefined, isUnknown = false): LeadEffort => ({
+    level: roles[rule === 'judgment' ? 'ticket-jugement' : rule === 'design' ? 'ticket-design' : 'ticket-sensible'].value.effort,
+    rule,
     how: 'floor',
     ...(ticket !== undefined && isShownId(ticket) ? { ticket } : {}),
     ...(isUnknown ? { isUnknown: true } : {}),
   })
-  if (doing === null) return high(undefined, true)
-  const judgment = (current ?? doing).find(id => isJudgmentTicket(mission?.tickets.find(t => sameTicket(t.id, id))))
-  if (judgment !== undefined) return { level: 'xhigh', rule: 'judgment', how: 'floor', ...(isShownId(judgment) ? { ticket: judgment } : {}) }
-  const flags = doing.map(id => ({ id, sensitive: mission?.tickets.find(t => sameTicket(t.id, id))?.sensitive }))
-  const sensitive = flags.find(f => f.sensitive === true)
-  if (sensitive) return high(sensitive.id, false)
-  const unknown = flags.find(f => f.sensitive !== false)
-  return unknown ? high(unknown.id, true) : null
+  if (doing === null) return floor('sensitive', undefined, true)
+  const ticketOf = (id: string): Ticket | undefined => mission?.tickets.find(t => sameTicket(t.id, id))
+  const judgment = (current ?? doing).find(id => isJudgmentTicket(ticketOf(id)))
+  const design = (current ?? doing).find(id => isDesignTicket(ticketOf(id)))
+  const sensitive = doing.find(id => ticketOf(id)?.sensitive === true)
+  const unknown = doing.find(id => ticketOf(id)?.sensitive !== false)
+  const top = highest([
+    ...(judgment !== undefined ? [floor('judgment', judgment)] : []),
+    ...(sensitive !== undefined ? [floor('sensitive', sensitive)] : unknown !== undefined ? [floor('sensitive', unknown, true)] : []),
+    ...(design !== undefined ? [floor('design', design)] : []),
+  ])
+  return top !== null && design !== undefined && top.rule !== 'design' ? { ...top, isDesign: true } : top
 }
 
 // ─── L'effort d'une requête du fil principal, selon le rôle et la phase ──────────────────────
@@ -184,67 +214,54 @@ export const workerTicketEffort = (doing: readonly string[] | null, mission: Run
  * Pourquoi le mod impose un effort, dit au bandeau : la règle d'un worker (un lot, un diagnostic),
  * celle du COO, le suivi des groupes d'une mission à groupes, la phase d'un manager (cadrage,
  * cadrage dont l'auto envoie d'ici (`framingAuto`), compte rendu, rétrospective, toute autre phase), un ticket
- * sensible en cours chez un worker, ou un ticket de jugement en cours (`judgment`, chez un worker ou dans un lot).
+ * sensible en cours chez un worker, un ticket de jugement ou de design en cours (`judgment`, `design`, chez un worker ou dans
+ * un lot).
  */
-export type LeadRule = 'group' | 'diagnosis' | 'coo' | 'groups' | 'framing' | 'framingAuto' | 'report' | 'retro' | 'other' | 'sensitive' | 'judgment' | 'fable' | 'fableOff' | 'opusBack'
+export type LeadRule = 'group' | 'diagnosis' | 'coo' | 'groups' | 'framing' | 'framingAuto' | 'report' | 'retro' | 'other' | 'sensitive' | 'judgment' | 'design' | 'fable' | 'fableOff' | 'fableBack'
 
 /**
- * Comment l'effort se pose : `exact`, l'effort de la règle quel que soit celui de la discussion (un lot,
- * jamais xhigh) ; `floor`, `level` au moins (high ou xhigh), un effort plus haut restant ; `medium`, medium imposé (low et
- * high ramenés à medium), xhigh et max laissés, un choix délibéré de la personne. `ticket` et `isUnknown` :
- * pour les règles `sensitive` et `judgment`, le ticket en cours qui l'impose et si sa sensibilité ne se lit pas. `model` :
- * le modèle imposé à la requête : Fable 5.2 (`FABLE_MODEL`), toujours avec un effort `exact`, ou Opus (`OPUS_CLI_ALIAS`)
- * pour une requête partie sur Fable hors du cadrage (`withOpusBack`), à l'effort de sa règle ; absent, la requête
- * garde le sien. `session` : l'effort de la requête part tel quel (la règle `opusBack` d'un worker sans autre règle). `isOnFable` : la requête part déjà sur Fable sans que le mod réécrive son modèle (un
- * `/model` tapé pendant un cadrage), avec la règle du cadrage sur Fable ; le bandeau nomme alors Fable 5.2. `level` xhigh : le repli d'un worker Fable quand Fable est indisponible
- * (`FABLE_OFF_WORKER_EFFORT`), le remplaçant d'Opus xhigh que Mathis a choisi, le plancher d'un ticket de
- * jugement en cours (`judgment`) et celui d'un cadrage en auto dont Fable a été éteint par le repli
- * (`framingAuto`) ; jamais autrement.
+ * Comment l'effort se pose : `exact`, l'effort de la règle quel que soit celui de la discussion (un lot, un diagnostic sur Fable) ; `floor`,
+ * `level` au moins, un effort plus haut restant ; `medium`, `level` imposé, plus bas comme plus haut, xhigh et max laissés,
+ * un choix délibéré de la personne ; `session`, l'effort de la requête part tel quel : toute règle sous un effort
+ * tapé (`heldRule`), et la règle `fableBack` d'un worker sans autre règle. `ticket` et `isUnknown` : pour les règles `sensitive`, `judgment` et `design`, le ticket en cours qui l'impose et si
+ * sa sensibilité ne se lit pas. `model` : le nom court du modèle sur lequel la requête part à la place du sien ; absent,
+ * elle garde le sien. `isDesign` : un ticket de design est en cours, sous la raison d'un autre minimum, aussi haut ou plus.
+ * `isFableLacking` : le rôle voulait Fable, indisponible, et la règle suit son défaut.
  */
-export type LeadEffort = { level: WorkerEffort | 'xhigh'; rule: LeadRule; how: 'exact' | 'floor' | 'medium' | 'session'; ticket?: string; isUnknown?: true; model?: typeof FABLE_MODEL | typeof OPUS_CLI_ALIAS; isOnFable?: true }
+export type LeadEffort = { level: RoleEffort; rule: LeadRule; how: 'exact' | 'floor' | 'medium' | 'session'; ticket?: string; isUnknown?: true; model?: RoleModel; isDesign?: true; isFableLacking?: true }
+
+/** Le nom court de Fable, que le moteur résout vers sa dernière version. */
+export const FABLE_MODEL = 'fable' satisfies RoleModel
 
 /**
- * Le modèle que le mod impose à une requête du fil principal : l'alias `fable`, Fable 5.2 depuis Claude Code
- * 2.1.321 (celui que la sonde de `docs/evenements-moteur.md`, « Modèle réécrit par `turn.step` », a essayé).
+ * La famille d'un modèle, un des noms courts des rôles : lue sur ce nom court ou au début d'un id complet
+ * (`claude-opus-<numéro>`) ; null pour toute autre forme.
  */
-export const FABLE_MODEL = 'fable'
+const modelFamily = (id: unknown): RoleModel | null => (typeof id === 'string' ? (ROLE_MODELS.find(m => id === m || id.startsWith(`claude-${m}-`)) ?? null) : null)
 
-/** Le début de l'id complet d'un modèle Fable (`claude-fable-5-2`), sans son numéro de version. */
+/** Une requête partie sur Fable, sous son nom court ou un id complet. */
+export const isFableModel = (id: unknown): boolean => modelFamily(id) === FABLE_MODEL
+
+/** Le début de l'id complet d'un modèle Fable (`claude-fable-<numéro>`), sans son numéro de version. */
 const FABLE_ID_PREFIX = 'claude-fable-'
 
 /** L'id complet d'un modèle (celui de `$.session.model()`) est un Fable ; un id illisible ou un alias : non. */
 export const isFableModelId = (id: unknown): boolean => typeof id === 'string' && id.startsWith(FABLE_ID_PREFIX)
 
-/** Les mots que montre le rappel d'un manager resté sur Fable après le cadrage (au bandeau seulement : la demande de lancement des groupes ne le porte plus). */
-export const FABLE_STUCK_WORDS = 'tape /model opus'
-
-/** La discussion qui tient le siège du COO : medium à chaque requête, xhigh et max laissés. */
-export const COO_EFFORT: LeadEffort = { level: 'medium', rule: 'coo', how: 'medium' }
-
-/**
- * La règle d'un worker Fable (sa délégation porte la marque « worker Fable »), quand le mod peut réécrire le
- * modèle : chaque requête de son fil principal sur Fable 5.2 en high, exact, ticket sensible en cours ou non.
- */
-export const FABLE_WORKER_EFFORT: LeadEffort = { level: 'high', rule: 'fable', how: 'exact', model: FABLE_MODEL }
-
-/**
- * Le repli d'un worker Fable quand Fable est indisponible (limite atteinte, usage supplémentaire coupé) : le
- * modèle de la session, en xhigh exact, jusqu'à la fin de la session, choix de Mathis du 09/11/2026.
- */
-export const FABLE_OFF_WORKER_EFFORT: LeadEffort = { level: 'xhigh', rule: 'fableOff', how: 'exact' }
+/** Les mots du rappel d'un manager resté sur Fable, avec le modèle de son rôle (au bandeau seulement : la demande de lancement des groupes ne le porte plus). */
+export const fableStuckWords = (model: RoleModel): string => `tape /model ${model}`
 
 /**
  * Les phases de cadrage d'un manager (grilling et ses variantes, spec, découpage). Le tri (`triage`) n'y est pas,
- * exprès : il est un cadrage pour les consignes (`FRAMING_SKILLS` de `decoupage.ts`), pas pour le modèle ; il reste
- * sur Opus, plancher high, règle « other » (choix du 13/11/2026 : l'élargir à Fable serait une dépense nouvelle).
+ * exprès : il est un cadrage pour les consignes (`FRAMING_SKILLS` de `decoupage.ts`), pas pour le modèle ; il suit
+ * le rôle `manager-autres`, règle « other » (choix du 13/11/2026).
  */
 const FRAMING = skillsWith('isModelFraming')
 
 /**
- * La fenêtre du cadrage sur Fable : la phase du curseur est une phase de cadrage, active ou faite tant que la
- * suivante n'a pas commencé, sauf le découpage fini (le retour sur Opus se fait à sa fin), et la mission
- * n'est pas en suivi des groupes. Un détour ne la change pas : le modèle ne change que deux fois, chaque
- * changement faisant relire tout le contexte sans cache.
+ * La fenêtre du cadrage : la phase du curseur est une phase de cadrage, active ou faite tant que la suivante n'a pas
+ * commencé, sauf le découpage fini, et la mission n'est pas en suivi des groupes. Un détour ne la change pas : un
+ * changement de modèle fait relire tout le contexte sans cache.
  */
 const isFramingWindow = (run: Run): boolean => {
   const phase = currentPhase(run)
@@ -272,102 +289,176 @@ const isGroupsFollowUp = (run: Run): boolean => {
 }
 
 /**
- * Le rappel « tape /model opus » est dû chez un manager : sa mission active, le découpage fini, au suivi ou au
- * lancement de ses groupes (`isGroupsFollowUp`), hors d'un cadrage en cours (la règle du manager, `leadEffort`, n'y
- * impose alors plus Fable), et le modèle de la session (`sessionModel`, l'id complet relu à chaque fois) un Fable.
- * Le mod ramène sur Opus chaque requête du fil principal (`withOpusBack`), mais il ne peut pas changer le modèle de
+ * Le modèle que nomme le rappel « tape /model … » d'un manager resté sur Fable, celui du rôle qui joue ; null : rien à
+ * dire. Il est dû pendant le cadrage, et au suivi ou au lancement des groupes (`isGroupsFollowUp`), la mission active, le
+ * rôle qui joue sur un autre modèle que Fable, et le modèle de la session (`sessionModel`, l'id complet relu à chaque
+ * fois) un Fable.
+ * Le mod ramène chaque requête du fil principal (`leadRequest`), mais il ne peut pas changer le modèle de
  * la session lui-même : les forks et les agents sans modèle propre le gardent ; le bandeau le dit, seule la
- * personne le retape (décision de Mathis du 14/11/2026, « retour sur Opus hors du cadrage »).
+ * personne le retape (décision de Mathis du 14/11/2026).
  */
-export const isFableStuck = (run: Run | null, sessionModel: unknown): boolean =>
-  run !== null && run.status === 'active' && isGroupsFollowUp(run) && leadEffort(run)?.rule !== 'framing' && isFableModelId(sessionModel)
+export const fableStuckModel = (run: Run | null, sessionModel: unknown, here: LeadContext = {}, roles: RoleSettings = DEFAULT_ROLES): RoleModel | null => {
+  if (run === null || !isFableModelId(sessionModel)) return null
+  const lead = leadSetting(run, here, roles)
+  if (lead === null || lead.model === FABLE_MODEL) return null
+  return isGroupsFollowUp(run) || lead.rule.rule === 'framing' || lead.rule.rule === 'framingAuto' ? lead.model : null
+}
 
 /**
  * Ce que la règle d'un manager lit de sa discussion, en plus de la mission : `isAutoHere`, l'auto de la mission
  * envoie d'ici (l'état qui met le bloc « mode auto » dans sa consigne : allumé par un geste de Mathis pour cette
- * discussion, la mission y étant active) ; `isFableOff`, Fable éteint par le repli « Fable indisponible », sans
- * `/model` tapé ; `isOnFable`, la requête part déjà sur Fable sans réécriture du mod (un `/model` tapé, ou une
- * bascule de l'app que le moteur rapporte comme telle). Absents : non.
+ * discussion, la mission y étant active). Absent : non.
  */
-export type LeadContext = { isAutoHere?: boolean; isFableOff?: boolean; isOnFable?: boolean }
+export type LeadContext = { isAutoHere?: boolean }
+
+/** Ce qu'un rôle veut d'une requête du fil principal : la règle de son effort, et son modèle. */
+export type LeadSetting = { rule: LeadEffort; model: RoleModel }
+
+/** Le siège du COO : l'effort du rôle `coo` à chaque requête, xhigh et max laissés, et son modèle. */
+export const cooSetting = (roles: RoleSettings): LeadSetting => ({ rule: { level: roles.coo.value.effort, rule: 'coo', how: 'medium', ...fableLack(roles.coo) }, model: roles.coo.value.model })
 
 /**
- * Le retour sur Opus hors du cadrage (décision de Mathis du 14/11/2026) :
- * une requête du fil principal qui part sur Fable (`requestModel`, un id `claude-fable-*`) sans que la règle lui
- * impose un modèle part sur Opus (`OPUS_CLI_ALIAS`), à l'effort de cette règle, même après un `/model` tapé. Restent
- * tels quels : une règle qui impose déjà un modèle ou qui garde Fable (le cadrage sur Fable, `isOnFable`), le worker
- * Fable et son repli (`fable`, `fableOff`). Sans règle : rien chez un manager ou une discussion sans mission (`null`),
- * la règle `opusBack` chez un worker (`isWorker`), qui garde l'effort de la requête.
+ * Ce que le rôle d'un manager, mission active ici, veut d'une requête de son fil principal : la règle d'un worker quand
+ * il en fait le travail (`managerWorkEffort`) ; pendant la fenêtre du cadrage (`isFramingWindow`), le rôle
+ * `cadrage-auto` si l'auto envoie d'ici, `cadrage-manuel` sinon, comme pour un cadrage hors d'elle (un détour, un
+ * découpage relancé) ; `suivi-groupes` pendant le suivi des groupes d'une mission à groupes ; `manager-autres` dans
+ * toute autre phase, avec sa raison. Le suivi des groupes est imposé, le reste un minimum (l'effort d'un diagnostic devient exact quand sa requête part sur Fable : `leadRequest`). Rien sans mission active
+ * (`null`) ; le COO, qui n'a pas de mission, a `cooSetting`.
  */
-export const withOpusBack = (rule: LeadEffort | null, requestModel: unknown, isWorker = false): LeadEffort | null =>
-  isFableModelId(requestModel) ? opusBack(rule, isWorker) : rule
+export const leadSetting = (run: Run | null, here: LeadContext, roles: RoleSettings): LeadSetting | null => {
+  if (!run || run.status !== 'active') return null
+  const work = managerWork(run, roles)
+  if (work) return { rule: { ...work.work, how: work.work.rule === 'group' ? 'exact' : 'floor' }, model: work.model }
+  const by = (role: 'cadrage-manuel' | 'cadrage-auto' | 'suivi-groupes' | 'manager-autres', rule: LeadRule, how: LeadEffort['how'] = 'floor'): LeadSetting => ({ rule: { level: roles[role].value.effort, rule, how, ...fableLack(roles[role]) }, model: roles[role].value.model })
+  const phase = currentPhase(run)
+  if (isFramingWindow(run)) return here.isAutoHere === true ? by('cadrage-auto', 'framingAuto') : by('cadrage-manuel', 'framing')
+  // Un cadrage en cours, en détour (/grilling sur une question remontée) ou en phase active, passe avant le suivi des groupes.
+  const framing = activeDetour(phase)?.skill ?? (phase.status === 'active' ? phase.skill : null)
+  if (framing !== null && FRAMING.has(framing)) return by('cadrage-manuel', 'framing')
+  if (isGroupsFollowUp(run)) return by('suivi-groupes', 'groups', 'medium')
+  if (FRAMING.has(phase.skill)) return by('cadrage-manuel', 'framing')
+  return by('manager-autres', phase.skill === 'compte-rendu' ? 'report' : phase.skill === 'retro' ? 'retro' : 'other')
+}
 
-/** La règle d'une requête que `withOpusBack` ramène sur Opus (le bandeau la relit d'après la dernière requête). */
-export const opusBack = (rule: LeadEffort | null, isWorker = false): LeadEffort | null => {
-  if (rule === null) return isWorker ? { level: 'medium', rule: 'opusBack', how: 'session', model: OPUS_CLI_ALIAS } : null
-  if (rule.model !== undefined || rule.isOnFable === true || rule.rule === 'fable' || rule.rule === 'fableOff') return rule
-  return { ...rule, model: OPUS_CLI_ALIAS }
+/** La règle d'effort de `leadSetting`, sans le modèle de son rôle. */
+export const leadEffort = (run: Run | null, here: LeadContext = {}, roles: RoleSettings = DEFAULT_ROLES): LeadEffort | null => leadSetting(run, here, roles)?.rule ?? null
+
+/**
+ * Une requête du fil principal telle que le moteur la donne : son modèle ; `isRewritable`, elle nomme le modèle de la
+ * session et aucun modèle n'a été tapé (`isPinned`, le modèle suspendu) ; `isEffortHeld`, un effort tapé : la règle du rôle
+ * et les minimums des tickets ne s'appliquent plus.
+ */
+export type LeadStep = { model: unknown; isRewritable: boolean; isPinned: boolean; isEffortHeld: boolean }
+
+/** La règle d'une requête quand la personne a tapé son effort : la requête garde le sien, et la règle ne dit plus que le modèle. */
+const heldRule = (rule: LeadEffort, step: Pick<LeadStep, 'isEffortHeld'>): LeadEffort => (step.isEffortHeld ? { ...rule, how: 'session' } : rule)
+
+/** Aucune requête encore : aucun modèle ne se réécrit. */
+export const NO_STEP: LeadStep = { model: undefined, isRewritable: false, isPinned: false, isEffortHeld: false }
+
+/**
+ * Ce qui part d'une requête du COO ou d'un manager, d'après ce que veut son rôle : la seule décision du modèle, que lisent
+ * le hook, la note à Claude et le bandeau. Le modèle du rôle, quand la requête peut se réécrire et que son modèle est
+ * d'une autre famille ; une famille qui ne se lit pas laisse le sien à la requête, dans le doute. Une requête partie sur
+ * Fable sans que le rôle le veuille revient toujours sur le modèle du rôle, même après un `/model` tapé (décision de Mathis
+ * du 14/11/2026). Fable indisponible, le réglage donné ici ne le demande plus (`withoutFable`). Un diagnostic dont la
+ * requête part sur Fable a l'effort exact du rôle : un minimum laisserait Fable tourner au xhigh d'une deuxième tentative
+ * lancée sur un autre modèle, que personne n'a réglé. Restée sur un autre modèle (`/model` tapé, repli du moteur), elle garde le minimum.
+ */
+export const leadRequest = (setting: LeadSetting | null, step: LeadStep): LeadEffort | null => {
+  if (setting === null) return null
+  const { model } = setting
+  const family = modelFamily(step.model)
+  const isRewritten = family !== null && family !== model && (step.isRewritable || family === FABLE_MODEL)
+  const isOnFable = (isRewritten ? model : family) === FABLE_MODEL
+  const rule = heldRule(isOnFable && setting.rule.rule === 'diagnosis' ? { ...setting.rule, how: 'exact' } : setting.rule, step)
+  return isRewritten ? { ...rule, model } : rule
 }
 
 /**
- * L'effort qu'impose le mod à une requête du fil principal d'un manager, mission active ici : la règle
- * d'un worker quand il en fait le travail (`managerWorkEffort`, inchangée, sur le modèle de la session) ;
- * pendant la fenêtre du cadrage (`isFramingWindow`), quand `isFableOn` dit que le mod peut réécrire le modèle
- * (pas de `/model` tapé, Fable pas éteint, la requête sur le modèle de la session), Fable 5.2 en high exact si
- * l'auto envoie d'ici (`here.isAutoHere`), en medium exact sinon ; de même, sans modèle à réécrire, pour une
- * requête qui part déjà sur Fable (`here.isOnFable` : un `/model` tapé arrête le changement de modèle, pas la
- * règle du cadrage sur Fable, décision du 14/11/2026) ; dans cette fenêtre, Fable éteint par le
- * repli (`here.isFableOff`) et l'auto envoyant d'ici, xhigh au moins ; medium pendant le suivi des groupes d'une
- * mission à groupes ; sinon high au moins, avec la raison de la phase. Rien sans mission active (`null`). Le
- * COO, qui n'a pas de mission, a `COO_EFFORT`. Sans `isFableOn`, jamais de modèle : dans le doute, la requête
- * garde le sien.
+ * Ce qui part d'une requête d'un worker Fable (sa délégation porte la marque « worker Fable ») : Fable, à l'effort exact du
+ * rôle `relance-fable`, quel que soit le minimum de ses tickets en cours (celui d'un ticket de jugement mettrait Fable en
+ * xhigh sans que personne ne l'ait choisi). Fable indisponible (`isFableOff`), l'effort de `relance-xhigh` ou ce minimum
+ * (`tickets`, la règle de `workerTicketEffort`), le plus haut des deux, exact ; la requête garde son modèle, celui du lancement de
+ * la session (figé : un réglage changé depuis ne le change pas), sauf partie sur Fable, où elle prend celui de
+ * `relance-xhigh`. null, la règle d'un worker : un `/model` a été tapé vers un autre modèle que Fable (`isPinned`), qui garde
+ * la main ; ou, tant que Fable répond, le moteur a replié la requête sur un autre modèle. Un effort tapé reste celui de la
+ * requête, Fable indisponible ou non.
  */
-export const leadEffort = (run: Run | null, isFableOn = false, here: LeadContext = {}): LeadEffort | null => {
-  if (!run || run.status !== 'active') return null
-  const work = managerWorkEffort(run)
-  if (work) return { level: work.level, rule: work.rule, how: work.rule === 'group' ? 'exact' : 'floor', ...(work.ticket !== undefined ? { ticket: work.ticket } : {}) }
-  if (isFramingWindow(run)) {
-    if (isFableOn) return here.isAutoHere === true ? { level: 'high', rule: 'framingAuto', how: 'exact', model: FABLE_MODEL } : { level: 'medium', rule: 'framing', how: 'exact', model: FABLE_MODEL }
-    if (here.isOnFable === true) return here.isAutoHere === true ? { level: 'high', rule: 'framingAuto', how: 'exact', isOnFable: true } : { level: 'medium', rule: 'framing', how: 'exact', isOnFable: true }
-    if (here.isAutoHere === true && here.isFableOff === true) return { level: 'xhigh', rule: 'framingAuto', how: 'floor' }
+export const fableWorkerRequest = (roles: RoleSettings, step: LeadStep, isFableOff: boolean, tickets: LeadEffort | null = null): LeadEffort | null => {
+  if (isFableOff) {
+    if (step.isPinned && !isFableModel(step.model)) return null
+    const { model, effort } = withoutFable(roles)['relance-xhigh'].value
+    const own: LeadEffort = { level: effort, rule: 'fableOff', how: 'exact' }
+    const rule = heldRule({ ...highest(tickets === null ? [own] : [own, tickets])!, how: 'exact', isFableLacking: true }, step)
+    return isFableModel(step.model) ? { ...rule, model } : rule
   }
-  // Un cadrage en cours, en détour (/grilling sur une question remontée) ou en phase active, passe avant le suivi des groupes.
-  const phase = currentPhase(run)
-  const framing = activeDetour(phase)?.skill ?? (phase.status === 'active' ? phase.skill : null)
-  if (framing !== null && FRAMING.has(framing)) return { level: 'high', rule: 'framing', how: 'floor' }
-  if (isGroupsFollowUp(run)) return { level: 'medium', rule: 'groups', how: 'medium' }
-  const skill = phase.skill
-  const rule: LeadRule = FRAMING.has(skill) ? 'framing' : skill === 'compte-rendu' ? 'report' : skill === 'retro' ? 'retro' : 'other'
-  return { level: 'high', rule, how: 'floor' }
+  if (!step.isRewritable && !isFableModel(step.model)) return null
+  const rule = heldRule({ level: roles['relance-fable'].value.effort, rule: 'fable', how: 'exact' }, step)
+  return step.isRewritable ? { ...rule, model: FABLE_MODEL } : rule
+}
+
+/** Le modèle d'un worker sans marque dont une requête part sur Fable : le défaut de son rôle, pas son réglage (son mod ne connaît pas le rôle qui l'a lancé). */
+const WORKER_BACK_MODEL = DEFAULT_ROLES['worker-ordinaire'].value.model
+
+/**
+ * La règle d'un worker de groupe sans marque « worker Fable » pour une requête de son fil principal : il garde le modèle
+ * de son lancement, sauf une requête partie sur Fable, ramenée sur le modèle par défaut du rôle « Worker de groupe » même
+ * sans règle d'effort (`fableBack`, qui garde alors l'effort de la requête) et même après un `/model` tapé (décision de
+ * Mathis du 14/11/2026). Un effort tapé lève les minimums de ses tickets.
+ */
+export const workerRequest = (rule: LeadEffort | null, step: Pick<LeadStep, 'model' | 'isEffortHeld'>): LeadEffort | null => {
+  const kept = rule === null ? null : heldRule(rule, step)
+  return isFableModel(step.model) ? { ...(kept ?? { level: 'medium', rule: 'fableBack', how: 'session' }), model: WORKER_BACK_MODEL } : kept
 }
 
 /** Les niveaux d'effort nommés, du plus bas au plus haut ; un effort relevé hors de cette liste (un budget numérique) part tel quel. */
 const EFFORT_ORDER: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max']
 export const EFFORT_LEVELS: ReadonlySet<string> = new Set(EFFORT_ORDER)
 
+/** Un minimum qui remplace aussi un budget numérique : celui d'un ticket de jugement, ou pendant un ticket de design quelle que soit la raison dite. */
+const isOverBudget = (x: LeadEffort): boolean => x.rule === 'judgment' || x.rule === 'design' || x.isDesign === true
+
 /**
- * L'effort qui part, d'après la règle et l'effort de la requête : un lot et un ticket de jugement en cours
- * (`judgment`) imposent leur niveau même sur un effort numérique (un budget) ; les autres règles laissent tel
+ * L'effort qui part, d'après la règle et l'effort de la requête : un lot et un ticket de jugement ou de design en cours
+ * (`isOverBudget`) imposent leur niveau même sur un effort numérique (un budget) ; les autres règles laissent tel
  * quel un effort hors de `EFFORT_LEVELS`,
  * nombre ou texte (le registre et le relevé du COO gardent un budget en texte : « 32000 ») ; un plancher
- * (`floor`) monte un effort plus bas que le sien à son niveau et laisse un effort égal ou plus haut.
+ * (`floor`) monte un effort plus bas que le sien à son niveau et laisse un effort égal ou plus haut ; un effort imposé
+ * (`medium`) laisse xhigh et max.
  */
-export const effortSent = <E extends string | number>(x: LeadEffort, current: E): E | WorkerEffort | 'xhigh' =>
-  x.how === 'session'
-    ? current
-    : x.how === 'exact'
-    ? x.level
-    : typeof current !== 'string' || !EFFORT_LEVELS.has(current)
-      ? typeof current === 'number' && x.rule === 'judgment'
-        ? x.level
-        : current
-      : x.how === 'floor'
-      ? EFFORT_ORDER.indexOf(current) < EFFORT_ORDER.indexOf(x.level)
-        ? x.level
-        : current
-      : current === 'xhigh' || current === 'max'
-        ? current
-        : 'medium'
+export const effortSent = <E extends string | number>(x: LeadEffort, current: E): E | RoleEffort => {
+  if (x.how === 'session') return current
+  if (x.how === 'exact') return x.level
+  if (typeof current !== 'string' || !EFFORT_LEVELS.has(current)) return typeof current === 'number' && isOverBudget(x) ? x.level : current
+  if (x.how === 'floor') return EFFORT_ORDER.indexOf(current) < EFFORT_ORDER.indexOf(x.level) ? x.level : current
+  return isLeftHigh(current) ? current : x.level
+}
+
+/** Les efforts qu'un effort imposé (`medium`) laisse : un choix délibéré de la personne. */
+const isLeftHigh = (effort: unknown): effort is 'xhigh' | 'max' => effort === 'xhigh' || effort === 'max'
+
+/**
+ * L'effort du rôle, quand la règle qui joue laisse à la discussion un xhigh ou un max plus haut que lui ; null sinon : aucune
+ * règle, une règle qui ramène l'effort d'elle-même (`exact`) ou qui n'en porte pas (`session`), un effort plus bas,
+ * inconnu ou sans nom de niveau. Seuls xhigh et max se disent, sous un minimum aussi.
+ */
+export const effortLeftHigher = (rule: LeadEffort | null, current: unknown): RoleEffort | null =>
+  rule !== null && (rule.how === 'floor' || rule.how === 'medium') && isLeftHigh(current) && EFFORT_ORDER.indexOf(current) > EFFORT_ORDER.indexOf(rule.level) ? rule.level : null
+
+/**
+ * Une discussion que la limite de Fable vient d'arrêter et que le mod fait reprendre, une fois, sur le défaut de son rôle :
+ * un worker marqué « worker Fable », ou une discussion sans délégation qui fait un diagnostic de bug (le worker de
+ * diagnostic, qui a repris la mission, ou son manager). Pas celle d'où l'auto agit, qui se met en pause ; ni le COO, ni un
+ * manager dans une autre phase, ni un worker sans marque : leur tour attend la personne. `isMainThread` : l'échec est celui
+ * du fil principal ; celui d'un spécialiste n'arrête pas le tour d'un diagnostic, qui n'a alors rien à reprendre (un
+ * worker marqué reçoit le message dans les deux cas).
+ */
+export const isResumedAfterFable = (board: Board | null, now: number, isAutoHere: boolean, isMainThread: boolean): boolean => {
+  if (board === null) return false
+  if (board.delegate) return isFableMark(board.delegate.model)
+  return isMainThread && !isAutoHere && !isCooDiscussion(board, now) && leadSetting(activeRun(board), { isAutoHere }, DEFAULT_ROLES)?.rule.rule === 'diagnosis'
+}
 
 const LEAD_REASON: Record<LeadRule, string> = {
   group: 'règle des workers',
@@ -381,9 +472,10 @@ const LEAD_REASON: Record<LeadRule, string> = {
   other: 'règle du manager',
   sensitive: 'ticket sensible en cours',
   judgment: 'ticket de jugement en cours',
+  design: 'ticket de design en cours',
   fable: 'worker Fable',
-  fableOff: 'repli sur Opus',
-  opusBack: 'retour sur Opus hors du cadrage',
+  fableOff: 'repli, Fable indisponible',
+  fableBack: 'retour depuis Fable',
 }
 
 /**
@@ -399,46 +491,59 @@ const sensitiveReason = (x: LeadEffort): string =>
       ? `ticket ${x.ticket} en cours, sensibilité inconnue`
       : `ticket sensible ${x.ticket} en cours`
 
-/** La raison d'un ticket de jugement en cours : « ticket de jugement <id> en cours », sans id quand le bandeau ne peut pas l'écrire. */
-const judgmentReason = (x: LeadEffort): string => (x.ticket === undefined ? LEAD_REASON.judgment : `ticket de jugement ${x.ticket} en cours`)
+/** La raison d'un ticket de jugement ou de design en cours : « ticket de jugement <id> en cours », sans id quand le bandeau ne peut pas l'écrire. */
+const flaggedReason = (x: LeadEffort, kind: 'jugement' | 'design'): string => (x.ticket === undefined ? LEAD_REASON[x.rule] : `ticket de ${kind} ${x.ticket} en cours`)
 
 /**
  * Le texte du bandeau : l'effort imposé et sa raison (« effort : medium, suivi des groupes »), espaces comprises ;
- * avec un modèle imposé, ou une requête qui part déjà sur Fable (`isOnFable`), le modèle d'abord (« modèle : Fable 5.2
- * medium, cadrage », « modèle : Fable 5.2 high, cadrage en auto », « modèle : Opus 5.5 medium, suivi des groupes »).
- * `level` : l'effort dit, celui de la règle par défaut.
+ * quand la requête part sur un autre modèle que le sien, le modèle d'abord (« modèle : Opus high, cadrage »,
+ * « modèle : Sonnet medium, suivi des groupes »). `level` : l'effort dit, celui de la règle par défaut ; null, un effort
+ * qui part tel quel sans nom de niveau, tu (« modèle : Opus, cadrage »).
  */
-const leadEffortText = (x: LeadEffort, level: string = x.level): string =>
-  x.model || x.isOnFable
-    ? `modèle : ${modelName(x.model ?? FABLE_MODEL) ?? 'Fable 5.2'} ${level}, ${leadReason(x)}`
+const leadEffortText = (x: LeadEffort, level: string | null = x.level): string =>
+  x.model
+    ? `modèle : ${modelName(x.model)}${level === null ? '' : ` ${level}`}, ${leadReason(x)}`
     : `effort${x.rule === 'group' ? ' du lot' : x.rule === 'diagnosis' ? ' du diagnostic' : ''} : ${level}, ${leadReason(x)}`
 
 /** La raison d'une règle, comme le bandeau la dit (« cadrage », « ticket sensible 03 en cours »…). */
-const leadReason = (x: LeadEffort): string => (x.rule === 'sensitive' ? sensitiveReason(x) : x.rule === 'judgment' ? judgmentReason(x) : LEAD_REASON[x.rule])
+const leadReason = (x: LeadEffort): string => (x.rule === 'sensitive' ? sensitiveReason(x) : x.rule === 'judgment' ? flaggedReason(x, 'jugement') : x.rule === 'design' ? flaggedReason(x, 'design') : LEAD_REASON[x.rule])
 
 /**
- * Le nom d'un modèle pour une note : « Fable 5.2 » pour l'alias que le mod impose (`FABLE_MODEL`), celui d'`OPUS_APP_ID`
- * pour l'alias du retour sur Opus (`OPUS_CLI_ALIAS`), « Opus 5.5 » pour `claude-opus-5-5` (un suffixe daté ou `[1m]`
- * laissé) ; null pour toute autre forme, qui ne s'écrit pas.
+ * Le nom d'un modèle pour une note : la famille pour un nom court (« Opus »), la famille et le numéro que porte un id
+ * complet (« Opus <numéro> », les tirets du numéro devenus des points, un suffixe daté ou `[1m]` laissé) ; null pour toute autre forme, qui ne
+ * s'écrit pas.
  */
 export const modelName = (id: unknown): string | null => {
-  if (id === FABLE_MODEL) return 'Fable 5.2'
-  if (id === OPUS_CLI_ALIAS) return modelName(OPUS_APP_ID)
+  const named = (family: string): string => `${family.charAt(0).toUpperCase()}${family.slice(1)}`
+  const short = ROLE_MODELS.find(m => m === id)
+  if (short) return named(short)
   const m = typeof id === 'string' ? /^claude-([a-z]+)-(\d{1,2})-(\d{1,2})(?!\d)/.exec(id) : null
-  return m ? `${m[1]!.charAt(0).toUpperCase()}${m[1]!.slice(1)} ${m[2]}.${m[3]}` : null
+  return m ? `${named(m[1]!)} ${m[2]}.${m[3]}` : null
+}
+
+/**
+ * Deux modèles tenus pour le même par la barre d'état : le même nom, ou un nom court et un id complet de sa famille
+ * (`opus` part, l'id complet répond) ; elle montre alors l'un ou l'autre jusqu'à l'écriture suivante, sans une écriture
+ * de plus par requête. Deux ids de la même famille diffèrent : un repli du moteur vers une autre version se voit.
+ */
+export const isSameModelShown = (a: string, b: string): boolean => {
+  if (a === b || (modelName(a) ?? a) === (modelName(b) ?? b)) return true
+  const family = modelFamily(a)
+  return family !== null && family === modelFamily(b) && (a === family || b === family)
 }
 
 /** Un effort à écrire dans une note : un niveau nommé (`EFFORT_ORDER`) ; tout autre (budget, illisible) : null. */
 const effortName = (effort: unknown): string | null => (typeof effort === 'string' && EFFORT_LEVELS.has(effort) ? effort : null)
 
-/** Le réglage de la session, pour une note : « Opus 5.5, high », l'effort tu quand il ne se lit pas. */
+/** Le réglage de la session, pour une note : « Opus <numéro>, high », l'effort tu quand il ne se lit pas. */
 const settingText = (model: string, effort: string | null): string => (effort ? `${model}, ${effort}` : model)
 
 /**
  * Ce que le mod dit à Claude de ses requêtes, quand ce qui part diffère du réglage de la session : l'en-tête
  * « You are powered by » du prompt système et CLAUDE_EFFORT donnent ce réglage, que la réécriture par `turn.step` ne
  * change pas. `note` : ce qui part et la règle qui l'impose (`rule`), null quand rien ne diffère ou qu'un nom de modèle
- * ne se lit pas ; `reset` : la note qui dit que les requêtes repartent sur le réglage, null sans réglage lisible.
+ * ne se lit pas ; `reset` : la note qui dit que les requêtes repartent sur le réglage, null sans réglage lisible. Les deux
+ * disent « Fable indisponible » quand la règle suit le défaut d'un rôle réglé sur Fable.
  * Textes fixes : seuls des noms de modèle (`modelName`), des niveaux d'effort nommés et la raison du bandeau y entrent.
  */
 export const sentNote = (
@@ -448,29 +553,37 @@ export const sentNote = (
 ): { note: string | null; reset: string | null } => {
   const sessionModel = modelName(session.model)
   const sessionEffort = effortName(session.effort)
-  const reset = sessionModel ? `flow-board : tes requêtes repartent sur le réglage de la session (${settingText(sessionModel, sessionEffort)}).` : null
+  const reset = sessionModel ? `flow-board : ${rule?.isFableLacking ? 'Fable indisponible, ' : ''}tes requêtes repartent sur le réglage de la session (${settingText(sessionModel, sessionEffort)}).` : null
   const sentModel = modelName(sent.model)
   const sentEffort = effortName(sent.effort)
-  if (!rule || !sessionModel || !sentModel || !sentEffort || (sentModel === sessionModel && sentEffort === sessionEffort)) return { note: null, reset }
+  if (!rule || !sessionModel || !sentModel) return { note: null, reset }
+  // Un effort sans nom de niveau (un budget) part tel quel : seul un autre modèle fait la note, qui le tait.
+  if (isSameModelShown(String(session.model), String(sent.model)) && (sentEffort === null || sentEffort === sessionEffort)) return { note: null, reset }
   return {
-    note: `flow-board : tes requêtes partent sur ${sentModel} en ${sentEffort} (${leadReason(rule)}) ; l'en-tête « You are powered by » et CLAUDE_EFFORT donnent le réglage de la session (${settingText(sessionModel, sessionEffort)}).`,
+    note: `flow-board : tes requêtes partent sur ${sentModel}${sentEffort === null ? '' : ` en ${sentEffort}`} (${leadReason(rule)}${rule.isFableLacking && rule.rule !== 'fableOff' ? ', défaut du rôle, Fable indisponible' : ''}) ; l'en-tête « You are powered by » et CLAUDE_EFFORT donnent le réglage de la session (${settingText(sessionModel, sessionEffort)}).`,
     reset,
   }
 }
 
 /**
  * Le texte du bandeau quand la règle joue : un lot et un diagnostic se disent toujours, comme avant ;
- * les autres règles (un ticket de jugement en cours compris, chez un worker comme dans un lot), seulement
- * quand l'effort qui part diffère de l'effort relevé de la discussion (le
- * registre garde l'effort d'origine, en texte) : rien sur un effort inconnu ou numérique, ni sur xhigh ou
- * max laissés.
+ * une règle qui change le modèle de la requête aussi, avec l'effort qui part (tu quand il part tel quel sans nom de
+ * niveau : un budget numérique, un effort inconnu) ; sur le modèle de la requête, les autres règles (un ticket de jugement
+ * ou de design en cours compris, chez un worker comme dans un lot) seulement quand l'effort qui part diffère de l'effort relevé de la
+ * discussion (le registre garde l'effort d'origine, en texte) : rien sur un effort inconnu ou numérique, ni sur xhigh ou
+ * max laissés. Sous un effort tapé, même un lot et un diagnostic se taisent : seul un autre modèle se dit, avec cet effort
+ * (`suspensionText` dit le reste).
  */
 export const leadEffortPill = (x: LeadEffort, current: string | undefined): string | null => {
-  // Un worker ramené sur Opus sans autre règle : rien d'imposé à son effort, rien à dire au bandeau.
-  if (x.how === 'session') return null
-  // Ramené sur Opus sous une règle qui laisse un effort (xhigh et max laissés, un plancher dépassé) : l'effort qui part.
-  if (x.model === OPUS_CLI_ALIAS && x.how !== 'exact' && current !== undefined && EFFORT_LEVELS.has(current)) return leadEffortText(x, String(effortSent(x, current)))
-  if (x.model || x.how === 'exact' || x.rule === 'diagnosis') return leadEffortText(x)
+  // Un effort tapé, sur le modèle de la requête : rien d'imposé, rien à dire.
+  if (x.how === 'session' && x.model === undefined) return null
+  // Sur un autre modèle sous une règle qui laisse un effort (xhigh et max laissés, un plancher dépassé, un budget) :
+  // l'effort qui part. Un ticket de jugement ou de design remplace un budget numérique (`effortSent`) : son niveau se dit.
+  if (x.model && x.how !== 'exact') {
+    if (current !== undefined && EFFORT_LEVELS.has(current)) return leadEffortText(x, String(effortSent(x, current)))
+    return leadEffortText(x, isOverBudget(x) && x.how !== 'session' && current !== undefined ? x.level : null)
+  }
+  if (x.how === 'exact' || x.rule === 'diagnosis') return leadEffortText(x)
   return current !== undefined && effortSent(x, current) !== current ? leadEffortText(x) : null
 }
 
@@ -521,9 +634,8 @@ const QUOTA_NOTE = (quota: string): string =>
 // ─── Les textes de la règle, donnés à Claude dans le brief d'un worker de groupe ──────────────
 
 /**
- * Le chemin qu'un bouton du tableau de bord impose à la session d'un groupe : `xhigh` (« ↗ xhigh », Opus
- * xhigh) ou `fable` (« ↗ Fable », le worker Fable : Fable 5.2 high par son mod) ; sans lui, l'effort calculé, et
- * xhigh le temps d'un ticket de jugement par le mod de la session.
+ * Le chemin qu'un bouton du tableau de bord impose à la session d'un groupe : `xhigh` (« ↗ xhigh », le rôle
+ * `relance-xhigh`) ou `fable` (« ↗ Fable », le rôle `relance-fable`) ; sans lui, le rôle que le groupe demande.
  */
 export type ImposedEffort = 'xhigh' | 'fable'
 
@@ -534,90 +646,93 @@ export type ImposedEffort = 'xhigh' | 'fable'
 const BY_CARD = "que le script de lancement passe lui-même d'après la fiche du groupe (à écrire toi-même seulement dans une commande claude --bg directe)"
 
 /**
- * Ce qu'ajoute un effort xhigh retenu : la session est autonome, et son effort est dans sa fiche de lancement, que
- * le script passe à `claude --bg` ; rien à monter dans cette discussion (un worker de groupe ne passe plus par l'app,
- * qui plafonnait la session à l'effort de la discussion).
+ * Ce qu'ajoute le bouton « ↗ xhigh » (ou « ↗ Fable » réglé hors de Fable) : la session est autonome, et son effort est
+ * dans sa fiche de lancement, que le script passe à `claude --bg` ; rien à monter dans cette discussion (un worker de
+ * groupe ne passe plus par l'app, qui plafonnait la session à l'effort de la discussion).
  */
-export const XHIGH_LAUNCH = (many: boolean): string =>
-  `${many ? 'Une session lancée en xhigh' : 'Lancée en xhigh, la session'} est un worker autonome : son prompt le dit (point 3 ci-dessous). ` +
-  `Son effort part au lancement : --effort xhigh dans claude --bg, ${BY_CARD} ; rien à monter ici.`
+export const XHIGH_LAUNCH = (many: boolean, launch: GroupLaunch): string =>
+  `${many ? `Une session lancée en ${launch.effort}` : `Lancée en ${launch.effort}, la session`} est un worker autonome : son prompt le dit (point 3 ci-dessous). ` +
+  `Son effort part au lancement : --effort ${launch.effort} dans claude --bg, ${BY_CARD} ; rien à monter ici. `
 
 /**
  * Ce qu'ajoute le chemin Fable retenu : la session est un worker Fable et un worker autonome ; elle part
- * sur Opus avec son brief Fable (son appel `delegate` porte `"model": "fable"`), et son mod envoie chaque
- * requête de son fil principal sur Fable 5.2 high. Le modèle Opus s'écrit au lancement (`OPUS_CLI_ALIAS`) :
- * sans lui, la session héritait de Fable après un `/model fable`, et son repli « Fable
- * indisponible » (le modèle de la session, en xhigh) restait sur Fable. Le modèle Opus est dans la fiche de
- * lancement du groupe, que le script passe. Aucun effort à monter dans cette discussion : le mod impose l'effort
- * par requête.
+ * sur un autre modèle avec son brief Fable (son appel `delegate` porte `"model": "fable"`), et son mod envoie chaque
+ * requête de son fil principal sur Fable. Ce modèle s'écrit au lancement : sans lui, la session héritait de Fable après un
+ * `/model fable`, et son repli « Fable indisponible » (le modèle de la session) restait sur Fable. Aucun effort à monter
+ * dans cette discussion : le mod impose l'effort par requête.
  */
-export const FABLE_LAUNCH = (many: boolean): string =>
-  `${many ? 'Une session lancée sur Fable' : 'Lancée sur Fable, la session'} est un worker Fable et un worker autonome : son brief Fable, effort high ; elle part sur Opus, --model ${OPUS_CLI_ALIAS} dans claude --bg, ${BY_CARD}, quel que soit le modèle de cette discussion ou du poste (son mod la passe ensuite sur Fable 5.2 high) ; rien à monter ici.`
+export const FABLE_LAUNCH = (many: boolean, launch: GroupLaunch): string =>
+  `${many ? 'Une session lancée sur Fable' : 'Lancée sur Fable, la session'} est un worker Fable et un worker autonome : son brief Fable, effort ${launch.effort} ; elle part sur ${modelName(launch.model)}, --model ${launch.model} dans claude --bg, ${BY_CARD}, quel que soit le modèle de cette discussion ou du poste (son mod la passe ensuite sur ${launchedWords(launch)}) ; rien à monter ici. `
 
-
-/**
- * Le modèle Sonnet d'un worker de groupe sans logique (option fusion), écrit une seule fois : l'alias de `--model`
- * de `claude --bg`, que porte la fiche de lancement du groupe. L'alias suit seul le dernier Sonnet.
- */
-export const SONNET_CLI_ALIAS = 'sonnet'
-
-/**
- * Le modèle Opus d'un worker, écrit une seule fois : l'alias de `--model` de `claude --bg`, que porte la fiche de
- * lancement d'un groupe qui ne part pas sur Sonnet, et l'id que prend `model` de `start_session` dans l'app, pour
- * les workers qui gardent cette voie (le diagnostic d'un bug, les améliorations d'une rétro). Écrit au lancement, il
- * fait partir la session sur Opus même quand Fable est devenu le modèle de la discussion ou le défaut du poste (un
- * `/model fable` tapé au cadrage). À revoir à la sortie d'un nouvel Opus : l'alias suit seul le dernier Opus, l'id non.
- */
-export const OPUS_APP_ID = 'claude-opus-5-5'
-export const OPUS_CLI_ALIAS = 'opus'
-
-/**
- * Comment lancer un groupe sans logique : Sonnet en high, par sa fiche de lancement ; les autres groupes
- * partent sur Opus (`OPUS_LAUNCH_FR`), comme un groupe qui porte un ticket de jugement. Dit seulement quand la
- * demande en porte un, et jamais sous un effort imposé.
- */
-export const SONNET_LAUNCH_FR =
-  `Un groupe annoncé « Sonnet high » part sur Sonnet : --model ${SONNET_CLI_ALIAS} --effort high dans claude --bg, ${BY_CARD} ; les autres groupes partent sur Opus (un groupe qui porte un ticket de jugement ne va jamais à Sonnet). `
-
-/**
- * Comment lancer un groupe Opus : tout groupe qui n'est ni annoncé « Sonnet high » ni lancé par « ↗ Fable », en
- * mode auto comme hors auto, effort imposé (« ↗ xhigh ») compris, reçoit le modèle Opus, par sa fiche de
- * lancement. Dit quand la demande porte un tel groupe ; jamais pour un worker Fable, dont `FABLE_LAUNCH` dit lui-même le modèle Opus.
- */
-export const OPUS_LAUNCH_FR =
-  `Un groupe dont la ligne ne nomme pas un autre modèle part sur Opus, quel que soit le modèle de cette discussion ou du poste : --model ${OPUS_CLI_ALIAS} dans claude --bg, ${BY_CARD}. `
+/** Comment lancer un groupe qui ne part pas sur Fable : au modèle et à l'effort que dit sa ligne, par sa fiche de lancement. */
+export const MODEL_LAUNCH_FR =
+  `Un groupe part sur le modèle que nomme sa ligne, quel que soit le modèle de cette discussion ou du poste : --model opus, sonnet ou haiku dans claude --bg, ${BY_CARD}. `
 
 /**
  * Ce que dit la consigne d'effort, hors effort imposé : l'effort se lit sur la ligne du groupe
- * (`groupLaunchNote`) ; Claude ne juge que ce que le mod ne sait pas, un choix de conception restant (high),
- * et dit l'effort pris et tout écart ; ni un ticket sensible ni un ticket de jugement ne comptent, le mod de la
- * session la passant en high pendant un ticket sensible et en xhigh pendant un ticket « Jugement : oui ». Plus
+ * (`groupLaunchNote`) ; Claude ne juge que ce que le mod ne sait pas, un choix de conception restant (`--conception`),
+ * et dit l'effort pris et tout écart ; ni un ticket sensible, ni un ticket de jugement, ni un ticket de design ne comptent, le mod de la
+ * session relevant son effort aux minimums des rôles « Pendant un ticket… » pendant ces tickets. Plus
  * aucune question d'effort. Les critères du calcul et de la tâche de jugement vivent dans la section 11 de la
  * procédure, dans son annexe pour le manager, citée par `effortFile` (le chemin de `reference/effort-workers.md`).
  */
 const CALCULATED_EFFORT = (many: boolean, effortFile: string): string =>
-  `Effort de ${many ? 'chaque session (<effort>)' : 'la session (<effort>)'} : l’effort calculé sur la ligne ${many ? 'de son' : 'du'} groupe ; high si un choix de conception reste à faire ${many ? 'à son' : 'au'} groupe. ` +
-  'Pendant un ticket sensible, le mod de la session la passe lui-même en high, et pendant un ticket « Jugement : oui », en xhigh : ne relève pas son effort pour ces tickets. ' +
+  `Effort de ${many ? 'chaque session (<effort>)' : 'la session (<effort>)'} : l’effort calculé, celui de la ligne ${many ? 'de son' : 'du'} groupe, sauf si un choix de conception reste à faire ${many ? 'à son' : 'au'} groupe (comment le dire au lancement : plus bas). ` +
+  'Pendant un ticket sensible, « Jugement : oui » ou « Design : oui », le mod de la session relève lui-même son effort au minimum réglé pour ce ticket : ne le relève pas pour ces tickets. ' +
   `Ne me pose aucune question sur l'effort. Dis-moi en une ligne${many ? ', pour chaque groupe,' : ''} l'effort pris et, s'il s'écarte du calcul, pourquoi. ` +
-  `Critères du calcul, de la tâche de jugement et de la tâche d'exécution : section 11 de ${effortFile}, à lire avant de lancer. `
+  `Critères : section 11 de ${effortFile}, à lire avant de lancer. `
 
 /**
- * L'effort d'une session de groupe : celui que calcule le mod (medium par défaut, high pour un groupe
- * délicat), high pour un choix de conception restant ; une tâche de jugement ne change pas l'effort de
- * lancement (le mod de la session la passe en xhigh le temps du ticket), et Claude ne prend jamais Fable seul : il ne
+ * Que faire d'un choix de conception restant, groupe par groupe (`ids`, dans l'ordre de `launches`) : Claude juge s'il en
+ * reste un, le réglage donne l'effort, et la demande dit celui qui part, que Claude me redit. Par le script de lancement
+ * (`isByScript`), `--conception` ; dans une commande `claude --bg` écrite à la main, la valeur. Seuls les groupes que la fiche relèverait sont
+ * nommés ; les autres gardent l'effort de leur ligne, et la demande le dit. Sous un bouton (`imposed`),
+ * l'effort choisi reste : la voie du script, qui parle toujours de `--conception`, le dit ; l'autre voie n'en parle pas.
+ */
+export const DESIGN_EFFORT = (ids: readonly string[], launches: readonly GroupLaunch[], imposed: ImposedEffort | undefined, isByScript: boolean): string => {
+  if (imposed) return isByScript ? "Un choix de conception restant ne change pas l'effort que j'ai choisi par ce bouton : n'ajoute pas --conception. " : ''
+  const raised = launches.flatMap((x, i) => (x.conception !== null && ROLE_EFFORTS.indexOf(x.conception) > ROLE_EFFORTS.indexOf(x.effort) ? [{ id: ids[i]!, effort: x.conception }] : []))
+  if (raised.length === 0) return `S'il reste un choix de conception à faire ${ids.length > 1 ? 'à un groupe' : 'au groupe'}, il garde l'effort de sa ligne : le réglage ne le relève pas${isByScript ? ', même par --conception' : ''}. `
+  // Un seul effort pour tous : celui du rôle « choix de conception ou plusieurs modules ».
+  const { effort } = raised[0]!
+  const whose = raised.length > 1 ? `à l'un des groupes ${raised.map(x => x.id).join(', ')}` : `au groupe ${raised[0]!.id}`
+  const how = isByScript ? `--conception le fait partir en ${effort}` : `écris --effort ${effort} pour lui`
+  return `S'il reste un choix de conception à faire ${whose}, ${how}, à la place de l'effort de sa ligne${raised.length < ids.length ? ' ; les autres groupes gardent celui de leur ligne' : ''}. `
+}
+
+/** La phrase d'un bouton : le modèle et l'effort de son rôle, sans question ; le quota avant un xhigh. */
+const IMPOSED_EFFORT = (many: boolean, launch: GroupLaunch, quota: string | null): string => {
+  const whose = `Effort de ${many ? 'chaque session (<effort>)' : 'la session (<effort>)'}`
+  if (launch.isFable) return `${whose} : ${launch.effort}, pour le worker Fable (${launchedWords(launch)}, choisi par moi au tableau de bord ; ne me pose aucune question sur l'effort). ${FABLE_LAUNCH(many, launch)}`
+  return `${whose} : ${launch.effort}, choisi par moi au tableau de bord ; ne me pose aucune question sur l'effort${quota ? ` ; en lançant, cite-moi en une ligne, sans attendre de réponse, ${QUOTA_NOTE(quota)}` : ''}. ${XHIGH_LAUNCH(many, launch)}${MODEL_LAUNCH_FR}`
+}
+
+/**
+ * Comment lancer les groupes d'une demande sans effort imposé, d'après ce avec quoi chacun part : un groupe réglé sur
+ * Fable (`FABLE_LAUNCH`), les autres (`MODEL_LAUNCH_FR`).
+ */
+const LAUNCH_WAYS = (many: boolean, launches: readonly GroupLaunch[]): string => {
+  const fable = launches.find(x => x.isFable)
+  return `${fable ? `Un groupe dont la ligne nomme Fable y part par un rôle que j'ai réglé sur Fable. ${FABLE_LAUNCH(many, fable)}` : ''}${launches.some(x => !x.isFable) ? MODEL_LAUNCH_FR : ''}`
+}
+
+/**
+ * L'effort et le modèle d'une session de groupe : ceux du réglage de son rôle, que dit sa ligne, relevés pour un choix de
+ * conception restant (`DESIGN_EFFORT`) ; une tâche de jugement ou un ticket de design ne change pas l'effort de
+ * lancement (le mod de la session relève l'effort le temps du ticket), et Claude ne prend jamais Fable seul : il ne
  * le suggère que pour relancer un ticket qui bute (section 11, « Ticket qui bute »). Imposé par un bouton (« ↗ xhigh », « ↗ Fable »), sans question. `quota` (`quotaText`, les fenêtres du
- * compte, pas la part de Fable) : cité avant un lancement en xhigh imposé ; null, rien n'en est dit.
+ * compte, pas la part de Fable) : cité avant un lancement en xhigh imposé ; null, rien n'en est dit. `launches` : ce avec
+ * quoi part chaque groupe de la demande (`groupLaunchSetting`), le même pour tous sous un bouton. `roles` : le bouton que
+ * la relance conseille en premier.
  */
-export const GROUP_EFFORT = (many: boolean, imposed: ImposedEffort | undefined, effortFile: string, quota: string | null = null): string =>
-  imposed === 'fable'
-    ? `Effort de ${many ? 'chaque session (<effort>)' : 'la session (<effort>)'} : high, pour le worker Fable (Fable 5.2 high, choisi par moi au tableau de bord ; ne me pose aucune question sur l'effort). ${FABLE_LAUNCH(many)}`
-    : imposed
-      ? `Effort de ${many ? 'chaque session (<effort>)' : 'la session (<effort>)'} : ${imposed}, choisi par moi au tableau de bord ; ne me pose aucune question sur l'effort${quota ? ` ; en lançant, cite-moi en une ligne, sans attendre de réponse, ${QUOTA_NOTE(quota)}` : ''}. ${XHIGH_LAUNCH(many)}`
-      : CALCULATED_EFFORT(many, effortFile) + 'Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable » le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »). '
+export const GROUP_EFFORT = (many: boolean, imposed: ImposedEffort | undefined, effortFile: string, quota: string | null = null, launches: readonly GroupLaunch[] = [groupLaunchSetting([], [], imposed, false)], roles: RoleSettings = DEFAULT_ROLES): string =>
+  imposed
+    ? IMPOSED_EFFORT(many, launches[0]!, quota)
+    : CALCULATED_EFFORT(many, effortFile) + `Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable », ou un rôle que j’ai réglé sur Fable, le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »). Tu me nommes alors ${relaunchButtons(roles)}, ${SECURITY_RELAUNCH} seul en zone de sécurité. ` + LAUNCH_WAYS(many, launches)
 
 /**
- * L'effort d'une session de groupe lancée par le mode auto : la même règle, jamais Fable ; xhigh vient du drapeau
- * « Jugement » d'un ticket, que le mod de la session applique le temps du ticket.
+ * L'effort d'une session de groupe lancée par le mode auto : la même règle, jamais Fable du choix de Claude ; l'effort
+ * relevé d'une tâche de jugement vient du drapeau « Jugement » du ticket, que le mod de la session applique le temps du ticket.
  */
-export const AUTO_GROUP_EFFORT = (many: boolean, effortFile: string): string =>
-  CALCULATED_EFFORT(many, effortFile) + 'La mission est en mode auto : jamais Fable ; xhigh vient de la ligne « Jugement » d’un ticket, que le mod de la session applique le temps du ticket. '
+export const AUTO_GROUP_EFFORT = (many: boolean, effortFile: string, launches: readonly GroupLaunch[] = [groupLaunchSetting([], [], undefined, false)]): string =>
+  CALCULATED_EFFORT(many, effortFile) + 'La mission est en mode auto : jamais Fable de ton choix, seulement un rôle que j’ai réglé sur Fable ; l’effort relevé pour une tâche de jugement ou un ticket de design vient de la ligne « Jugement » ou « Design » du ticket, que le mod de la session applique le temps du ticket. ' + LAUNCH_WAYS(many, launches)

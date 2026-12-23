@@ -1,7 +1,7 @@
 {
   "name": "agents",
-  "description": "Spécialistes de Mathis : explorer (cartographie en lecture seule, Haiku), researcher (recherche documentaire sourcée, Sonnet), consultant (avis en lecture seule avant de s'engager, Fable 5.2). Appelés agents:explorer, agents:researcher, agents:consultant.",
-  "version": "1.5.0",
+  "description": "Spécialistes de Mathis : explorer (cartographie en lecture seule, Sonnet), researcher (recherche documentaire sourcée, Sonnet), consultant (avis en lecture seule avant de s'engager, Fable). Appelés agents:explorer, agents:researcher, agents:consultant.",
+  "version": "1.6.0",
   "author": { "name": "Mathis" },
   "license": "MIT",
   "keywords": ["agents", "subagents", "explorer", "researcher", "consultant"]

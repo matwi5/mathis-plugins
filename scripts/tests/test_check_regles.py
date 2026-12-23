@@ -5,12 +5,14 @@ commune exportée, l'en-tête `paths:` d'une règle de projet (`.claude/rules/*.
 compris) et par le hook pre-commit, même en documentation seule. python3 -m unittest discover -s scripts/tests."""
 
 import io
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import check  # noqa: E402
@@ -231,6 +233,17 @@ class GitignoreTest(RulesRepo):
     def test_un_gitignore_qui_garde_les_deux_exceptions_passe(self):
         self.stage(GITIGNORE, "# commentaire\n" + KEPT + "*.pyc\n")
         self.assertIsNone(self.staged_failure())
+
+    def test_le_depot_jetable_ne_touche_pas_celui_du_commit(self):
+        # Au commit d'un worktree lié, git donne `GIT_DIR` au hook : le `git init` du dépôt jetable visait alors
+        # le vrai dépôt et y passait `core.bare` à true, ce qui bloquait git dans tous ses dossiers.
+        linked = self.repo / "lie"
+        git(self.repo, "worktree", "add", "-q", str(linked), "-b", "lie")
+        git_dir = git(linked, "rev-parse", "--absolute-git-dir")
+        config = (self.repo / ".git" / "config").read_bytes()
+        with mock.patch.dict(os.environ, {"GIT_DIR": git_dir}):
+            self.assertEqual(check.gitignore_drops(KEPT), [])
+        self.assertEqual((self.repo / ".git" / "config").read_bytes(), config)
 
 
 class RepoTest(unittest.TestCase):

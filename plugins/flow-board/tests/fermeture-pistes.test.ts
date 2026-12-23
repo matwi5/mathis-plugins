@@ -45,7 +45,7 @@ test('la session de pistes est à fermer une fois chacune de ses pistes jugée, 
   const out = applyReport(judged(), { note: 'point' }, 5_000, REPO)
   const run = activeRun(out.board)!
   expect(out.text).toContain('Close now: the worker of the Pistes of phase Rétro (session 9f9f9f9f) is closed (every item judged).')
-  expect(out.text).toContain(closingProcedure({ hasReport: true, run, target: { kind: 'items', skill: 'retro' }, isRepo: true, session: '9f9f9f9f', seq: 1 }))
+  expect(out.text).toContain(closingProcedure({ folder: 'c:/p', hasReport: true, run, target: { kind: 'items', skill: 'retro' }, isRepo: true, session: '9f9f9f9f', seq: 1 }))
   expect(out.text).toContain('{"closed": [{"items": "retro", "state": "closed"')
   // Une piste revenue au choix ne fait pas oublier la session : son id reste.
   expect(linkOf(judged())).toMatchObject({ session: '9f9f9f9f', items: ['p1'] })
@@ -125,7 +125,8 @@ test('le panneau de la rétro : « fermer d’abord la session précédente », 
   const clock = mock.clock(on, { now: 90_000_000 })
   // Un envoi de p1 enregistré avant la demande de découpage, encore sans session.
   const old = { ...activeRun(withItemsLink(retro(), ['p1'], 2_000))!, status: 'paused' as const, owner: undefined }
-  mock.store(on, { 'board:': { ...emptyBoard('', 'p'), deleted: [], runs: [old], activeId: null } })
+  mock.store(on, { 'board:c:/proj': { ...emptyBoard('C:/proj', 'p'), deleted: [], runs: [old], activeId: null } })
+  on('session.root', () => ({ value: 'C:/proj' }))
   on('skill.prompt', (_$: unknown, e: { text: string }) => ({ text: e.text }))
   on('ui.render', { component: 'AbovePrompt' }, () => ({ type: 'engine', ref: 0 }) as const)
   on('session.repo', () => ({ value: { root: 'C:/proj', remote: null, internal: false, name: null } }))
@@ -175,6 +176,9 @@ test('le panneau de la rétro : « fermer d’abord la session précédente », 
   await p.u.press({ key: 'close-linked-items' })
   await p.u.unmount()
   expect(filled.at(-1)).toContain('Ferme la session des pistes de la phase Rétro')
+  // Le bouton donne le dossier du projet et l'id noté de la session de l'app, comme la réponse de l'outil.
+  expect(filled.at(-1)).toContain('la session du dossier de projet « C:/proj » dont le titre commence par')
+  expect(filled.at(-1)).toContain('l’id \'local_abc123\' en "session_id"')
   expect(filled.at(-1)).toContain('{"closed": [{"items": "retro", "state": "closed"')
   expect(JSON.stringify(await $.tool.call({ tool: TOOL, note: 'point' } as any))).toContain('Close now: the worker of the Pistes')
   await $.tool.call({ tool: TOOL, closed: [{ items: 'retro', state: 'app', why: 'session de l’app' }] } as any)

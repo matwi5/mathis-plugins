@@ -24,7 +24,7 @@ const PANE = {
 } as const
 const BAND = {
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 140, scroll: { offset: 0, bodyRows: 12 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 140, scroll: { offset: 0, bodyRows: 12 }, view: {} },
 } as const
 const SURFACES = ['terminal', 'desktop'] as const
 
@@ -121,6 +121,10 @@ const bandKeys = async ($: any, surface: (typeof SURFACES)[number]): Promise<str
   await band.unmount()
   return keys
 }
+/** Le texte des entrées « Mode auto éteint » du journal enregistré, de la plus récente à la plus ancienne. */
+const offTexts = (w: Pick<World, 'mem' | 'disk'>): string[] => storedRun(w).log.map(l => l.text).filter(t => t.startsWith('Mode auto éteint'))
+/** La forme de l'échec quand la lecture du board lève : le fichier commun, ou `$.store` hors d'un dossier `.claude/`. */
+const READ_FAILS = storageMode() === '$.store' ? 'stockage en échec' : 'fichier illisible'
 const press = async ($: any, key: string) => {
   const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
   await pane.press({ key })
@@ -285,11 +289,23 @@ test('Une lecture ratée du stockage avant une sauvegarde éteint l’auto (« l
   await settle(clock, 1)
   expect(storedRun(w).auto).toMatchObject({ offWhy: 'lecture du parcours ratée' })
   for (const surface of SURFACES) expect(await bandText($, surface)).toMatch(/⚡\sAuto\sen\spause\s:\slecture\sde\sla\smission\sratée/)
+  // Le journal dit le moment et la forme de l'échec, une seule fois ; la notification reste celle d'avant.
+  const cause = `lecture de la mission ratée (à la sauvegarde : ${READ_FAILS})`
+  expect(offTexts(w)).toEqual([`Mode auto éteint : ${cause}`])
+  expect(w.notices.filter(t => t.includes('auto en pause'))).toEqual(['Mission Boutique : auto en pause (lecture de la mission ratée)'])
   // Relu de nouveau, l'auto reste éteint jusqu'au prochain second clic.
   w.unreadable.board = false
-  await $.tool.call({ tool: TOOL, note: 'un autre pas' } as any)
+  const said = (await $.tool.call({ tool: TOOL, note: 'un autre pas' } as any)) as { result?: unknown }
+  expect(String(said.result)).toContain(` · auto mode paused: ${cause}`)
   await settle(clock, 1)
   expect(isAutoOn(storedRun(w))).toBe(false)
+  expect(offTexts(w)).toEqual([`Mode auto éteint : ${cause}`])
+  // Rallumé, la réponse n'en dit plus rien.
+  await press($, 'auto-on')
+  await press($, 'auto-confirm')
+  const lit = (await $.tool.call({ tool: TOOL, note: 'encore' } as any)) as { result?: unknown }
+  expect(String(lit.result)).toContain('Dashboard:')
+  expect(String(lit.result)).not.toContain('auto mode paused:')
 })
 
 test('Le fichier commun illisible et une copie de secours où l’auto est rallumé : ce qui s’écrit a l’auto éteint', { timeoutMs: 20000 }, async ($, on) => {
@@ -323,13 +339,51 @@ test('Une lecture ratée à la relecture périodique, sans aucune copie de secou
   await settle(clock, 6)
   for (const surface of SURFACES) expect(await bandText($, surface)).toMatch(/⚡\sAuto\sen\spause\s:\slecture\sde\sla\smission\sratée/)
   w.unreadable.board = false
+  await settle(clock, 6)
   // La pause posée par le mod s'efface d'un clic : le bandeau n'en dit plus rien, l'auto reste éteint.
   await press($, 'auto-off')
   for (const surface of SURFACES) expect(await bandText($, surface)).not.toMatch(/⚡\sAuto/)
   await settle(clock, 1)
   expect(storedRun(w).auto).toMatchObject({ offWhy: 'coupé par toi' })
   expect(isAutoOn(storedRun(w))).toBe(false)
+  expect(offTexts(w)).toEqual(['Mode auto éteint : coupé par toi', `Mode auto éteint : lecture de la mission ratée (à la relecture périodique : ${READ_FAILS})`])
 })
+
+test('Au chargement : le fichier commun illisible et une copie de secours à l’auto allumé, la cause dit le moment', { timeoutMs: 20000 }, async ($, on) => {
+  // Sans fichier commun, un stockage illisible ne rend aucune mission : le cas ne se joue qu'en mode « fichier ».
+  if (storageMode() === '$.store') return
+  const clock = mock.clock(on, { now: T0 + 60_000 })
+  const w = world(on)
+  const run: Run = { ...newRun('implement', T0, 'Ailleurs'), owner: 'sb', updatedAt: T0, auto: { onAt: T0, onBy: 'sb' } }
+  seed(w, { ...emptyBoard('', 'p'), session: 'sb', deleted: [], runs: [run], activeId: run.id })
+  w.unreadable.file = true
+  await start($)
+  w.unreadable.file = false
+  // La mission commune suivante s'enregistre : la cause part avec elle.
+  await $.skill.prompt({ skill: 'mattpocock-skills:to-tickets', text: 'x' })
+  await settle(clock, 1)
+  const kept = storedBoard(w).runs.find(r => r.id === run.id)!
+  expect(kept.auto).toMatchObject({ offWhy: 'lecture du parcours ratée' })
+  expect(kept.log.map(l => l.text)).toEqual(['Mode auto éteint : lecture de la mission ratée (au chargement : fichier illisible)'])
+})
+
+for (const [form, shared] of [
+  ['contenu qui n’est pas un tableau de bord', { v: 1, abîmé: true }],
+  ['mission d’un autre projet', { ...emptyBoard('/ailleurs', 'autre'), session: 'sb', deleted: [] }],
+] as const) {
+  test(`Au versement de l’ancien stockage dans un fichier commun hors forme (${form}), la cause le dit`, { timeoutMs: 20000 }, async ($, on) => {
+    if (storageMode() === '$.store') return
+    const clock = mock.clock(on, { now: T0 + 60_000 })
+    const w = world(on)
+    const run: Run = { ...newRun('implement', T0, 'Ailleurs'), owner: 'sb', updatedAt: T0, auto: { onAt: T0, onBy: 'sb' } }
+    w.mem['board:'] = { ...emptyBoard('', 'p'), session: 'sb', deleted: [], runs: [run], activeId: run.id }
+    w.disk.board = JSON.stringify(shared)
+    await start($)
+    await settle(clock, 1)
+    expect(storedRun(w).auto).toMatchObject({ offWhy: 'lecture du parcours ratée' })
+    expect(offTexts(w)).toEqual([`Mode auto éteint : lecture de la mission ratée (au versement de l’ancien stockage : ${form})`])
+  })
+}
 
 test('Une valeur relue qui n’est pas le board du projet compte comme une lecture ratée', { timeoutMs: 20000 }, async ($, on) => {
   const { clock, ...w } = await running($, on, T0)
@@ -340,6 +394,7 @@ test('Une valeur relue qui n’est pas le board du projet compte comme une lectu
   await $.tool.call({ tool: TOOL, note: 'un pas' } as any)
   await settle(clock, 1)
   expect(storedRun(w).auto).toMatchObject({ offWhy: 'lecture du parcours ratée' })
+  expect(offTexts(w)).toEqual(['Mode auto éteint : lecture de la mission ratée (à la sauvegarde : contenu qui n’est pas un tableau de bord)'])
 })
 
 test('La fin de la discussion porteuse éteint l’auto (« discussion fermée ») ; un /clear ne pose rien', { timeoutMs: 20000 }, async ($, on) => {

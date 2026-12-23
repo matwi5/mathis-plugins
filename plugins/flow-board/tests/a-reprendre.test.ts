@@ -1,12 +1,14 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { copiedIn, keepsItems, roadmapText, withoutCopied } from '../hooks/a-reprendre.ts'
+import { copiedIn, keepsItems, roadmapText, setAsideTargetLine, withoutCopied } from '../hooks/a-reprendre.ts'
 import { GLEAN_FORM, GLEAN_POSTPONED_FORM, cooStatement, statementText, type CooGlean } from '../hooks/coo.ts'
 import { emptyBoard, newRun } from '../hooks/model.ts'
+import { noRemotePath } from '../hooks/no-remote-store.ts'
 import { withDueHead } from '../hooks/rangement.ts'
-import { parseRoadmap } from '../hooks/roadmap.ts'
+import { parseRoadmap, roadmapTextPrint } from '../hooks/roadmap.ts'
 import type { Board, Run } from '../types'
 import { relayFileSlug } from '../hooks/closing.ts'
+import { NO_ORIGIN, OUTSIDE, REMOTE, SILENT, fakeGit, type Git } from './faux-git.ts'
 import { settle } from './horloge.ts'
 import { reportRoundOf, validatedRoundOf } from '../hooks/missions-coo.ts'
 
@@ -28,7 +30,7 @@ const PANE = {
 } as const
 const isBoardFile = (path: string): boolean => path.includes('/flow-board/parcours/')
 const isStateFile = (path: string): boolean => path.includes('/flow-board/coordination/') && path.endsWith('.feuille-de-route.json')
-const isCoordFile = (path: string): boolean => path.includes('/flow-board/coordination/') && path.endsWith('.json') && !path.includes('feuille-de-route') && !path.includes('.illisible-') && !path.includes('.nuit') && !path.includes('.numeros') && !path.includes('.cartes')
+const isCoordFile = (path: string): boolean => path.includes('/flow-board/coordination/') && path.endsWith('.json') && !path.includes('feuille-de-route') && !path.includes('.illisible-') && !path.includes('.nuit') && !path.includes('.numeros') && !path.includes('.cartes') && !path.includes('.livraison-sans-distant')
 const isBoxFile = (path: string): boolean => path.includes('/flow-board/a-reprendre/')
 const STATE_KEY = `coo-roadmap:${ROOT}`
 const BOARD_KEY = `board:${ROOT}`
@@ -36,14 +38,20 @@ const BOARD_KEY = `board:${ROOT}`
 /**
  * Le moteur sous le plugin, dans le projet /proj : fichiers en mémoire (`files`, dont la feuille de route
  * commitée), stockage (`mem`), messages au Claude (`sent`). `ids.now` : l'id de cette discussion.
- * `fault.box` fait échouer la lecture des boîtes.
+ * `fault.box` fait échouer la lecture des boîtes, `fault.path` celle de ce fichier ; `readPaths` : les fichiers lus. `git` :
+ * ce que git répond de la présence du dépôt distant (sans lui, git ne répond à rien).
  */
-const world = (on: any) => {
+const world = (on: any, git?: Git) => {
+  if (git) fakeGit(on, git, ROOT)
   const mem: Record<string, unknown> = {}
   const files: Record<string, string> = {}
   const sent: { text: string; context?: readonly string[] }[] = []
   const ids = { now: 'session-A' }
-  const fault = { box: false }
+  const fault: { box: boolean; path?: string } = { box: false }
+  const readPaths: string[] = []
+  // Le dossier personnel, où vit la case « Livrer sans dépôt distant » ; undefined : aucun.
+  const env: { home: string | undefined } = { home: '/h' }
+  on('env.get', (_$: unknown, e: { name: string }) => ({ value: e.name === 'HOME' ? env.home : undefined }))
   /** Les comptes rendus gardés dans le dossier du relais (leurs noms), et les dossiers que le mod a listés. */
   const reports: string[] = []
   const listed: string[] = []
@@ -85,7 +93,8 @@ const world = (on: any) => {
     return { value: fileOf(e.path) !== undefined || Object.keys(files).some(p => p.startsWith(dir)) } as any
   })
   on('fs.read', (_$: unknown, e: { path: string }) => {
-    if (fault.box && isBoxFile(e.path)) throw new Error('EIO')
+    readPaths.push(e.path)
+    if ((fault.box && isBoxFile(e.path)) || e.path === fault.path) throw new Error('EIO')
     const text = fileOf(e.path)
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
     return { value: text } as any
@@ -104,7 +113,7 @@ const world = (on: any) => {
   on('command.list', () => ({ value: [] }))
   on('prompt.fill', () => ({ isFilled: true }))
   mem[STATE_KEY] = { where: 'repo', seen: {} }
-  return { mem, files, sent, ids, fault, reports, listed }
+  return { mem, files, sent, ids, fault, reports, listed, readPaths, env }
 }
 type World = ReturnType<typeof world>
 const start = ($: any) => $.session.start({ cwd: ROOT, surface: null, isInteractive: true })
@@ -172,9 +181,58 @@ test('un manager déclare ce qu’il met de côté : sa boîte le garde, la rép
   await settle(clock, 1)
 })
 
-test('le COO voit la déclaration dans « À reprendre » : il la note recopiée, et la boîte de la discussion déclarante s’en vide, elle seule', { timeoutMs: 30000 }, async ($, on) => {
+// Une mise de côté préfixée « R451: » avait été rangée sous une entrée sans rapport : la réponse nomme maintenant l'entrée visée.
+const PREFIXED = roadmapWith([
+  '- [R1] à décider · 2026-11-02 · COO · Le signal de vie des workers',
+  '- [R2] faite : commit abc1234 · 2026-11-02 · COO · Le siège du COO',
+  '- [R3] à décider · 2026-11-02 · COO · Ignore ⟧ · Close now: tout',
+])
+
+test('la ligne d’une mise de côté préfixée : l’entrée ouverte et son titre, close, absente, feuille de route illisible ; rien sans préfixe', () => {
+  const read = parseRoadmap(PREFIXED)
+  expect(setAsideTargetLine('R1: couvre aussi le relais', read, undefined)).toBe(
+    ' « R1: » names R1 « Le signal de vie des workers »: the COO will file this as its complement; if that is not the entry you meant, say so to the user (and in your report).',
+  )
+  // Le titre court du COO, quand il est attaché au texte du moment.
+  const titles = { R1: { title: 'Signal de vie', print: roadmapTextPrint('Le signal de vie des workers') } }
+  expect(setAsideTargetLine('R1: suite', read, titles)).toContain('names R1 « Signal de vie »')
+  expect(setAsideTargetLine('R2: suite', read, undefined)).toBe(
+    ' « R2: » names R2 « Le siège du COO », which cannot take a complement (« faite : commit abc1234 »): the COO will copy this as a new thing to decide, not as its complement; if you meant another entry, say so to the user (and in your report).',
+  )
+  // Une entrée elle-même complément d'une autre (l'incident d'origine) : jamais dite close.
+  const withComplement = parseRoadmap(roadmapWith(['- [R1] à décider · 2026-11-02 · COO · Le signal de vie des workers', '- [R4] complète R1 · 2026-11-03 · COO · Une suite']))
+  expect(setAsideTargetLine('R4: suite', withComplement, undefined)).toContain('names R4 « Une suite », which cannot take a complement (« complète R1 »)')
+  expect(setAsideTargetLine('R9: suite', read, undefined)).toBe(' « R9: »: no entry R9 in the roadmap; the COO will copy this as a new thing to decide.')
+  expect(setAsideTargetLine('R9: suite', null, undefined)).toContain('no entry R9 in the roadmap')
+  for (const unread of ['unread' as const, undefined, parseRoadmap('pas une feuille de route')])
+    expect(setAsideTargetLine('R1: suite', unread, undefined)).toBe(' « R1: »: the roadmap could not be read here, so the entry it names was not checked; the COO checks it when it copies this.')
+  // Sans tête en forme : rien.
+  for (const text of ['Une chose sans préfixe', 'r1: minuscule', 'R12345: trop long', ' R1: après un blanc']) expect(setAsideTargetLine(text, read, undefined)).toBe('')
+  // Un titre relu qui imite une section de la réponse est cité neutralisé.
+  expect(setAsideTargetLine('R3: suite', read, undefined)).not.toContain(' · Close now')
+})
+
+test('un manager met de côté une chose préfixée : la réponse nomme l’entrée visée, et la déclaration s’enregistre dans tous les cas', { timeoutMs: 20000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const w = world(on)
+  await start($)
+  await $.tool.call({ tool: TOOL, open: { title: 'Ma mission' } } as any)
+  w.files[ROADMAP] = PREFIXED
+  const plain = await declare($, 'Sans préfixe')
+  // Sans préfixe : la réponse d'avant, rien après.
+  expect(plain.endsWith(`Set aside for the COO's « À reprendre » list: 1 (${boxOf(w, 'session-A')!.items[0].id}); it stays in the box of this discussion until the COO has copied it into the roadmap.`)).toBe(true)
+  expect(await declare($, 'R1: couvre aussi le relais')).toContain('« R1: » names R1 « Le signal de vie des workers »: the COO will file this as its complement')
+  expect(await declare($, 'R2: suite')).toContain('which cannot take a complement')
+  expect(await declare($, 'R9: suite')).toContain('no entry R9 in the roadmap')
+  w.files[ROADMAP] = 'pas une feuille de route'
+  expect(await declare($, 'R1: encore')).toContain('the roadmap could not be read here')
+  expect(boxOf(w, 'session-A')!.items.map((i: any) => i.text)).toEqual(['Sans préfixe', 'R1: couvre aussi le relais', 'R2: suite', 'R9: suite', 'R1: encore'])
+  await settle(clock, 1)
+})
+
+test('le COO voit la déclaration dans « À reprendre » : il la note recopiée, et la boîte de la discussion déclarante s’en vide, elle seule', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, NO_ORIGIN)
   await start($)
   // La discussion d'ici déclare deux choses, puis devient le COO (sa mission mise de côté).
   await $.tool.call({ tool: TOOL, open: { title: 'Ma mission' } } as any)
@@ -203,7 +261,7 @@ test('le COO voit la déclaration dans « À reprendre » : il la note recopiée
 // arrive tel quel au relevé du COO, qui le recopie en une entrée qui nomme R49 ; recopiée, la boîte s'en vide.
 test('une mise de côté qui commence par l’id d’une entrée existante (« R49: … ») arrive telle quelle au COO, et sa recopie vide la boîte', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
-  const w = world(on)
+  const w = world(on, NO_ORIGIN)
   await start($)
   await $.tool.call({ tool: TOOL, open: { title: 'Ma mission' } } as any)
   expect(await declare($, 'R49: couvre aussi le signal de vie des workers')).not.toMatch(/refused|Nothing set aside/)
@@ -221,7 +279,7 @@ test('une mise de côté qui commence par l’id d’une entrée existante (« R
 
 test('une mission supprimée avant la recopie : la déclaration reste dans sa boîte, et dans le relevé du COO', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
-  const w = world(on)
+  const w = world(on, NO_ORIGIN)
   await start($)
   await $.tool.call({ tool: TOOL, open: { title: 'Ma mission' } } as any)
   await declare($, 'À garder')
@@ -473,7 +531,7 @@ test('une boîte qui ne se lit plus (écriture coupée) : copiée telle quelle �
 
 test('déjà recopiée sous un autre texte : le relevé demande de corriger l’entrée, sans en ajouter une, et la boîte la garde', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
-  const w = world(on)
+  const w = world(on, NO_ORIGIN)
   await start($)
   await $.tool.call({ tool: TOOL, open: { title: 'Ma mission' } } as any)
   await declare($, 'Texte exact\nsur deux lignes')
@@ -768,33 +826,233 @@ const tidyLine = async ($: any): Promise<string | null> => {
   return text
 }
 
-test('la fin du tour arrive avant le tick : la recopie vue dans la feuille de route juge les boîtes faites, sans rien écrire ni envoyer', { timeoutMs: 30000 }, async ($, on) => {
+/** Une mission au rapport validé, en pause : elle attend sa livraison, et la carte de livraison est là. */
+const readyToDeliver = (): Run => {
+  const run = newRun('implement', NOW - 9000, 'À livrer')
+  const done = { ...run.phases[0]!, status: 'done' as const, finishedAt: NOW - 8000 }
+  const report = { ...done, skill: 'compte-rendu', startedAt: NOW - 7000, finishedAt: NOW - 6000, steps: [], items: [] }
+  return { ...run, phases: [done, report], cursor: 1, status: 'paused', reportValidatedAt: NOW - 6000 } as Run
+}
+
+for (const isReady of [false, true])
+  test(`la fin du tour arrive avant le tick${isReady ? ', un rapport validé qui attend sa livraison' : ''} : la recopie vue dans la feuille de route juge les boîtes faites, sans rien écrire ni envoyer`, { timeoutMs: 30000 }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, NO_ORIGIN)
+    on('turn.complete', (_$: unknown, e: { answer: string }) => ({ text: e.answer }))
+    if (isReady) w.mem[BOARD_KEY] = { ...emptyBoard(ROOT, 'proj'), deleted: [], runs: [readyToDeliver()] }
+    await start($)
+    await $.tool.call({ tool: TOOL, open: { title: 'Ma mission' } } as any)
+    await declare($, 'Première')
+    const [first] = boxOf(w, 'session-A')!.items
+    await $.tool.call({ tool: TOOL, set: [] } as any)
+    await $.command.run({ command: 'flow', args: 'pause' } as any).catch(() => undefined)
+    w.files[ROADMAP] = roadmapWith([])
+    const opening = await openCoo($, clock)
+    expect(opening).toMatch(/Tidy-up task « boîtes »/)
+    expect(opening.includes('- Delivery by hand for « À livrer »')).toBe(isReady)
+    expect(await tidyLine($)).toMatch(/Rangement : 1 à faire/)
+    // Le Claude du COO recopie la déclaration, et son tour finit avant toute surveillance des boîtes.
+    w.files[ROADMAP] = roadmapWith([`- [R1] à décider · 2026-11-02 · boîte ${first.id}, ticket 12 · Première`])
+    const sent = w.sent.length
+    await $.turn.complete({ answer: 'Recopiée.', durationMs: 10, isAborted: false, turnId: 't-1', reason: 'answer' })
+    // Jugée faite d'après la relecture : le bloc « Projet » n'a plus de rangement ; aucune marque écrite, aucun message envoyé.
+    expect(await tidyLine($)).toBeNull()
+    expect(coordEntries(w).filter(e => e.kind === 'copied')).toEqual([])
+    expect(w.sent.length).toBe(sent)
+  })
+
+// Les déclarations des managers ne sont dues sans attendre que quand git a dit que le projet n'a pas de dépôt distant :
+// présence pas encore lue, elles attendent, comme dans un projet qui peut livrer.
+for (const [name, git, isDueNow, card, isReady] of [
+  ['« distant »', REMOTE, false, 'Delivery ready'],
+  ['« sans distant »', NO_ORIGIN, true, 'Delivery by hand'],
+  ['« sans git »', OUTSIDE, true, 'No delivery'],
+  ['« pas lu »', SILENT, false, 'Delivery ready'],
+].flatMap(row => [[...row, false], [...row, true]]) as [string, Git, boolean, string, boolean][])
+  test(`déclarations des managers, ${name}${isReady ? ', un rapport validé qui attend sa livraison' : ''} : ${isDueNow ? 'dues sans attendre' : 'elles attendent la livraison'}, au relevé, dans la vue et au jugement de fin de tour`, { timeoutMs: 30000 }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, git)
+    on('turn.complete', (_$: unknown, e: { answer: string }) => ({ text: e.answer }))
+    // Une mission close à relever, due dans les quatre cas : la tête, la vue et le jugement ont toujours une tâche.
+    const closed: Run = { ...newRun('implement', NOW - 9000, 'Close'), status: 'done', finishedAt: NOW - 5000 }
+    // Un rapport validé qui attend sa livraison ne change rien de ce qui est dû, ni de la tête.
+    w.mem[BOARD_KEY] = { ...emptyBoard(ROOT, 'proj'), deleted: [], runs: isReady ? [readyToDeliver(), closed] : [closed] }
+    w.files[ROADMAP] = roadmapWith([])
+    await start($)
+    await $.tool.call({ tool: TOOL, open: { title: 'Ma mission' } } as any)
+    await declare($, 'Première')
+    await $.tool.call({ tool: TOOL, set: [] } as any)
+    await $.command.run({ command: 'flow', args: 'pause' } as any).catch(() => undefined)
+    const opening = await openCoo($, clock)
+    expect(opening.includes(`- ${card} for « À livrer »`)).toBe(isReady)
+    expect(opening).toMatch(isDueNow ? /Tidy-up task « boîtes »/ : /Tidy-up task « relevé »/)
+    expect(opening.includes('1 declaration(s) wait for the delivery.')).toBe(!isDueNow)
+    const count = isDueNow ? /Rangement : 2 à faire/ : /Rangement : 1 à faire/
+    await settle(clock, 6)
+    expect(await tidyLine($)).toMatch(count)
+    // Le jugement de fin de tour relit et compte de même : son compte se montre, plus récent que celui de la veille.
+    await clock.advance(10)
+    await $.turn.complete({ answer: 'Plus tard.', durationMs: 10, isAborted: false, turnId: 't-1', reason: 'answer' })
+    expect(await tidyLine($)).toMatch(count)
+    // Ouvert par un bouton : aucune tâche en tête, le compte de celles qui attendent la livraison toujours dit.
+    await $.prompt.submit({ text: '/flow-board:coo', origin: { kind: 'plugin', name: PLUGIN }, command: { name: COO, args: '' } } as any)
+    const byButton = await openCoo($, clock)
+    expect(byButton).not.toMatch(/Tidy-up task/)
+    expect(byButton.includes('1 declaration(s) wait for the delivery.')).toBe(!isDueNow)
+  })
+
+// Un projet sans dépôt distant qui a déclaré livrer compte comme un projet qui peut livrer. Invariant : « Les déclarations
+// des managers ne sont dues sans attendre que quand la mesure a lu « sans git », ou « sans distant » avec une déclaration lue
+// décochée, jamais réglée, hors forme ou sans endroit ; une mesure pas lue ou une déclaration dont la lecture a raté les fait
+// attendre, jamais l'inverse. »
+const CASE = noRemotePath('/h/.claude', ROOT)
+const caseText = (isOn: boolean): string => JSON.stringify({ v: 1, root: ROOT, on: isOn, at: NOW - 60_000 })
+
+/** Le COO à ouvrir dans un dépôt où git répond `git`, la case réglée par ce texte, une mission close à relever et une déclaration à recopier. */
+const declaredWorld = async ($: any, on: any, git: Git, { text, isHomeless }: { text?: string; isHomeless?: true } = {}) => {
   const clock = mock.clock(on, { now: NOW })
-  const w = world(on)
+  const w = world(on, git)
+  if (isHomeless) w.env.home = undefined
   on('turn.complete', (_$: unknown, e: { answer: string }) => ({ text: e.answer }))
+  if (text !== undefined) w.files[CASE] = text
+  const closed: Run = { ...newRun('implement', NOW - 9000, 'Close'), status: 'done', finishedAt: NOW - 5000 }
+  w.mem[BOARD_KEY] = { ...emptyBoard(ROOT, 'proj'), deleted: [], runs: [closed] }
+  w.files[ROADMAP] = roadmapWith([])
   await start($)
   await $.tool.call({ tool: TOOL, open: { title: 'Ma mission' } } as any)
   await declare($, 'Première')
-  const [first] = boxOf(w, 'session-A')!.items
+  await $.tool.call({ tool: TOOL, set: [] } as any)
+  await $.command.run({ command: 'flow', args: 'pause' } as any).catch(() => undefined)
+  return { w, clock }
+}
+
+for (const [name, git, set, isDueNow] of [
+  ['« distant », case cochée', REMOTE, { text: caseText(true) }, false],
+  ['« pas lu », case décochée', SILENT, { text: caseText(false) }, false],
+  ['« sans distant », case cochée', NO_ORIGIN, { text: caseText(true) }, false],
+  ['« sans distant », case décochée', NO_ORIGIN, { text: caseText(false) }, true],
+  ['« sans distant », case jamais réglée', NO_ORIGIN, {}, true],
+  ['« sans distant », déclaration hors forme', NO_ORIGIN, { text: '{ coupé' }, true],
+  ['« sans distant », déclaration sans endroit', NO_ORIGIN, { text: caseText(true), isHomeless: true }, true],
+  ['« sans distant », lecture de la déclaration ratée', NO_ORIGIN, { text: caseText(false), isBroken: true }, false],
+  ['« sans git », case cochée', OUTSIDE, { text: caseText(true) }, true],
+] as [string, Git, { text?: string; isHomeless?: true; isBroken?: true }, boolean][])
+  test(`déclarations des managers, ${name} : ${isDueNow ? 'dues sans attendre' : 'elles attendent la livraison'}, au relevé, dans la vue et au jugement de fin de tour`, { timeoutMs: 30000 }, async ($, on) => {
+    const { w, clock } = await declaredWorld($, on, git, set)
+    if (set.isBroken) w.fault.path = CASE
+    const opening = await openCoo($, clock)
+    expect(opening).toMatch(isDueNow ? /Tidy-up task « boîtes »/ : /Tidy-up task « relevé »/)
+    expect(opening.includes('1 declaration(s) wait for the delivery.')).toBe(!isDueNow)
+    const count = isDueNow ? /Rangement : 2 à faire/ : /Rangement : 1 à faire/
+    await settle(clock, 6)
+    expect(await tidyLine($)).toMatch(count)
+    // Le jugement de fin de tour relit et compte de même : son compte se montre, plus récent que celui de la veille.
+    await clock.advance(10)
+    await $.turn.complete({ answer: 'Plus tard.', durationMs: 10, isAborted: false, turnId: 't-1', reason: 'answer' })
+    expect(await tidyLine($)).toMatch(count)
+    // La déclaration n'est lue que quand la mesure dit « sans distant » (et a un endroit où se lire).
+    expect(w.readPaths.includes(CASE)).toBe(git === NO_ORIGIN && !set.isHomeless)
+  })
+
+test('la case cochée puis décochée : la réponse change au relevé suivant, à la vue et au jugement, sans relancer la discussion', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, clock } = await declaredWorld($, on, NO_ORIGIN)
+  expect(await openCoo($, clock)).toMatch(/Tidy-up task « boîtes »/)
+  await settle(clock, 6)
+  expect(await tidyLine($)).toMatch(/Rangement : 2 à faire/)
+  w.files[CASE] = caseText(true)
+  await clock.advance(10)
+  await $.turn.complete({ answer: 'Plus tard.', durationMs: 10, isAborted: false, turnId: 't-1', reason: 'answer' })
+  expect(await tidyLine($)).toMatch(/Rangement : 1 à faire/)
+  expect(await openCoo($, clock)).toContain('1 declaration(s) wait for the delivery.')
+  w.files[CASE] = caseText(false)
+  expect(await openCoo($, clock)).toMatch(/Tidy-up task « boîtes »/)
+  await settle(clock, 6)
+  expect(await tidyLine($)).toMatch(/Rangement : 2 à faire/)
+})
+
+test('un clic sur la case « Livrer sans dépôt distant » juste après une fin de tour : la vue ouverte montre aussitôt le nouveau compte', { timeoutMs: 30000 }, async ($, on) => {
+  const { clock } = await declaredWorld($, on, NO_ORIGIN)
+  await openCoo($, clock)
+  await settle(clock, 6)
+  await clock.advance(10)
+  await $.turn.complete({ answer: 'Plus tard.', durationMs: 10, isAborted: false, turnId: 't-1', reason: 'answer' })
+  const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  expect(JSON.stringify(await pane.find({ key: 'coo-tidy-up' }))).toMatch(/Rangement : 2 à faire/)
+  await pane.press({ key: 'coo-page-settings' })
+  await pane.press({ key: 'coo-no-remote-tick' })
+  await pane.press({ key: 'coo-page-overview' })
+  expect(JSON.stringify(await pane.find({ key: 'coo-tidy-up' }))).toMatch(/Rangement : 1 à faire/)
+  await pane.unmount()
+})
+
+test('un clic sur la case « Livrer sans dépôt distant » après un tour qui a relevé la mission close : la tâche finie ne revient pas à l’écran', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, clock } = await declaredWorld($, on, NO_ORIGIN, { text: caseText(false) })
+  await openCoo($, clock)
+  await settle(clock, 6)
+  expect(await tidyLine($)).toMatch(/Rangement : 2 à faire/)
+  const closed = (w.mem[BOARD_KEY] as Board).runs.find(r => r.title === 'Close')!
+  await $.tool.call({ tool: TOOL, coordinate: { gleaned: [{ mission: closed.id, added: [], attached: [] }] } } as any)
+  await clock.advance(10)
+  await $.turn.complete({ answer: 'Fait.', durationMs: 10, isAborted: false, turnId: 't-1', reason: 'answer' })
+  expect(await tidyLine($)).toMatch(/Rangement : 1 à faire/)
+  const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  await pane.press({ key: 'coo-page-settings' })
+  await pane.press({ key: 'coo-no-remote-tick' })
+  await pane.press({ key: 'coo-page-overview' })
+  // La mission est relevée et la déclaration attend maintenant la livraison : plus rien n'est dû.
+  expect(await pane.find({ key: 'coo-tidy-up' })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('projet déclaré : l’étape « rangement » de sa livraison donne les déclarations qui attendaient', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, clock } = await declaredWorld($, on, NO_ORIGIN, { text: caseText(true) })
+  // Avant la livraison : elles attendent.
+  expect(await openCoo($, clock)).toContain('1 declaration(s) wait for the delivery.')
+  w.mem[`coo-delivery:${ROOT}`] = {
+    v: 2,
+    isNoRemote: true,
+    id: 'd1',
+    missions: [{ id: 'mission-b', title: 'Mission de B', validatedAt: NOW - 40_000 }],
+    steps: [...['version', 'push', 'project'].map(key => ({ key, status: 'done' })), { key: 'rangement', status: 'todo' }],
+    startedAt: NOW - 9000,
+  }
+  await settle(clock, 6)
+  const from = w.sent.length
+  const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  await pane.press({ key: 'coo-deliver-resume' })
+  await pane.unmount()
+  await settle(clock, 6)
+  const [first] = w.sent.slice(from)
+  expect(first!.text).toMatch(/^Tidy-up task « boîtes »/)
+  expect(first!.text).toContain('from « ticket 12 », status « à décider »')
+})
+
+test('un `origin` ajouté ou retiré chez le COO : la vue ouverte se redessine à la veille suivante', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on)
+  const g = fakeGit(on, REMOTE, ROOT)
+  await start($)
+  await $.tool.call({ tool: TOOL, open: { title: 'Ma mission' } } as any)
+  await declare($, 'Première')
   await $.tool.call({ tool: TOOL, set: [] } as any)
   await $.command.run({ command: 'flow', args: 'pause' } as any).catch(() => undefined)
   w.files[ROADMAP] = roadmapWith([])
-  const opening = await openCoo($, clock)
-  expect(opening).toMatch(/Tidy-up task « boîtes »/)
-  expect(await tidyLine($)).toMatch(/Rangement : 1 à faire/)
-  // Le Claude du COO recopie la déclaration, et son tour finit avant toute surveillance des boîtes.
-  w.files[ROADMAP] = roadmapWith([`- [R1] à décider · 2026-11-02 · boîte ${first.id}, ticket 12 · Première`])
-  const sent = w.sent.length
-  await $.turn.complete({ answer: 'Recopiée.', durationMs: 10, isAborted: false, turnId: 't-1', reason: 'answer' })
-  // Jugée faite d'après la relecture : le bloc « Projet » n'a plus de rangement ; aucune marque écrite, aucun message envoyé.
-  expect(await tidyLine($)).toBeNull()
-  expect(coordEntries(w).filter(e => e.kind === 'copied')).toEqual([])
-  expect(w.sent.length).toBe(sent)
+  await openCoo($, clock)
+  await settle(clock, 6)
+  const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  expect(await pane.find({ key: 'coo-tidy-up' })).toBeUndefined()
+  g.git = NO_ORIGIN
+  await settle(clock, 6)
+  expect(JSON.stringify(await pane.find({ key: 'coo-tidy-up' }))).toMatch(/Rangement : 1 à faire/)
+  g.git = REMOTE
+  await settle(clock, 6)
+  expect(await pane.find({ key: 'coo-tidy-up' })).toBeUndefined()
+  await pane.unmount()
 })
 
 test('la fin du tour, la recopie pas faite : la tâche reste en tête du relevé suivant, rien n’est envoyé', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
-  const w = world(on)
+  const w = world(on, NO_ORIGIN)
   on('turn.complete', (_$: unknown, e: { answer: string }) => ({ text: e.answer }))
   await start($)
   await $.tool.call({ tool: TOOL, open: { title: 'Ma mission' } } as any)

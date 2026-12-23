@@ -11,6 +11,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import type { Board } from '../types'
 import { settle } from './horloge.ts'
+import { storageMode } from './stockage.ts'
 
 const T0 = 140_000_000
 const PLUGIN = 'flow-board'
@@ -47,6 +48,7 @@ const world = (on: any) => {
   })
   on('fs.exists', (_$: unknown, e: { path: string }) => ({ value: isBoardFile(e.path) ? disk.board !== undefined : e.path in files }) as any)
   on('fs.read', (_$: unknown, e: { path: string }) => {
+    if (isRoles(e.path)) return { value: flags.rolesText } as any
     if (isBoardFile(e.path)) {
       disk.isUsed = true
       if (disk.board === undefined) throw new Error(`EIO ${e.path}`)
@@ -70,7 +72,21 @@ const world = (on: any) => {
     return { text: '' }
   })
   // `refusals` : les prochaines demandes du mod que le moteur ne fait pas entrer (un hook rend `drop`).
-  const flags = { refusals: 0, isRepo: false }
+  // `rolesText` : le fichier des clics de la page « Réglages » ; `tmp` : le dossier temporaire, où s'écrivent les briefs.
+  const flags: { refusals: number; isRepo: boolean; rolesText?: string; tmp?: string } = { refusals: 0, isRepo: false }
+  const isRoles = (path: string): boolean => flags.rolesText !== undefined && path.endsWith('/flow-board/modeles-par-role.json')
+  on('env.get', (_$: unknown, e: { name: string }) => ({ value: e.name === 'TMPDIR' ? flags.tmp : undefined }) as any)
+  // Le dossier du réglage, listé quand un cas en règle un : le fichier reçu de la synchro y est absent.
+  on('fs.list', (_$: unknown, e: { path: string }) => {
+    if (flags.rolesText === undefined) throw new Error(`ENOENT ${e.path}`)
+    return { value: [] } as any
+  })
+  on('fs.stat', (_$: unknown, e: { path: string }) => {
+    const text = isRoles(e.path) ? flags.rolesText : isBoardFile(e.path) ? disk.board : files[e.path]
+    if (e.path === flags.tmp) return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: e.path } } as any
+    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+    return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false, realPath: e.path } } as any
+  })
   // `isRepo` : un dossier de dépôt, où le brief donne un worktree par groupe.
   on('session.repo', () => ({ value: flags.isRepo ? { root: '/proj', remote: null, internal: false, name: null } : null }))
   on('prompt.submit', (_$: unknown, e: { text: string; origin: any }) => {
@@ -98,7 +114,7 @@ const world = (on: any) => {
   on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', (_$: unknown, e: { answer: string }) => ({ text: e.answer }))
   const stored = (): Board | undefined => (disk.isUsed && disk.board !== undefined ? JSON.parse(disk.board) : (mem['board:'] as Board | undefined))
-  return { mem, disk, commands, texts, notices, stored, filled, flags }
+  return { mem, disk, files, commands, texts, notices, stored, filled, flags }
 }
 
 const press = async ($: any, key: string) => {
@@ -138,11 +154,13 @@ const LOT_A2 = {
  * (ou non), la phase des tickets finie (`questions` : déclarées avant la fin du tour) : la carte « Ensuite »
  * propose les groupes, que l'auto lance à la fin du tour.
  */
-const implementing = async ($: any, on: any, lot: Record<string, unknown> = LOT, o: { isAuto?: boolean; questions?: unknown[]; refusals?: number; isRepo?: boolean } = {}) => {
+const implementing = async ($: any, on: any, lot: Record<string, unknown> = LOT, o: { isAuto?: boolean; questions?: unknown[]; refusals?: number; isRepo?: boolean; roles?: Record<string, unknown>; tmp?: string } = {}) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)
   w.flags.refusals = o.refusals ?? 0
   w.flags.isRepo = o.isRepo === true
+  w.flags.tmp = o.tmp
+  if (o.roles) w.flags.rolesText = JSON.stringify({ v: 1, roles: o.roles })
   await $.session.start({ cwd: '', surface: null, isInteractive: true })
   await $.skill.prompt({ skill: 'mattpocock-skills:to-tickets', text: 'x' })
   await $.tool.call({ tool: TOOL, title: 'Boutique', ...lot } as any)
@@ -192,17 +210,44 @@ test('Le brief d’une mission en auto : workers autonomes quel que soit leur ef
   const text = w.texts[0]!.text
   expect(text).toContain('quel que soit son effort')
   expect(text).toContain('(la mission est en mode auto, jamais sur Fable)')
-  expect(text).toContain('La mission est en mode auto : jamais Fable ; xhigh vient de la ligne « Jugement » d’un ticket, que le mod de la session applique le temps du ticket.')
+  expect(text).toContain('La mission est en mode auto : jamais Fable de ton choix, seulement un rôle que j’ai réglé sur Fable ; l’effort relevé pour une tâche de jugement ou un ticket de design vient de la ligne « Jugement » ou « Design » du ticket, que le mod de la session applique le temps du ticket.')
   expect(text).toContain("Ne me pose aucune question sur l'effort.")
   expect(text).not.toContain('(Recommandé)')
   // Un seul brief, Opus : rien du worker Fable.
   expect(text).not.toContain('"model": "fable"')
   expect(text).not.toContain('Si je réponds Fable 5.2 high')
   // En auto aussi, la ligne de chaque groupe porte l'effort calculé par le mod (tickets muets : high).
-  expect(text).toContain('1) a1 — Worker — effort calculé : medium')
-  expect(text).toContain('l’effort calculé sur la ligne de son groupe')
+  expect(text).toContain('1) a1 — Worker — Opus medium')
+  expect(text).toContain('l’effort calculé, celui de la ligne de son groupe')
   expect(text).not.toContain('pose-moi une question à boutons')
   expect(text).not.toContain('et, si son effort est xhigh,')
+})
+
+/** Le lot, son groupe B sans logique ni zone sensible : son rôle de lancement est « Worker d'un groupe sans logique ». */
+const LOT_PLAIN = { ...LOT, tickets: LOT.tickets.map(t => (t.id === 'b1' ? { ...t, logic: false, sensitive: false } : t)) }
+/** Hors d'un dossier `.claude/`, le mod n'a pas d'endroit où lire le réglage : chaque rôle est à son défaut. */
+const hasSettings = storageMode() === 'fichier'
+const PLAIN_ON_FABLE = { 'worker-sans-logique': { model: 'fable', effort: 'high', at: new Date(T0 - 60_000).toISOString() } }
+
+test('En auto, un groupe dont le rôle est réglé sur Fable part sans question, son brief marqué ; l’autre garde le sien', { timeoutMs: 40000 }, async ($, on) => {
+  const { ...w } = await implementing($, on, LOT_PLAIN, { roles: PLAIN_ON_FABLE, tmp: '/tmp/claude-501' })
+  expect(w.texts.length).toBe(1)
+  expect(w.texts[0]!.text).toContain(`b1 — App — ${hasSettings ? 'Fable high' : 'Opus medium'}, sans logique`)
+  if (!hasSettings) return
+  expect(w.texts[0]!.text).toContain("Ne me pose aucune question sur l'effort.")
+  const briefs = Object.entries(w.files).filter(([path]) => path.includes('flow-board-brief-') && path.endsWith('.md'))
+  expect(briefs.map(([path, text]) => [path.includes('-B-'), text.includes('"model": "fable"'), text.includes('jamais sur Fable')]).sort()).toEqual([[false, false, false], [true, true, false]])
+  expect(w.stored()!.runs[0]!.waiting ?? []).toEqual([])
+})
+
+test('La même vague sans brief écrit : la demande ne dit jamais « jamais sur Fable » à côté de la marque', { timeoutMs: 40000 }, async ($, on) => {
+  const { ...w } = await implementing($, on, LOT_PLAIN, { roles: PLAIN_ON_FABLE })
+  const text = w.texts[0]!.text
+  expect(text).toContain("Le brief n'a pas pu être écrit par flow-board")
+  if (!hasSettings) return
+  expect(text).toContain('"group": "B", "main": "[<ref>]", "model": "fable"}')
+  expect(text).toContain('quel que soit son effort (la mission est en mode auto) :')
+  expect(text).not.toContain('jamais sur Fable')
 })
 
 test('Hors auto, rien ne part, et la demande de « ⇉ en parallèle » est celle d’avant', { timeoutMs: 40000 }, async ($, on) => {
@@ -212,7 +257,7 @@ test('Hors auto, rien ne part, et la demande de « ⇉ en parallèle » est cell
   await press($, 'next-parallel-linked')
   const filled = w.filled.at(-1)!
   expect(filled).toContain('Confie chacun de ces groupes à son worker, en parallèle')
-  expect(filled).toContain('Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable » le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »).')
+  expect(filled).toContain('Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable », ou un rôle que j’ai réglé sur Fable, le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »).')
   expect(filled).not.toContain('et, si son effort est xhigh,')
   expect(filled).not.toContain('(Recommandé)')
   expect(filled).not.toContain('quel que soit son effort')
@@ -325,7 +370,7 @@ test('Dans une mission en auto, « ↗ Fable » cliqué par la personne impose l
   const { ...w } = await implementing($, on, LOT, { questions: [{ id: 'qa', group: 'A', text: 'Quel format ?' }] })
   await press($, 'launch-fable-A')
   const filled = w.filled.at(-1)!
-  expect(filled).toContain('Fable 5.2 high, choisi par moi au tableau de bord')
+  expect(filled).toContain('Fable high, choisi par moi au tableau de bord')
   expect(filled).toContain("qu'elle est un worker Fable")
   expect(filled).not.toContain('La mission est en mode auto : jamais Fable')
 })

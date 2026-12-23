@@ -46,7 +46,7 @@ def run(home: Path) -> str:
     payload = {'workspace': {'current_dir': '/x/projet'}, 'model': {'id': 'claude-opus-5-5', 'display_name': 'Opus 5.5'},
                'rate_limits': {'seven_day': {'used_percentage': 8}}}
     out = subprocess.run([sys.executable, '-I', str(STATUSLINE)], input=json.dumps(payload), capture_output=True,
-                         text=True, env=env, timeout=20)
+                         text=True, encoding='utf-8', env=env, timeout=20)
     return out.stdout
 
 

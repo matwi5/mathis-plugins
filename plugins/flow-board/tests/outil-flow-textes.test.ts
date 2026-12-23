@@ -28,15 +28,25 @@ const descriptionChars = (node: unknown): number => {
   return Object.entries(node).reduce((n, [k, v]) => n + (k === 'description' && typeof v === 'string' ? v.length : descriptionChars(v)), 0)
 }
 
-/** Les caractères relevés le 06/11/2026, avant le raccourcissement : la description (3 874) et celles des clés (19 523). */
-const BEFORE = 3874 + 19523
+/**
+ * Le budget des descriptions de l'outil flow (sa description et celles de ses clés), envoyées à chaque requête de
+ * chaque session : la mesure après l'allègement des champs du COO (`delivery`, `coordinate`, `card`), plus 800 signes
+ * de marge. Il était de 70 % des 23 397 signes relevés le 06/11/2026, avant un premier raccourcissement, et il était
+ * plein. Un ticket qui ajoute du texte au schéma lit la marge sur la ligne que ce test imprime.
+ */
+const BUDGET = 14_131 + 800
+
+/** La sortie d'erreur, où la ligne de mesure s'imprime même quand le test passe (`MEASURES` de `scripts/check.py`). */
+const stderr = (globalThis as { console?: { error: (line: string) => void } }).console
 
 test('la forme du schéma de l’outil flow ne change pas : clés, types, valeurs admises, champs requis', () => {
   expect(shapeOf(TOOL_SCHEMA)).toEqual(TOOL_SHAPE)
 })
 
-test('la description de l’outil flow et celles de ses clés comptent au moins 30 % de caractères de moins qu’avant', () => {
-  expect(TOOL_DESCRIPTION.length + descriptionChars(TOOL_SCHEMA)).toBeLessThanOrEqual(Math.floor(BEFORE * 0.7))
+test('la description de l’outil flow et celles de ses clés tiennent dans leur budget, mesure et marge imprimées', () => {
+  const length = TOOL_DESCRIPTION.length + descriptionChars(TOOL_SCHEMA)
+  stderr?.error(`brief de l'outil flow (descriptions) : ${length} signes, marge ${BUDGET - length}`)
+  expect(length, `longueur ${length} signes, budget ${BUDGET}, marge ${BUDGET - length}`).toBeLessThanOrEqual(BUDGET)
 })
 
 test('la description de fixed (outil flow, review) ne compte que les constats corrigés par un commit', () => {

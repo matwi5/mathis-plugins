@@ -15,6 +15,12 @@ def run(*args, cwd=None):
     return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8", cwd=cwd)
 
 
+def write_lf(path, text):
+    """`write_text` écrit des fins de ligne CRLF sous Windows, où un ancien texte de plusieurs lignes en LF
+    ne se retrouve pas."""
+    path.write_bytes(text.encode("utf-8"))
+
+
 class PatchTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -59,14 +65,14 @@ class PatchTest(unittest.TestCase):
         self.assertIn("présent 25 fois, lignes 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, … ;", out.stderr)
 
     def test_un_ancien_texte_en_double_propose_la_commande_plage_de_chaque_occurrence(self):
-        self.file.write_text("a\nbloc début\nbloc fin\nb\nbloc début\nbloc fin\n", encoding="utf-8")
+        write_lf(self.file, "a\nbloc début\nbloc fin\nb\nbloc début\nbloc fin\n")
         before = self.file.read_bytes()
         out = run(str(self.file), "début\nbloc fin", "x")
         self.assertEqual(out.returncode, 1)
         self.assertIn("présent 2 fois, lignes 2, 5 ; il doit paraître exactement une fois", out.stderr)
-        self.assertIn(f"python3 scripts/patch.py --plage {self.file} 2 3 <nouveau> --debut 'début' --fin 'bloc fin'",
+        self.assertIn(f"python3 scripts/patch.py --plage {shlex.quote(str(self.file))} 2 3 <nouveau> --debut 'début' --fin 'bloc fin'",
                       out.stderr)
-        self.assertIn(f"python3 scripts/patch.py --plage {self.file} 5 6 <nouveau> --debut 'début' --fin 'bloc fin'",
+        self.assertIn(f"python3 scripts/patch.py --plage {shlex.quote(str(self.file))} 5 6 <nouveau> --debut 'début' --fin 'bloc fin'",
                       out.stderr)
         self.assertEqual(self.file.read_bytes(), before)
 
@@ -85,7 +91,7 @@ class PatchTest(unittest.TestCase):
                 for line in out.stderr.splitlines() if "--plage" in line]
 
     def test_les_bornes_proposees_se_relisent_telles_quelles_malgre_arobase_et_marqueur(self):
-        self.file.write_text("@prop {{u}}\ncode\n@prop {{u}}\ncode\n", encoding="utf-8")
+        write_lf(self.file, "@prop {{u}}\ncode\n@prop {{u}}\ncode\n")
         out = run(str(self.file), "@@prop {{uu}}\ncode", "x")
         commands = self.proposed(out)
         self.assertEqual(len(commands), 2, out.stderr)
@@ -95,14 +101,14 @@ class PatchTest(unittest.TestCase):
         self.assertEqual(self.file.read_text(encoding="utf-8"), "@prop {{u}}\ncode\nnouveau\n")
 
     def test_un_ancien_texte_qui_finit_par_deux_fins_de_ligne_propose_toutes_ses_lignes(self):
-        self.file.write_text("fin\n\nfin\n\nb\n", encoding="utf-8")
+        write_lf(self.file, "fin\n\nfin\n\nb\n")
         out = run(str(self.file), "fin\n\n", "x")
         self.assertIn("--plage", out.stderr)
-        self.assertIn(f"{self.file} 1 2 <nouveau>", out.stderr)
-        self.assertIn(f"{self.file} 3 4 <nouveau>", out.stderr)
+        self.assertIn(f"{shlex.quote(str(self.file))} 1 2 <nouveau>", out.stderr)
+        self.assertIn(f"{shlex.quote(str(self.file))} 3 4 <nouveau>", out.stderr)
 
     def test_une_borne_qui_cite_git_le_dit_pour_un_worktree(self):
-        self.file.write_text("git add x\nfin\ngit add x\nfin\n", encoding="utf-8")
+        write_lf(self.file, "git add x\nfin\ngit add x\nfin\n")
         out = run(str(self.file), "git add x\nfin", "y")
         self.assertEqual(out.stderr.count("dans un worktree, le passer par @<fichier>"), 2, out.stderr)
 
@@ -208,8 +214,8 @@ class BatchTest(unittest.TestCase):
         out = self.batch(f"::: fichier {self.b}\n::: ancien\nconst\n::: nouveau\nlet\n::: fin\n")
         self.assertEqual(out.returncode, 1)
         self.assertIn("présent 2 fois, lignes 1, 2", out.stderr)
-        self.assertIn(f"--plage {self.b} 1 1 <nouveau> --debut const --fin const", out.stderr)
-        self.assertIn(f"--plage {self.b} 2 2 <nouveau> --debut const --fin const", out.stderr)
+        self.assertIn(f"--plage {shlex.quote(str(self.b))} 1 1 <nouveau> --debut const --fin const", out.stderr)
+        self.assertIn(f"--plage {shlex.quote(str(self.b))} 2 2 <nouveau> --debut const --fin const", out.stderr)
 
     def test_un_lot_ne_propose_pas_plage_quand_une_paire_precedente_a_change_le_fichier(self):
         out = self.batch(
@@ -292,6 +298,23 @@ class BatchTest(unittest.TestCase):
         self.assertIn("« ::: fin » attendu dans la paire ouverte ligne 2", out.stderr)
         self.assertEqual((self.a.read_bytes(), self.b.read_bytes()), before)
 
+    def test_un_ancien_suivant_clot_la_paire_dont_le_fin_est_oublie(self):
+        out = self.batch(
+            f"::: fichier {self.a}\n::: ancien\ntitre\n::: nouveau\nTitre\n"
+            "::: ancien\nfin\n::: nouveau\nFin\n::: fin\n")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.a.read_text(encoding="utf-8"), "Titre\nun paragraphe\navec « git » dedans\nFin\n")
+        self.assertIn("2 remplacements dans 1 fichier", out.stdout)
+
+    def test_un_ancien_suivant_apres_une_ligne_vide_reste_refuse(self):
+        before = self.a.read_bytes()
+        out = self.batch(
+            f"::: fichier {self.a}\n::: ancien\ntitre\n::: nouveau\nTitre\n\n"
+            "::: ancien\nfin\n::: nouveau\nFin\n::: fin\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("« ::: fin » attendu dans la paire ouverte ligne 2", out.stderr)
+        self.assertEqual(self.a.read_bytes(), before)
+
     def test_un_fichier_suivant_dans_un_ancien_texte_ouvert_reste_refuse_sans_rien_ecrire(self):
         before = (self.a.read_bytes(), self.b.read_bytes())
         out = self.batch(
@@ -317,13 +340,65 @@ class BatchTest(unittest.TestCase):
         # L'exemple affiché, recopié tel quel, est un lot bien formé : seul son chemin manque.
         out = self.batch(example)
         self.assertEqual(out.returncode, 1)
-        self.assertIn("fichier introuvable : <chemin>", out.stderr)
+        # Windows refuse `<` dans un nom : le chemin y est dit illisible avant d'être cherché.
+        missing = "chemin illisible (<chemin> : " if os.name == "nt" else "fichier introuvable : <chemin>"
+        self.assertIn(missing, out.stderr)
         self.assertNotIn("exemple d'une paire", out.stderr)
 
     def test_une_paire_en_echec_sur_un_texte_absent_ne_montre_pas_l_exemple(self):
         out = self.batch(f"::: fichier {self.a}\n::: ancien\nabsent\n::: nouveau\nx\n::: fin\n")
         self.assertEqual(out.returncode, 1)
         self.assertNotIn("exemple d'une paire", out.stderr)
+
+
+BACKSLASH_N = chr(92) + "n"  # un « \n » littéral : une barre oblique inverse suivie de `n`
+
+
+class LiteralNewlineTest(unittest.TestCase):
+    """Un texte donné en argument qui porte un « \\n » littéral serait écrit tel quel : la forme simple (quand
+    l'ancien texte ne le porte pas), `--insere` et `--append` le refusent, sans rien écrire, et renvoient à
+    `--lot` et à « @<fichier> »."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.dir.name)
+        self.file = self.root / "doc.md"
+        self.file.write_text("un\ndeux\ntrois\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_chaque_forme_refuse_un_texte_argument_qui_porte_un_saut_litteral(self):
+        before = self.file.read_bytes()
+        for args in ([str(self.file), "deux", "deux" + BACKSLASH_N + "demi"],
+                     ["--insere", str(self.file), "deux", "A" + BACKSLASH_N + "B"],
+                     ["--append", str(self.file), "A" + BACKSLASH_N + "B"],
+                     [str(self.file), "deux", "@@x" + BACKSLASH_N + "y"]):  # « @@ » : un texte, contrôlé
+            with self.subTest(args=args[0]):
+                out = run(*args)
+                self.assertEqual(out.returncode, 1, out.stderr)
+                self.assertIn("« " + BACKSLASH_N + " » littéral", out.stderr)
+                self.assertIn("--lot", out.stderr)
+                self.assertIn("@<fichier>", out.stderr)
+                self.assertEqual(self.file.read_bytes(), before)
+
+    def test_un_saut_litteral_passe_par_un_fichier_un_lot_ou_un_ancien_texte_qui_le_porte(self):
+        texte = self.root / "texte"
+        texte.write_text("deux" + BACKSLASH_N + "demi\n", encoding="utf-8")
+        self.assertEqual(run(str(self.file), "deux", f"@{texte}").returncode, 0)
+        ancien = self.root / "ancien"
+        ancien.write_text("deux" + BACKSLASH_N + "demi\n", encoding="utf-8")
+        self.assertEqual(run(str(self.file), f"@{ancien}", "x" + BACKSLASH_N + "y").returncode, 0)
+        self.assertEqual(run("--insere", str(self.file), "un", f"@{texte}").returncode, 0)
+        self.assertEqual(run("--append", str(self.file), f"@{texte}").returncode, 0)
+        lot = self.root / "lot.txt"
+        lot.write_text(f"::: fichier {self.file}\n::: ancien\ntrois\n::: nouveau\nt" + BACKSLASH_N + "s\n::: fin\n",
+                       encoding="utf-8")
+        out = run("--lot", str(lot))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        n = BACKSLASH_N
+        self.assertEqual(self.file.read_text(encoding="utf-8"),
+                         f"un\ndeux{n}demi\nx{n}y\nt{n}s\ndeux{n}demi\n")
 
 
 class InsertTest(unittest.TestCase):
@@ -379,10 +454,24 @@ class InsertTest(unittest.TestCase):
         self.assertIn("présent sur 2 lignes (1, 2)", out.stderr)
         self.assertEqual(self.file.read_bytes(), before)
 
+    def test_un_texte_vide_insere_une_ligne_vide_apres_ou_avant(self):
+        out = run("--insere", str(self.file), "deux", "")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("1 ligne insérée après la ligne 2", out.stdout)
+        self.assertEqual(self.file.read_bytes().decode("utf-8"), "un\r\ndeux « git »\r\n\r\ntrois\r\n")
+        self.assertEqual(run("--insere", str(self.file), "un", "", "--avant").returncode, 0)
+        self.assertEqual(self.file.read_bytes().decode("utf-8"), "\r\nun\r\ndeux « git »\r\n\r\ntrois\r\n")
+
+    def test_une_ligne_vide_apres_une_derniere_ligne_sans_fin_de_ligne(self):
+        # Une ligne vide sans fin de ligne ne se verrait pas : elle prend celle du fichier, qui en finit par une.
+        self.file.write_bytes(b"un\ndeux")
+        self.assertEqual(run("--insere", str(self.file), "deux", "").returncode, 0)
+        self.assertEqual(self.file.read_bytes(), b"un\ndeux\n\n")
+
     def test_arguments_invalides(self):
         before = self.file.read_bytes()
         for args in (["--insere", str(self.file), "deux"], ["--insere", str(self.file), "", "x"],
-                     ["--insere", str(self.file), "deux", ""], ["--insere", str(self.file), "deux", "x", "--avant", "--avant"]):
+                     ["--insere", str(self.file), "", ""], ["--insere", str(self.file), "deux", "x", "--avant", "--avant"]):
             with self.subTest(args=args):
                 self.assertNotEqual(run(*args).returncode, 0)
         self.assertIn("--insere <fichier> <ancre> <texte> [--avant]", run("--insere", str(self.file), "deux").stderr)

@@ -63,13 +63,13 @@ test('un groupe rendu, relu, à la sécurité tranchée est listé « à fermer 
   const run = activeRun(out.board)!
   expect(out.text).toContain('Close now: group A (Alpha) is closed (returned, reviewed, security settled).')
   // Sans relais, pas de compte rendu au relais : la procédure garde la session (pas de claude rm).
-  expect(out.text).toContain(closingProcedure({ hasReport: false, run, target: { kind: 'group', id: 'A', name: 'Alpha' }, isRepo: true }))
+  expect(out.text).toContain(closingProcedure({ folder: '/p', hasReport: false, run, target: { kind: 'group', id: 'A', name: 'Alpha' }, isRepo: true }))
   expect(out.text).toContain('{"closed": [{"group": "A", "state": "closed", "sessionId": "<full sessionId>", "branch": "<kept branch>", "worktree": "<removed worktree path>"}]}')
   // C n'a pas été confié : pas de session à fermer.
   expect(out.text).not.toMatch(/group C \(Gamma\)/)
   // Sans git, la procédure n'arrête que la session.
   const noGit = applyReport(closable(), { note: 'point' }, 6_000, { isRepo: false })
-  expect(noGit.text).toContain(closingProcedure({ hasReport: true, run: activeRun(noGit.board)!, target: { kind: 'group', id: 'A', name: 'Alpha' }, isRepo: false }))
+  expect(noGit.text).toContain(closingProcedure({ folder: '/p', hasReport: true, run: activeRun(noGit.board)!, target: { kind: 'group', id: 'A', name: 'Alpha' }, isRepo: false }))
 })
 
 test('un groupe rendu pas encore clos : une ligne dit ce qui lui manque', () => {
@@ -201,7 +201,7 @@ test('un groupe re-confié dont la session précédente n’est pas fermée : l�
   const again = startLinkedGroups(short, ['A'], 5_000)!.board
   const during = applyReport(again, { note: 'point' }, 5_100, REPO)
   expect(during.text).toContain('Close now: the previous worker of group A (Alpha), replaced by a new send (sent at 1970-01-01 00:00 UTC):')
-  expect(during.text).toContain(closingProcedure({ hasReport: false, run: activeRun(during.board)!, target: { kind: 'group', id: 'A', name: 'Alpha' }, isRepo: true }))
+  expect(during.text).toContain(closingProcedure({ folder: '/p', hasReport: false, run: activeRun(during.board)!, target: { kind: 'group', id: 'A', name: 'Alpha' }, isRepo: true }))
   expect(during.text).toContain(`{"closed": [{"group": "A", "link": ${first.at}, "state": "closed"`)
   expect(during.text).not.toContain('Close now: group A (Alpha) is closed')
   // La nouvelle session qui travaille ne rend pas la précédente « active » : chacune a son relais.
@@ -305,7 +305,9 @@ test('la ligne d’un groupe rendu et relu : rien tant que rien n’est tenté, 
   const clock = mock.clock(on, { now: 93_000_000 })
   memoryDisk(on)
   const { mem, filled } = world(on)
+  on('session.root', () => ({ value: 'C:/proj' }))
   await start($)
+  const stored = (): Board => Object.entries(mem).find(([key]) => key.startsWith('board:'))![1] as Board
   await $.skill.prompt({ skill: 'mattpocock-skills:to-tickets', text: 'x' })
   await $.tool.call({ tool: TOOL, title: 'Boutique', ...LOT } as any)
   let ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
@@ -342,11 +344,14 @@ test('la ligne d’un groupe rendu et relu : rien tant que rien n’est tenté, 
   r = await rendered('terminal')
   await r.u.press({ key: 'close-linked-A' })
   await r.u.unmount()
-  const run = (mem['board:'] as Board).runs.find(x => x.title === 'Boutique')!
+  const run = stored().runs.find(x => x.title === 'Boutique')!
   // Le mod chargé connaît son script de fermeture (`closingScript`, posé au démarrage) : la procédure courte le cite.
   expect(filled.at(-1)).toMatch(/node '[^']*\/scripts\/fermeture\.mjs' --worktree 'groupe-boutique-A' --branche 'worktree-groupe-boutique-A' --branche 'groupe-boutique-A' --branche 'groupe-A' --session 'local_A42' : sa première ligne est le verdict/)
   expect(filled.at(-1)).toContain(`Ferme le worker du groupe A (Alpha) de la mission « ${run.title} » et son worktree par le script de vérification`)
   expect(filled.at(-1)).toContain('{"closed": [{"group": "A", "state": "closed"')
+  // Le bouton donne le dossier du projet et l'id noté de la session de l'app, comme la réponse de l'outil.
+  expect(filled.at(-1)).toContain('la session du dossier de projet « C:/proj » dont le titre commence par')
+  expect(filled.at(-1)).toContain('l’id \'local_A42\' en "session_id"')
   // Le clic relance la fermeture : la réponse suivante la repropose.
   expect(JSON.stringify(await $.tool.call({ tool: TOOL, note: 'point' } as any))).toContain('Close now: group A')
   // À archiver dans l'app, puis fermée.
@@ -373,7 +378,7 @@ test('la ligne d’un groupe rendu et relu : rien tant que rien n’est tenté, 
   expect(second).toContain('Worktree et branche de cet envoi : groupe-boutique-A-2 (2e envoi du groupe A : les noms des envois précédents restent pris), à la place de groupe-boutique-A ; titre : « Boutique · Groupe A (envoi 2) · <thème> »')
   // Le nom que dit le brief est celui noté à cet envoi, que la fermeture cherchera (le board sauvé d'abord).
   await clock.advance(1000)
-  const noted = (mem['board:'] as Board).runs.find(x => x.title === 'Boutique')!.groups!.find(g => g.id === 'A')!.linked!
+  const noted = stored().runs.find(x => x.title === 'Boutique')!.groups!.find(g => g.id === 'A')!.linked!
   expect(noted.worktreeName).toBe('groupe-boutique-A-2')
   expect(second).toContain(`Worktree et branche de cet envoi : ${noted.worktreeName} (`)
 })
@@ -479,7 +484,7 @@ test('sans compte rendu au relais : session gardée ; le compte rendu arrivé, l
   expect(again.text).toContain('le worktree est déjà retiré, par la fermeture précédente de cette session, notée, qui l’a gardée faute de compte rendu au relais (il l’a maintenant)')
   expect(again.text).toContain(`10) dans le CLI, seulement si le point 2 a constaté le worktree retiré par la fermeture précédente (git worktree list --porcelain n’a aucun bloc pour <dossier> et test -e '<dossier>' échoue ; sinon arrête-toi) : claude rm '${SHORT}', sans aucune option`)
   // « ↻ Relancer » avec le compte rendu : la même procédure.
-  expect(again.text).toContain(closingProcedure({ hasReport: true, run: activeRun(kept.board)!, target: { kind: 'group', id: 'A', name: 'Alpha' }, isRepo: true, session: SHORT, noted: groupOf(kept.board, 'A').delegated!.closing }))
+  expect(again.text).toContain(closingProcedure({ folder: '/p', hasReport: true, run: activeRun(kept.board)!, target: { kind: 'group', id: 'A', name: 'Alpha' }, isRepo: true, session: SHORT, noted: groupOf(kept.board, 'A').delegated!.closing }))
   // Un compte rendu déposé entre la demande du point 10 et le rapport « stopped » (plus ancien que la fermeture notée) : reproposée aussi.
   const early = applyRelay(applyRelay(undefined, runId, FULL, { kind: 'start', group: 'A' }, 3_500)!, runId, FULL, { kind: 'report', text: 'A fait' }, 6_050)!
   const keptLate = applyReport(first.board, { closed: [{ group: 'A', state: 'stopped', why: 'compte rendu absent du relais : session gardée', worktree: removed }] }, 6_100, { ...REPO, relay: early })

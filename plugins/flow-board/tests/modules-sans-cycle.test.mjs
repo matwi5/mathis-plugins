@@ -224,6 +224,13 @@ const FORBIDDEN = {
   'link.ts': ['model.ts'],
 }
 
+// `closing.ts`, que `numbers.ts` et `basics.ts` importent, ne peut lire le numéro court noté sans cycle que tant que ni
+// `noted-number.ts` ni `timeline.ts` n'importent un module qui atteint `closing.ts`.
+test('noted-number.ts n’importe que timeline.ts, qui n’importe aucun module de hooks/', () => {
+  assert.deepEqual([...new Set(importsOf('noted-number.ts'))].sort(), ['../types', './timeline.ts'])
+  assert.deepEqual([...new Set(importsOf('timeline.ts'))], ['../types'])
+})
+
 for (const [file, forbidden] of Object.entries(FORBIDDEN)) {
   test(`${file} n’atteint pas ${forbidden.join(', ')}, même par un détour, ni lui-même`, () => {
     // Le test lit bien les imports du fichier, et les suit au-delà du premier niveau (basics et relay

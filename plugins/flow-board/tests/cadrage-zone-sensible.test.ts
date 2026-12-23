@@ -2,7 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { applyReport, emptyBoard, groupPlan, newRun } from '../hooks/model.ts'
 import { activeRun } from '../hooks/basics.ts'
-import { SKILLS } from '../hooks/catalog.ts'
+import { SKILLS, hintOf } from '../hooks/catalog.ts'
+import { DEFAULT_ROLES } from '../hooks/effort.ts'
 import type { Board } from '../types'
 
 /** Une mission active après un appel de l'outil `flow`. */
@@ -196,6 +197,30 @@ test('/to-tickets fait lire le code des tickets sensibles, demander l’avis du 
   expect(text).toContain('a choice of how a persisted field merges (several discussions or sessions write it) is a concurrency question for the user, never a declared choice')
 })
 
+// Trois défauts du découpage revenaient en questions à l'implémentation : un critère qui citait une section
+// d'un document jamais trouvée dedans, un consultant qui ne visait pas les invariants, et la forme d'un ticket
+// sensible lue dans deux tickets d'une autre mission. /to-tickets et le découpage d'une rétro le disent.
+test('/to-tickets fait trouver la partie d’un document qu’un critère cite, pose au consultant trois questions sur chaque invariant et montre un exemple de ticket sensible', async ($, on) => {
+  mock.clock(on, { now: 56_500_000 })
+  mock.store(on)
+  world(on)
+  const tickets = (await $.skill.prompt({ skill: 'mattpocock-skills:to-tickets', text: 'x' })).text as string
+  const retro = (await $.skill.prompt({ skill: 'mattpocock-skills:retro', text: 'x' })).text as string
+  // La partie citée se trouve d'abord, pour tout ticket : l'étape explore et la consigne du cadrage le disent.
+  expect(tickets).toContain('for any ticket, sensitive or not, a criterion that quotes a section, an index, a table or a paragraph of a document (a README, a procedure, a reference file) is written once that part is found in the document, by its exact title, with the search quoted (the command and its result); a part that does not exist becomes a question of the framing, or a criterion « create the section … »')
+  expect(tickets).toContain('For a sensitive ticket, read the function it names before writing a done criterion')
+  // Le consultant du découpage reçoit trois questions par ticket qui porte un invariant, sans devenir un relecteur de diff.
+  for (const text of [tickets, retro]) {
+    expect(text).toContain('its description is « Consultant · découpage »')
+    expect(text).toContain('for each ticket that carries an invariant, that instructions file also asks the consultant three questions: does a table row or a criterion of the ticket contradict the invariant? does the current code already break it (the reads, the callers, the environment variables, the test seams the decisions name)? does a decision already taken contradict it?')
+    expect(text).toContain('never as the reviewer of a diff')
+    // Un invariant se borne à ce que le ticket change.
+    expect(text).toContain('an invariant is bounded to what the ticket changes, never to a whole module')
+  }
+  // La forme exacte des lignes d'un ticket sensible se lit dans un exemple de référence, nommé par son chemin.
+  expect(tickets).toContain('is shown by a short example: reference/exemple-ticket-sensible.md of flow-board')
+})
+
 // L'étape « Rédiger la spec » recopiait la phrase de l'advisor à la main : elle rend celle de la constante partagée.
 test('/to-spec demande l’avis du consultant avant de montrer la spec, par la même phrase que le découpage', async ($, on) => {
   mock.clock(on, { now: 56_000_000 })
@@ -237,7 +262,7 @@ test('la consigne de cadrage d’un ticket sensible donne l’exemple d’un com
 // Une recommandation de cadrage avait contredit une décision prise dans un autre fichier de décisions du dépôt.
 test('l’étape « Arbre des décisions » des deux cadrages fait chercher une décision déjà prise dans tous les fichiers de décisions du projet', () => {
   for (const id of ['grill-with-docs', 'grill-me']) {
-    const hint = SKILLS[id]!.steps.find(s => s.id === 'tree')!.hint
+    const hint = hintOf(SKILLS[id]!.steps.find(s => s.id === 'tree')!, true, DEFAULT_ROLES)
     expect(hint.startsWith('map the design tree of decisions; ')).toBe(true)
     expect(hint).toContain('search its term in every decision file of the project (those its CLAUDE.md names, not only this mission\'s)')
     expect(hint).toContain('cite in the question the decision found, with its file and date; a recommendation against a decision found says so')

@@ -129,6 +129,41 @@ class JournalMissionTest(unittest.TestCase):
         self.assertNotIn("plafond", out.stdout)
         self.assertNotIn("mission commencée", out.stdout)
 
+    def auto_stop(self, at="2026-11-08T10:00:00Z", glyph="⚡"):
+        return {"at": ms(at), "glyph": glyph, "text": "Mode auto éteint : quota atteint"}
+
+    def test_les_arrets_du_mode_auto_gardes_a_part_ne_comptent_pas_au_plafond(self):
+        # 74 entrées ordinaires et 6 arrêts, depuis le début de la mission : 80 lignes, et rien n'a été coupé.
+        self.mission(log=self.full_log(74) + [self.auto_stop()] * 6, phases=[{"startedAt": ms("2026-11-10T10:00:00Z")}])
+        self.assertNotIn("plafond", self.run_script("mwawyzj5-3nf4").stdout)
+
+    def test_un_journal_coupe_a_80_en_tout_par_une_version_d_avant_le_dit(self):
+        # 77 ordinaires et 3 arrêts, et un journal qui commence après la mission : son début est perdu.
+        self.mission(log=self.full_log(77) + [self.auto_stop("2026-11-10T10:30:00Z")] * 3,
+                     phases=[{"startedAt": ms("2026-11-10T08:30:00Z")}])
+        head = self.run_script("mwawyzj5-3nf4").stdout.splitlines()
+        self.assertEqual(head[1:3], [
+            "journal au plafond (80 entrées) : la plus ancienne gardée date du 2026-11-10 10:00:00 ; ce qui précède est perdu",
+            "mission commencée le 2026-11-10 08:30:00 (début de sa première phase)",
+        ])
+
+    def test_80_lignes_arrets_compris_sans_debut_de_mission_lisible_le_dit_aussi(self):
+        self.mission(log=self.full_log(77) + [self.auto_stop("2026-11-10T10:30:00Z")] * 3)
+        self.assertIn("journal au plafond", self.run_script("mwawyzj5-3nf4").stdout)
+
+    def test_au_plafond_le_trou_ne_se_date_pas_d_un_arret_garde_a_part(self):
+        self.mission(log=self.full_log(80) + [self.auto_stop()])
+        out = self.run_script("mwawyzj5-3nf4")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines()[1],
+                         "journal au plafond (80 entrées) : la plus ancienne gardée date du 2026-11-10 10:00:00 ; "
+                         "ce qui précède est perdu, sauf 1 arrêt du mode auto")
+
+    def test_une_note_qui_commence_comme_un_arret_du_mode_auto_reste_une_entree_ordinaire(self):
+        self.mission(log=self.full_log(79) + [self.auto_stop(glyph="✎")])
+        self.assertIn("date du 2026-11-08 10:00:00 ; ce qui précède est perdu\n",
+                      self.run_script("mwawyzj5-3nf4").stdout)
+
     def test_un_journal_au_plafond_sans_transcript_ni_phase_lisible_le_dit_aussi(self):
         log = self.full_log(79) + ["entrée illisible"]
         self.mission(log=log, phases=[{"startedAt": "hier"}])

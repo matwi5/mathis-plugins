@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cherche des termes dans les tickets pas encore faits de toutes les missions, et rend tous les résultats.
 
-    python3 scripts/tickets.py [--tous] [--entier] <terme>...
+    python3 scripts/tickets.py [--tous] [--entier] [--compte] <terme>...
 
 Avant de toucher un symbole, trouver les tickets ouverts d'autres missions qui le nomment avait pris six
 minutes de `grep` dans `travail/*/issues`. Le script lit les tickets `travail/<mission>/issues/*.md` du
@@ -17,6 +17,8 @@ Un ticket fait (fait, done, terminé) ou retiré n'est pas listé, sauf avec `--
 statut, ou dont la valeur est hors du vocabulaire, est listé et dit « statut illisible ». Aucun résultat
 n'est omis : une ligne de plus de 300 signes est coupée autour du premier terme qu'elle porte, avec la marque
 « … (coupée) », et `--entier` la rend entière. Aucun ticket : « aucun ticket ouvert ne nomme … », code 0.
+Pour une sortie plus courte sans rien couper (au lieu d'un `| head` ou d'un `| tail`, que le hook du dépôt
+refuse) : `--compte` ne rend que le compte de tickets par mission et le total.
 
 Lecture seule : le script n'écrit rien, et un terme n'entre dans aucune commande ni aucun chemin (les
 fichiers se trouvent par un motif fixe). Codes : 0 recherche faite (résultats ou non), 1 git absent ou plus
@@ -34,7 +36,7 @@ from check import STATUS_VOCABULARY, status_line, status_phrase  # noqa: E402
 from decision import DecisionError, check_git_version  # noqa: E402
 from decisions import repo_root, shown  # noqa: E402
 
-USAGE = "python3 scripts/tickets.py [--tous] [--entier] <terme>..."
+USAGE = "python3 scripts/tickets.py [--tous] [--entier] [--compte] <terme>..."
 # Un ticket qui n'a plus à se faire : fait (statut « done » du vocabulaire) ou retiré (admis, sans effet).
 CLOSED = {value for value, status in STATUS_VOCABULARY.items() if status in ("done", None)}
 TITLE = re.compile(r"^#\s+(?:\d+\s*:\s*)?(.*\S)\s*$")
@@ -86,8 +88,9 @@ def search(root, terms, everything, whole):
     return found
 
 
-def report(terms, found, everything):
-    """Le texte rendu."""
+def report(terms, found, everything, count_only=False):
+    """Le texte rendu ; avec `count_only`, sans les tickets ni leurs lignes (le compte par mission et le
+    total)."""
     named = ", ".join(f"« {term} »" for term in terms)
     if not found:
         return f"aucun ticket {'' if everything else 'ouvert '}ne nomme {named}"
@@ -96,7 +99,7 @@ def report(terms, found, everything):
     out = [f"{named} : {total} ticket{plural}{'' if everything else ' ouvert' + plural}"]
     for mission, tickets in found.items():
         out.append(f"travail/{mission} ({len(tickets)} ticket{'s' if len(tickets) > 1 else ''})")
-        for number, title, status, hits in tickets:
+        for number, title, status, hits in ([] if count_only else tickets):
             out.append(f"  {number} · {title} · {status}")
             out.extend(f"    {line_number} : {line}" for line_number, line in hits)
     out.append(f"total : {total} ticket{'s' if total > 1 else ''} dans {len(found)} mission{'s' if len(found) > 1 else ''}")
@@ -107,8 +110,8 @@ def main(argv):
     if argv[:1] in (["--aide"], ["-h"], ["--help"]):
         print(__doc__)
         return 0
-    everything, whole = "--tous" in argv, "--entier" in argv
-    terms = [a for a in argv if a not in ("--tous", "--entier")]
+    everything, whole, count_only = "--tous" in argv, "--entier" in argv, "--compte" in argv
+    terms = [a for a in argv if a not in ("--tous", "--entier", "--compte")]
     if not terms or any(not t.strip() for t in terms):
         print(USAGE, file=sys.stderr)
         print(__doc__, file=sys.stderr)
@@ -124,13 +127,14 @@ def main(argv):
         print("ÉCHEC : le dossier courant n'est pas dans un dépôt git", file=sys.stderr)
         return 1
     print(f"Tickets {'' if everything else 'ouverts '}de {root}")
-    print(report(terms, search(root, terms, everything, whole), everything))
+    print(report(terms, search(root, terms, everything, whole), everything, count_only))
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     except Exception:
         pass
     sys.exit(main(sys.argv[1:]))

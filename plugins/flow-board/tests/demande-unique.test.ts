@@ -5,7 +5,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { unmarkedAskText } from '../hooks/closing.ts'
 import { newRun } from '../hooks/model.ts'
 import type { Run } from '../types'
-import { TOOL, coordFile, entries, openCoo, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { TOOL, coordFile, entries, openCoo, seedBoard, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
 
 // La demande unique pour les discussions des missions archivées sans marque d'archivage (avant ce changement, ou par
 // un chemin qui ne marque pas) : nommées une fois au
@@ -32,11 +32,15 @@ const typed = async ($: any, text: string): Promise<string> => {
 }
 const endTurn = ($: any) => $.turn.complete({ answer: 'Fait.', durationMs: 10, isAborted: false, turnId: `t-${turnNo}`, reason: 'answer' })
 
-/** Le COO ici, avec ces missions dans le fichier. */
-const cooWith = async ($: any, on: any, runs: Run[]) => {
+/** Le COO ici, avec ces missions dans le fichier ; `root` : la racine du dépôt, vide sans elle. */
+const cooWith = async ($: any, on: any, runs: Run[], root = '') => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)
-  writeBoard(w, b => ({ ...b, runs }))
+  if (root !== '') on('session.root', () => ({ value: root }))
+  if (runs.length > 0) writeBoard(w, b => ({ ...b, root, runs }))
+  else seedBoard(w)
+  // La clé du magasin suit la racine : le tableau y est aussi sous elle.
+  if (root !== '') w.mem[`board:${root}`] = stored(w)
   await start($)
   await openCoo($, clock)
   await settle(clock, 6)
@@ -119,6 +123,12 @@ test('la demande paraît une fois ; le oui tapé ensuite ferme, dans ce seul tou
   const next = await typed($, 'et ?')
   expect(next).not.toContain(REQUEST)
   expect(next).not.toContain('Discussions to close')
+})
+
+test('une mission archivée au numéro noté : la demande cherche sa discussion sous ses deux titres', { timeoutMs: 20000 }, async ($, on) => {
+  // Un titre n'est cherchable que sous une racine de dépôt sûre.
+  await cooWith($, on, [{ ...archived('Ancienne A', UUID), shortNumber: { n: 51, at: T0 - 70_000 } } as Run], '/p')
+  expect(await typed($, 'bonjour')).toContain(`(id de session ${UUID}), titre cherchable dans l’app : « Ancienne A » ou « M51 Ancienne A »`)
 })
 
 test('le oui hors du tour du oui : la fin du tour, un tour du mod ou un spécialiste ne rendent rien', { timeoutMs: 20000 }, async ($, on) => {

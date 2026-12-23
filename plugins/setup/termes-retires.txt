@@ -20,3 +20,5 @@
 0.2.0	session autonome
 0.2.0	linked session
 0.2.0	main discussion
+# La question du modèle des boutons de session-tools, qui n'a plus d'option :
+0.5.0	demande le modèle des boutons Réécrire et Effort auto

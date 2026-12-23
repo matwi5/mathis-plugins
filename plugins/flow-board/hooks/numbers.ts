@@ -2,9 +2,11 @@
 // numéro entier, pris à un compteur unique par projet et par poste. Une carte s'affiche « L<n> », une
 // mission « M<n> » ; lancée, la mission prend le numéro de sa carte (« L12 » devient « M12 »).
 //
-// Module pur, sans import du modèle : `siege-coo.ts` lit et écrit le fichier (`readNumbers`, `putNumbers` ; par le seul titulaire du
-// siège), ce module dit sa forme, les numéros qu'il donne, ce qu'une veille du siège y ajoute et ce
-// qu'une écriture peut en changer.
+// Module pur, sans import du modèle : `siege-coo.ts` lit et écrit le fichier (`readNumbers`, `putNumbers`),
+// ce module dit sa forme, les numéros qu'il donne, ce qu'une veille du siège y ajoute, ce qu'une écriture
+// peut en changer et ce qu'une mission en note. Seul le titulaire du siège écrit la table ; la discussion qui
+// porte une mission la lit, sans jamais l'écrire, tant que sa mission n'a pas noté son numéro (`numberToNote`,
+// `noted-number.ts`).
 //
 // Invariant, décidé avec la personne : « Un numéro court ne désigne
 // jamais deux missions, ni deux cartes, ni une carte et une autre mission que celle qu'elle a lancée ;
@@ -15,9 +17,7 @@
 import type { Run } from '../types'
 import { isSafeId } from './closing.ts'
 import { cardStateOf, isFolderName, liveLaunchOf, sameFolder, type LaunchCard } from './launch.ts'
-
-/** Le plus grand numéro attribué ; au-delà, plus rien ne s'attribue (le prochain peut valoir ce plafond plus un). */
-const NUMBER_MAX = 99_999
+import { NUMBER_MAX, isShortNumber as isNumber } from './noted-number.ts'
 
 /**
  * La table gardée sur le poste : le prochain numéro, les attributions aux cartes (un dossier `travail/<sujet>/`,
@@ -31,8 +31,6 @@ export type NumberRead = { state: 'absent' } | { state: 'read'; table: NumberTab
 
 /** Une table vide, pour un projet qui n'en a pas encore. */
 export const emptyNumberTable = (root: string): NumberTable => ({ v: 1, root, next: 1, cards: [], runs: [] })
-
-const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= NUMBER_MAX
 
 /**
  * La table relue, d'après ses formes : hors forme en entier (null) pour un texte qui ne se
@@ -81,6 +79,15 @@ export const parseNumberTable = (text: string, root: string): NumberTable | null
 
 /** Le numéro de cette mission, son attribution ; undefined sans attribution. */
 export const runNumberOf = (t: NumberTable, run: string): number | undefined => t.runs.find(r => r.run === run)?.n
+
+/**
+ * Le numéro que la discussion d'une mission peut noter, d'après la table relue : celui que la table attribue à cette
+ * mission, jamais celui de la carte de son lancement ; undefined hors d'une table lue, ou sans attribution en forme.
+ */
+export const numberToNote = (got: NumberRead, run: string): number | undefined => {
+  const n = got.state === 'read' ? runNumberOf(got.table, run) : undefined
+  return isNumber(n) ? n : undefined
+}
 
 /** Une mission tient déjà ce numéro. */
 const isHeld = (t: NumberTable, n: number): boolean => t.runs.some(r => r.n === n)

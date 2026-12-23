@@ -87,9 +87,18 @@ export const COMPACTION_MAX_MS = 600_000
 /** Un message soumis dont le tour n'a pas encore commencé ne retient pas le pas à pas au-delà (retiré, jamais lancé). */
 export const PROMPT_PENDING_MS = 60_000
 
+/** Un tour ou une compaction finis depuis plus longtemps : un message soumis avant leur fin n'ouvre plus de tour (il s'ouvre aussitôt). */
+const FREED_MS = 5_000
+
 let stepper: Stepper | null = null
 let compactingSince: number | null = null
 let promptSince: number | null = null
+/** Un message entré dont le tour n'a pas commencé ; `isComposing` : nos hooks composent encore son contexte, le moteur ne l'a pas. */
+type WaitingPrompt = { at: number; text: string; isCommand: boolean; isComposing: boolean }
+/** Ces messages, du plus ancien au plus récent : ce qu'attend « ▶ Livrer » (le pas à pas ne regarde que `promptSince`). */
+let waiting: WaitingPrompt[] = []
+/** La fin du tour ou de la compaction qui retenait ces messages (`promptsFreed`) ; « now » : son heure pas encore lue ; null : encore retenus. */
+let freedAt: number | 'now' | null = null
 
 /** Le pas à pas armé, ou null. */
 export const stepperNow = (): Stepper | null => stepper
@@ -124,6 +133,8 @@ export const disarmStepper = (): void => {
 /** Le début d'une compaction du moteur (fil principal), à l'heure `at` ; null : sa fin. */
 export const compactionStarted = (at: number | null): void => {
   compactingSince = at
+  // Les messages en attente dont le tour allait s'ouvrir attendent maintenant la fin de cette compaction.
+  if (at !== null && at !== Number.MAX_SAFE_INTEGER) holdWaiting(at)
 }
 
 /**
@@ -133,6 +144,68 @@ export const compactionStarted = (at: number | null): void => {
 export const promptEntered = (at: number | null): void => {
   promptSince = at
 }
+
+/** Ce même message mis en attente de son tour, pour « ▶ Livrer » ; rend son entrée, que nomment `promptPassed` et `promptDropped`. */
+export const promptQueued = (at: number, text: string, isCommand: boolean): WaitingPrompt => {
+  holdWaiting(at)
+  const entry = { at, text, isCommand, isComposing: true }
+  waiting.push(entry)
+  return entry
+}
+
+/** Le message passe au moteur, son contexte composé ; rend vrai quand plus rien ne le retient : son tour s'ouvre maintenant (`promptsFreed`). */
+export const promptPassed = (entry: WaitingPrompt): boolean => {
+  entry.isComposing = false
+  return freedAt !== null
+}
+
+/** Le début du texte d'un tour ouvert par une commande : il ne porte pas le texte de son message. */
+const COMMAND_TURN = '<command-message>'
+
+/**
+ * Le début d'un tour, de texte `text` : il prend le plus ancien message en attente au même texte (pour une commande, la
+ * plus ancienne commande) ; les autres attendent sa fin. Le tour d'un message envoyé par ce mod n'en prend aucun : cet
+ * envoi ne passe pas par son hook `prompt.submit`.
+ */
+export const promptStarted = (text: string): void => {
+  promptEntered(null)
+  const i = waiting.findIndex(w => (w.isCommand && text.startsWith(COMMAND_TURN)) || w.text === text)
+  if (i !== -1) waiting.splice(i, 1)
+  freedAt = null
+}
+
+/** Le message n'est pas pris par le moteur : il n'ouvrira aucun tour ; ceux entrés avant ou après lui restent attendus. */
+export const promptDropped = (entry: WaitingPrompt): void => {
+  waiting = waiting.filter(w => w !== entry)
+  if (promptSince === entry.at) promptSince = waiting.at(-1)?.at ?? null
+}
+
+/** Les messages en attente dont le tour ne s'est pas ouvert à temps sont oubliés (pris par un tour déjà fini, ou retirés) ; les autres sont de nouveau retenus. */
+const holdWaiting = (now: number): void => {
+  if (isWaitOver(now)) waiting = waiting.filter(w => w.isComposing)
+  freedAt = null
+}
+const isWaitOver = (now: number): boolean => typeof freedAt === 'number' && now - freedAt >= FREED_MS
+
+/**
+ * La fin d'un tour ou d'une compaction du fil principal (`at` null), puis son heure une fois lue : un message en attente
+ * ouvre son tour aussitôt, ou était déjà pris par le tour fini et n'en ouvre aucun.
+ */
+export const promptsFreed = (at: number | null): void => {
+  if (at === null) freedAt = waiting.length > 0 ? 'now' : null
+  else if (freedAt === 'now') freedAt = at
+}
+
+/**
+ * Un tour sur le point de commencer, à l'heure `now` : un message en attente que rien n'a encore libéré, soumis il y a
+ * peu (`PROMPT_PENDING_MS`) ou, même depuis longtemps, retenu par une compaction en cours ; ou un message qu'un tour ou
+ * une compaction qui finit vient de libérer (`FREED_MS`), ou dont le contexte se compose encore.
+ */
+export const isTurnComing = (now: number): boolean =>
+  waiting.some(w => {
+    const isRecent = now - w.at < PROMPT_PENDING_MS
+    return freedAt === null ? isRecent || isCompacting(now) : (w.isComposing && isRecent) || !isWaitOver(now)
+  })
 
 /** Un message soumis dont le tour n'a pas encore commencé, à l'heure `now` (depuis moins de `PROMPT_PENDING_MS`). */
 export const isPromptPending = (now: number): boolean => promptSince !== null && now - promptSince < PROMPT_PENDING_MS

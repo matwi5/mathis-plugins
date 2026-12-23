@@ -30,6 +30,26 @@ export const groupQuestions = (run: Run, group: string): number =>
 /** Le silence au-delà duquel le manager est prévenu. */
 const SILENCE_MS = 30 * 60_000
 
+/** Le pas du signal d'activité d'un worker : au plus une écriture de ce signal par 5 minutes. */
+export const ACTIVITY_SIGNAL_MS = 5 * 60_000
+
+/**
+ * La cadence du signal d'activité du fil principal d'un worker : tout appel d'outil avance la date de son entrée de
+ * relais, pour que le manager ne le croie pas silencieux pendant qu'il travaille (`silentWorkers`), mais au plus une
+ * fois par `ACTIVITY_SIGNAL_MS`. Rend la fonction qui dit, à chaque appel, s'il faut écrire maintenant (et note alors
+ * l'écriture, tentée ou non : un échec ne se réessaie qu'au pas suivant). La date vit en mémoire du processus : après un
+ * redémarrage, le premier appel écrit. Une date hors forme n'écrit pas ; une horloge qui recule écrit.
+ */
+export const activityCadence = (): ((now: number) => boolean) => {
+  let lastAt: number | null = null
+  return now => {
+    if (!isTime(now)) return false
+    if (lastAt !== null && now >= lastAt && now - lastAt < ACTIVITY_SIGNAL_MS) return false
+    lastAt = now
+    return true
+  }
+}
+
 /** Un groupe dont le worker se tait : son id et la date de son dernier signal (la clé du silence). */
 export type SilentWorker = { group: string; lastAt: number }
 

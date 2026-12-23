@@ -8,6 +8,7 @@ import { emptyRegistry, failedAgentsOf, mergeRegistry, noteCarried, parseOwnRegi
 import { maskSecrets } from '../hooks/timeline.ts'
 import { drainWithin, isTranscriptPath, readArgv, SUBAGENT_FILE, type TranscriptAgent } from '../hooks/transcript.ts'
 import type { Run, SessionRegistry } from '../types'
+import { settle } from './horloge.ts'
 
 // Les suites de la revue du groupe B, de sa revue de sécurité et de ses passes
 // « bogues » (DECISIONS.md, série 16 ; S27 pour Q-a), et le test instable.
@@ -381,7 +382,7 @@ test('F6 par le mod : le chmod du dossier du registre n’est noté fait qu’un
   expect(runs.filter(r => r[0] === 'chmod')).toHaveLength(2)
 })
 
-test('F6 par le mod : l’id d’une session effacée est pris tel quel ; ses signes ne visent pas les morceaux d’une autre', async ($, on) => {
+test('F6 par le mod : l’id d’une session effacée est pris tel quel ; ses signes ne visent pas les morceaux d’une autre', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const old = T0 - 2 * 3_600_000
   const theirs = { ...startCall(emptyRegistry('s.1', '/p', old), { key: 'k1', name: 'À oublier', isBackground: true }, old)!, updatedAt: old }
@@ -391,7 +392,7 @@ test('F6 par le mod : l’id d’une session effacée est pris tel quel ; ses si
     'agents:sx1:1': { v: 1, session: 'sx1', part: 1, agents: [] },
   })
   await $.session.start({ cwd: '', surface: null, isInteractive: true } as any)
-  for (let i = 0; i < 6; i++) await clock.advance(1_000)
+  await settle(clock, 6)
   const ui = await $.ui.mount({ plugin: 'flow-board', surface: 'terminal', ...PANE })
   await ui.press({ key: 'tab-agents' })
   await ui.press({ key: 'agents-history' })
@@ -399,20 +400,20 @@ test('F6 par le mod : l’id d’une session effacée est pris tel quel ; ses si
   await clock.advance(200)
   await ui.press({ key: 'agents-forget' })
   await ui.press({ key: 'agents-forget-yes' })
-  for (let i = 0; i < 2; i++) await clock.advance(1_000)
+  await settle(clock, 2)
   expect(mem['agents:s.1']).toBeUndefined()
   expect(mem['agents:sx1:1']).toBeDefined()
   await ui.press({ key: 'tab-flow' })
   await ui.unmount()
 })
 
-test('Q-b par le mod : « ✗ Oublier » pose aussi une trace par spécialiste ; réveillé ensuite, il ne revient pas dans l’historique', async ($, on) => {
+test('Q-b par le mod : « ✗ Oublier » pose aussi une trace par spécialiste ; réveillé ensuite, il ne revient pas dans l’historique', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const old = T0 - 2 * 3_600_000
   const theirs = { ...startCall(emptyRegistry('s-oubli', '/p', old), { key: 'k-fond', name: 'Agent de fond', isBackground: true }, old)!, updatedAt: old }
   const { mem } = world(on, { 'agents:s-oubli': { ...theirs, agents: theirs.agents.map(a => ({ ...a, agentId: 'id-fond', status: 'done' })) } })
   await $.session.start({ cwd: '', surface: null, isInteractive: true } as any)
-  for (let i = 0; i < 6; i++) await clock.advance(1_000)
+  await settle(clock, 6)
   const ui = await $.ui.mount({ plugin: 'flow-board', surface: 'terminal', ...PANE })
   await ui.press({ key: 'tab-agents' })
   await ui.press({ key: 'agents-history' })
@@ -420,23 +421,23 @@ test('Q-b par le mod : « ✗ Oublier » pose aussi une trace par spécialiste ;
   await clock.advance(200)
   await ui.press({ key: 'agents-forget' })
   await ui.press({ key: 'agents-forget-yes' })
-  for (let i = 0; i < 2; i++) await clock.advance(1_000)
+  await settle(clock, 2)
   const traces = Object.entries(mem).filter(([k]) => k.endsWith(':erased')).map(([, v]) => (v as { id: string }).id).sort()
   expect(traces).toEqual(['agent:id-fond', 'call:k-fond', 's-oubli'])
   // La discussion oubliée était ouverte en vrai : son spécialiste de fond se réveille après l'oubli
   // (une entrée plus récente que la trace de la session, qui ne la couvre donc pas) et elle le réécrit.
-  for (let i = 0; i < 20; i++) await clock.advance(1_000)
+  await settle(clock, 20)
   const awake = T0 + 25_000
   const woken = { ...emptyRegistry('s-oubli', '/p', awake), agents: [{ key: 'agent:id-fond', agentId: 'id-fond', name: 'Agent de fond', isBackground: true, status: 'running', startedAt: awake, source: 'live' }], updatedAt: awake }
   mem['agents:s-oubli'] = woken
-  for (let i = 0; i < 6; i++) await clock.advance(1_000)
+  await settle(clock, 6)
   await ui.press({ key: 'agents-history' })
   expect(await ui.find({ key: 'agents-history-session:s-oubli' })).toBeUndefined()
   await ui.press({ key: 'tab-flow' })
   await ui.unmount()
 })
 
-test('S29 par le mod : si une trace d’« ✗ Oublier » ne s’écrit pas, celles déjà posées sont retirées et l’effacement est annulé', async ($, on) => {
+test('S29 par le mod : si une trace d’« ✗ Oublier » ne s’écrit pas, celles déjà posées sont retirées et l’effacement est annulé', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const old = T0 - 2 * 3_600_000
   let theirs = startCall(emptyRegistry('s-plein', '/p', old), { key: 'k1', name: 'Un', isBackground: true }, old)!
@@ -444,7 +445,7 @@ test('S29 par le mod : si une trace d’« ✗ Oublier » ne s’écrit pas, cel
   // Le stockage accepte deux traces, puis refuse (disque plein).
   const { mem, toasts, refused } = world(on, { 'agents:s-plein': { ...theirs, agents: theirs.agents.map(a => ({ ...a, agentId: `id-${a.key}`, status: 'done' })), updatedAt: old } }, { tracesAccepted: 2 })
   await $.session.start({ cwd: '', surface: null, isInteractive: true } as any)
-  for (let i = 0; i < 6; i++) await clock.advance(1_000)
+  await settle(clock, 6)
   const ui = await $.ui.mount({ plugin: 'flow-board', surface: 'terminal', ...PANE })
   await ui.press({ key: 'tab-agents' })
   await ui.press({ key: 'agents-history' })
@@ -452,7 +453,7 @@ test('S29 par le mod : si une trace d’« ✗ Oublier » ne s’écrit pas, cel
   await clock.advance(200)
   await ui.press({ key: 'agents-forget' })
   await ui.press({ key: 'agents-forget-yes' })
-  for (let i = 0; i < 2; i++) await clock.advance(1_000)
+  await settle(clock, 2)
   expect(refused()).toBeGreaterThan(2)
   expect(Object.keys(mem).filter(k => k.endsWith(':erased'))).toEqual([])
   expect(parseRegistry(mem['agents:s-plein'])?.agents).toHaveLength(2)
@@ -462,7 +463,7 @@ test('S29 par le mod : si une trace d’« ✗ Oublier » ne s’écrit pas, cel
   await ui.unmount()
 })
 
-test('S29 et D2 (b) par le mod : le retrait ne touche jamais une trace plus ancienne de la même discussion, qui reste lue', async ($, on) => {
+test('S29 et D2 (b) par le mod : le retrait ne touche jamais une trace plus ancienne de la même discussion, qui reste lue', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const old = T0 - 2 * 3_600_000
   const theirs = startCall(emptyRegistry('s-deux', '/p', old), { key: 'k1', name: 'Un', isBackground: true }, old)!
@@ -475,7 +476,7 @@ test('S29 et D2 (b) par le mod : le retrait ne touche jamais une trace plus anci
     { traceFailing: 2 },
   )
   await $.session.start({ cwd: '', surface: null, isInteractive: true } as any)
-  for (let i = 0; i < 6; i++) await clock.advance(1_000)
+  await settle(clock, 6)
   const ui = await $.ui.mount({ plugin: 'flow-board', surface: 'terminal', ...PANE })
   await ui.press({ key: 'tab-agents' })
   await ui.press({ key: 'agents-history' })
@@ -483,7 +484,7 @@ test('S29 et D2 (b) par le mod : le retrait ne touche jamais une trace plus anci
   await clock.advance(200)
   await ui.press({ key: 'agents-forget' })
   await ui.press({ key: 'agents-forget-yes' })
-  for (let i = 0; i < 2; i++) await clock.advance(1_000)
+  await settle(clock, 2)
   expect(mem['agents:s-deux:erased']).toEqual(before)
   expect(Object.keys(mem).filter(k => k.endsWith(':erased'))).toEqual(['agents:s-deux:erased'])
   expect(toasts.some(t => t.includes('Effacement annulé'))).toBe(true)

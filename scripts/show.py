@@ -13,7 +13,7 @@ Le motif est un texte littéral (ni expression régulière, ni joker) : la plage
 ligne qui le contient et compte N lignes de plus (30 sans `+N`), chacune précédée de son numéro et
 d'une tabulation, comme l'outil Read. Les autres lignes qui le contiennent sont citées à la fin. Pour
 lire une plage sans `grep -n` suivi d'un `sed -n` au numéro recopié, ni valeur calculée dans la
-commande, que le garde-fou d'un worktree refuse. Un motif absent : rien n'est affiché, code 1, et le
+commande, que le garde-fou d'un worktree refuse. `-N` est refusé : seul `+N` passe. Un motif absent : rien n'est affiché, code 1, et le
 message donne la ligne la plus proche du motif (son numéro et son texte, borné autour du passage
 proche), pour corriger le motif sans relire le fichier.
 
@@ -575,6 +575,7 @@ def main(argv):
 if __name__ == "__main__":
     try:
         sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     except Exception:
         pass
     sys.exit(main(sys.argv[1:]))

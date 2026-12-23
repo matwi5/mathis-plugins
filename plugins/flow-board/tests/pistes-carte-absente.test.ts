@@ -8,7 +8,7 @@ import { newRun } from '../hooks/model.ts'
 import { emptyWaitlist, keepsPistes, pistesOf, recardPistes, type BoxedOp, type Piste, type Waitlist } from '../hooks/pistes.ts'
 import { pistesBackCardId } from '../hooks/retro-coo.ts'
 import { applyOrphanCards, orphanCardPlans, orphanLinesOf } from '../hooks/pistes-fin.ts'
-import { PANE, PLUGIN, openCoo, seatOf, settle, start, writeBoard, world, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, openCoo, seatOf, seedBoard, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
 import { findAny, pressAny } from './page-coo.ts'
 
 // Une nouvelle carte pour des pistes « validée » dont la carte a disparu. Invariant de la liste d'attente : « Une
@@ -46,7 +46,8 @@ const statement = async ($: any): Promise<string> => JSON.stringify(await $.prom
 
 /** Le COO ouvert ici sur des missions et des pistes ; quelques relevés passent. */
 const cooWith = async ($: any, clock: any, w: World, runs: Run[], pistes: unknown[]) => {
-  writeBoard(w, b => ({ ...b, runs }))
+  if (runs.length > 0) writeBoard(w, b => ({ ...b, runs }))
+  else seedBoard(w)
   putList(w, pistes)
   await start($)
   await openCoo($, clock)
@@ -298,7 +299,7 @@ test('Cartes gardées illisibles, liste ou fichier des missions illisible : rien
 test('liste d’attente illisible : rien n’est écrit par-dessus ; relisible, la nouvelle carte', { timeoutMs: 60000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const w = world(on)
-  writeBoard(w, b => ({ ...b, runs: [] }))
+  seedBoard(w)
   w.files[`flow-board/pistes/${PROJECT}.json`] = '{ pas une liste'
   w.mem['coo-pistes:'] = 'pas une liste'
   await start($)
@@ -316,7 +317,7 @@ test('liste d’attente illisible : rien n’est écrit par-dessus ; relisible, 
 test('hors du siège : rien ; le siège pris, la nouvelle carte', { timeoutMs: 60000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const w = world(on)
-  writeBoard(w, b => ({ ...b, runs: [] }))
+  seedBoard(w)
   putList(w, itsPistes())
   // Décision A1 : les cartes vivent dans la liste des cartes du projet, que le siège pris relit ; elle ne porte pas la
   // carte des pistes (une autre carte seulement).

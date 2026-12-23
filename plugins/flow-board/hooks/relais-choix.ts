@@ -231,7 +231,7 @@ export async function writeDecidedFile($: any, board: Board | null): Promise<str
   }
 }
 
-/** Les comptes rendus du relais déjà cités en entier dans cette discussion (perdu au redémarrage : ils le sont de nouveau). */
+/** Les comptes rendus du relais déjà cités en entier dans cette discussion (vidé à sa fin, `session.end`, /clear compris, et perdu au redémarrage : ils le sont de nouveau). */
 export const seenReports = new Set<string>()
 
 export const relayKey = (runId: string): string => `relay:${runId}`

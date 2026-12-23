@@ -71,6 +71,39 @@ class DecisionsSearchTest(unittest.TestCase):
         self.assertIn("travail/b/DECISIONS.md (1)", out.stdout)
         self.assertIn("« registre » : 1 ligne dans 1 fichier", out.stdout)
 
+    def test_compte_ne_rend_que_le_compte_par_fichier_et_le_total(self):
+        out = self.run_script("--compte", "cartes")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("« cartes » : 5 lignes dans 2 fichiers", out.stdout)
+        self.assertIn("config/personal/DECISIONS.md (1)", out.stdout)
+        self.assertIn("travail/a/DECISIONS.md (4)", out.stdout)
+        self.assertIn("total « cartes » : 5", out.stdout)
+        self.assertNotIn("Où vivent", out.stdout)
+        self.assertNotIn("**Q3**", out.stdout)
+
+    def test_fichier_ne_garde_que_les_fichiers_dont_le_chemin_porte_le_texte(self):
+        out = self.run_script("--fichier", "travail/a/", "cartes")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("« cartes » : 4 lignes dans 1 fichier", out.stdout)
+        self.assertNotIn("config/personal", out.stdout)
+        # Avec --compte, les deux se combinent ; un texte qui ne garde aucun fichier le dit, en code 0.
+        out = self.run_script("--compte", "--fichier", "personal", "cartes")
+        self.assertIn("« cartes » : 1 ligne dans 1 fichier", out.stdout)
+        self.assertNotIn("| 12/10 |", out.stdout)
+        out = self.run_script("--fichier", "introuvable", "cartes")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("aucun fichier de décisions n'a « introuvable » dans son chemin", out.stdout)
+        # Seuls les fichiers que le script liste déjà : un autre fichier du dépôt n'est jamais ouvert.
+        out = self.run_script("--fichier", "autre.md", "cartes")
+        self.assertIn("aucun fichier de décisions n'a « autre.md » dans son chemin", out.stdout)
+
+    def test_fichier_sans_valeur_est_refuse_et_l_aide_nomme_les_options(self):
+        out = self.run_script("cartes", "--fichier")
+        self.assertEqual(out.returncode, 2)
+        aide = self.run_script("--aide").stdout
+        self.assertIn("--compte", aide)
+        self.assertIn("--fichier", aide)
+
     def test_aucun_resultat_sort_en_zero_et_le_dit(self):
         out = self.run_script("introuvable")
         self.assertEqual(out.returncode, 0, out.stderr)

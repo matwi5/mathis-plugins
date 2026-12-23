@@ -5,7 +5,7 @@
 //
 //   node <dossier de flow-board>/scripts/consignes.mjs <fichier de ticket> <base>..<fin> <sortie>
 //        [--chemins <chemin>…] [--choix <fichier des choix>] [--faits <fichier ou id de ticket>…] [--declares <fichier>]
-//        [--relecteur <id du ticket> [--tmp <dossier>]]
+//        [--relecteur <id du ticket> [--tmp <dossier>]] [--zones-securite]
 //   node <dossier de flow-board>/scripts/consignes.mjs --groupe <id du groupe> <base>..<fin> <sortie> <fichier de ticket>…
 //        [--chemins <chemin>…] [--choix <fichier des choix>] [--declares <fichier>] [--tmp <dossier>]
 //   node <dossier de flow-board>/scripts/consignes.mjs --securite <id du groupe> <base>..<lancement> <sortie> <fichier de ticket>…
@@ -63,7 +63,11 @@
 // à chaque fichier de consignes, dans les trois modes, sous le titre « Consignes du projet », après le texte du
 // gabarit et dans un bloc de code clos (fins de ligne ramenées à LF) : aucune de leurs lignes ne remplace ni ne
 // déplace une consigne du gabarit. Absent : le fichier d'avant, à l'octet près ; un lien, un dossier, un fichier
-// illisible ou trop grand fait échouer, sans fichier de consignes ni dossier du relecteur. Sans dépendance hors de Node.
+// illisible ou trop grand fait échouer, sans fichier de consignes ni dossier du relecteur. `--zones-securite`
+// (sans valeur, revue d'un ticket seulement : la revue de sécurité est désactivée pour le projet) écrit la
+// ligne « Zones de sécurité » du gabarit : la liste des zones de la section 1 de `reference/revue-securite.md`
+// de ce même plugin (`securityZones`), lue d'après le dossier du script, jamais d'un argument ; une section 1
+// introuvable, ou sans sa liste, fait échouer sans rien écrire ; sans l'option, la ligne part. Sans dépendance hors de Node.
 
 import { execFileSync } from 'node:child_process'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
@@ -77,7 +81,33 @@ export class ConsignesError extends Error {}
 const TEMPLATE = fileURLToPath(new URL('../reference/consignes-revue.md', import.meta.url))
 /** Le dossier de flow-board, lu du chemin du script : jamais d'un argument. */
 const PLUGIN_DIR = fileURLToPath(new URL('..', import.meta.url))
-const OPTIONS = { '--chemins': 'many', '--faits': 'many', '--choix': 'one', '--declares': 'one', '--relecteur': 'one', '--groupe': 'one', '--securite': 'one', '--tmp': 'one' }
+/** La méthode de la revue de sécurité de ce plugin, dont `--zones-securite` lit la section 1. */
+const SECURITY_METHOD = fileURLToPath(new URL('../reference/revue-securite.md', import.meta.url))
+const OPTIONS = { '--chemins': 'many', '--faits': 'many', '--choix': 'one', '--declares': 'one', '--relecteur': 'one', '--groupe': 'one', '--securite': 'one', '--tmp': 'one', '--zones-securite': 'flag' }
+
+/** Le début de la liste des zones dans la section 1 de la méthode de sécurité, et le début de sa phrase « en dehors ». */
+const ZONES_START = 'une zone de cette liste : '
+const ZONES_OUTSIDE = 'En dehors :'
+
+/**
+ * La liste des zones de la section 1 (« ## 1. … », jusqu'au titre suivant) d'un texte de la méthode de la
+ * revue de sécurité : de « une zone de cette liste : » jusqu'à la fin de la phrase « En dehors : … » (ce
+ * qui n'en fait pas partie), lignes jointes, sans le point final. Une section 1 absente, ou qui ne porte pas
+ * ces deux repères dans cet ordre, lève ConsignesError.
+ */
+export const securityZones = text => {
+  const lines = lf(text).split('\n')
+  const start = lines.findIndex(l => /^## 1\.\s/.test(l))
+  if (start < 0) throw new ConsignesError('section 1 de la méthode de la revue de sécurité (revue-securite.md) introuvable : aucun fichier de consignes n\'est écrit')
+  const after = lines.slice(start + 1)
+  const end = after.findIndex(l => /^#{1,3} /.test(l))
+  const section = (end < 0 ? after : after.slice(0, end)).join(' ').replace(/\s+/g, ' ')
+  const from = section.indexOf(ZONES_START)
+  const outside = from < 0 ? -1 : section.indexOf(ZONES_OUTSIDE, from)
+  if (outside < 0) throw new ConsignesError(`section 1 de la méthode de la revue de sécurité (revue-securite.md) sans sa liste de zones (« ${ZONES_START.trim()} » puis « ${ZONES_OUTSIDE} ») : aucun fichier de consignes n'est écrit`)
+  const stop = section.indexOf('. ', outside)
+  return section.slice(from + ZONES_START.length, stop < 0 ? undefined : stop).trim().replace(/\.$/, '')
+}
 
 /** Une révision git d'une plage : lettres, chiffres et `_ / . ^ ~ -`, sans « - » en tête ni « .. ». */
 const SAFE_REV = /^[A-Za-z0-9_][A-Za-z0-9_/.^~-]{0,199}$/
@@ -341,6 +371,8 @@ export const render = (template, data) => {
       if (mode === 'ticket' && data.skill) keep(line, { '`<SKILL.md de mattpocock-skills:code-review>`': skillText(data.skill) })
     } else if (item.startsWith('Passe « bogues »')) {
       if (mode === 'ticket' && ticket.invariant) keep(line, { '« <invariant> »': quoted(ticket.invariant) })
+    } else if (item.startsWith('Zones de sécurité')) {
+      if (mode === 'ticket' && data.zones) keep(line, { '<zones>': data.zones })
     } else if (item.startsWith('Relecture du fond et de la forme')) {
       if (mode === 'ticket' && ticket.reader) keep(line, { "<la ligne « Lecteur » du ticket, ou celui que la session a nommé>": ticket.reader })
     } else if (item.startsWith('Réservé au porteur')) {
@@ -365,7 +397,7 @@ const USAGE = 'consignes.mjs <fichier de ticket> <base>..<fin> <sortie> [options
 /** Les arguments : les positionnels (trois pour un ticket ; la plage, la sortie puis les tickets pour un groupe), et les options. */
 const parse = argv => {
   const positional = []
-  const options = { '--chemins': [], '--faits': [], '--choix': null, '--declares': null, '--relecteur': null, '--groupe': null, '--securite': null, '--tmp': null }
+  const options = { '--chemins': [], '--faits': [], '--choix': null, '--declares': null, '--relecteur': null, '--groupe': null, '--securite': null, '--tmp': null, '--zones-securite': false }
   let current = null
   let tmpSeen = false
   for (const arg of argv) {
@@ -373,6 +405,13 @@ const parse = argv => {
       if (!(arg in OPTIONS)) throw new ConsignesError(`option inconnue : ${arg}`)
       // `--tmp` nomme le dossier où créer celui du relecteur : jamais deux, jamais sans valeur.
       if (current === '--tmp') throw new ConsignesError(`--tmp attend un dossier ; ${USAGE}`)
+      // Une option sans valeur : elle ne prend pas l'argument qui la suit.
+      if (OPTIONS[arg] === 'flag') {
+        if (current !== null && OPTIONS[current] === 'one') throw new ConsignesError(`${current} attend une valeur ; ${USAGE}`)
+        options[arg] = true
+        current = null
+        continue
+      }
       if (arg === '--tmp') {
         if (tmpSeen) throw new ConsignesError('--tmp donné deux fois : un seul dossier')
         tmpSeen = true
@@ -605,6 +644,7 @@ export const writeConsignes = (argv, cwd = process.cwd()) => {
     for (const option of ['--faits', '--relecteur']) {
       if (options[option] !== null && options[option].length !== 0) throw new ConsignesError(`${option} ne vaut que pour la revue d'un ticket : la revue d'un groupe relit tous ses tickets, et son dossier du relecteur vient de l'id du groupe`)
     }
+    if (options['--zones-securite']) throw new ConsignesError("--zones-securite ne vaut que pour la revue d'un ticket : ses zones vont dans les consignes de sa passe « bogues »")
   }
   const top = gitOut(cwd, ['rev-parse', '--show-toplevel']) || cwd
   // Un chemin absolu n'est accepté que sous la racine du dépôt : --chemins le reçoit relatif (il entre dans
@@ -647,7 +687,9 @@ export const writeConsignes = (argv, cwd = process.cwd()) => {
   const template = readFileSync(TEMPLATE, 'utf8')
   // Le SKILL.md de code-review, pour l'axe Standards du relecteur d'un ticket : résolu à chaque écriture, jamais gardé.
   const skill = mode === 'ticket' ? codeReviewSkill(PLUGIN_DIR, seenPluginDir()) : null
-  const data = { mode, group, ticket: tickets[0], tickets, range, paths: options['--chemins'], choix: options['--choix'], declared, done, decisions, standards, skill }
+  // Les zones de la méthode de sécurité de ce plugin, lues avant toute écriture : une section 1 introuvable ne laisse rien.
+  const zones = options['--zones-securite'] ? securityZones(readFile(cwd, SECURITY_METHOD, 'méthode de la revue de sécurité (revue-securite.md)')) : null
+  const data = { mode, group, ticket: tickets[0], tickets, range, paths: options['--chemins'], choix: options['--choix'], declared, done, decisions, standards, skill, zones }
   render(template, data)
   // Lues avant de créer le dossier du relecteur et d'écrire : un refus ne laisse rien. Le clone principal
   // d'abord, comme le fichier de décisions (la branche relue ne fournit pas elle-même le texte joint aux
@@ -677,7 +719,7 @@ export const writeConsignes = (argv, cwd = process.cwd()) => {
 const HELP = [
   '  node <dossier de flow-board>/scripts/consignes.mjs <fichier de ticket> <base>..<fin> <sortie>',
   '       [--chemins <chemin>…] [--choix <fichier des choix>] [--faits <fichier ou id de ticket>…] [--declares <fichier>]',
-  '       [--relecteur <id du ticket> [--tmp <dossier>]]',
+  '       [--relecteur <id du ticket> [--tmp <dossier>]] [--zones-securite]',
   '  node <dossier de flow-board>/scripts/consignes.mjs --groupe <id du groupe> <base>..<fin> <sortie> <fichier de ticket>…',
   '       [--chemins <chemin>…] [--choix <fichier des choix>] [--declares <fichier>] [--tmp <dossier>]',
   '  node <dossier de flow-board>/scripts/consignes.mjs --securite <id du groupe> <base>..<lancement> <sortie> <fichier de ticket>…',

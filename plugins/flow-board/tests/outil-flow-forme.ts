@@ -891,6 +891,9 @@ export const TOOL_SHAPE: unknown = {
           "id": {
             "type": "string"
           },
+          "design": {
+            "type": "boolean"
+          },
           "judgment": {
             "type": "boolean"
           },

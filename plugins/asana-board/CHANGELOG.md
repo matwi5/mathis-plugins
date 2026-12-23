@@ -4,6 +4,13 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.13.1 — 2026-12-23
+
+### Documentation
+- **Écritures Asana permises durablement** : la règle, les étapes du skill `suivi-asana` et le README disent la deuxième exception à l'accord avant écriture, celle que l'utilisateur a donnée une fois pour toutes.
+
+---
+
 ## 0.13.0 — 2026-11-24
 
 ### Ajouté

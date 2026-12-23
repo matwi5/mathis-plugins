@@ -35,10 +35,12 @@ transcripts. Le script le fait, en lecture seule :
 4. il sort une ligne par événement, triée par date : les lignes du journal de la mission et, entrelacés,
    les événements de ses discussions, chacun avec le début de l'id de sa discussion ; les dates sont en
    UTC, et la dernière ligne de l'en-tête (juste avant la ligne vide, avec chaque option) le dit ;
-5. un journal au plafond (`LOG_CAP` entrées ou plus, lisibles ou non : le mod n'en garde que les plus
-   récentes) le dit en tête, après la ligne « Mission … » : la date de la plus ancienne entrée gardée (ce
-   qui précède est perdu ; avec des entrées sans date lisible, celle de la plus ancienne entrée datée, et
-   leur nombre), le début de la mission (le `startedAt` de sa première phase) et le premier
+5. un journal au plafond (`LOG_CAP` entrées ordinaires ou plus, lisibles ou non : le mod n'en garde que les
+   plus récentes, et à part les derniers arrêts du mode auto, « Mode auto éteint », qui peuvent être bien plus
+   anciens et ne comptent pas ici ; ou 80 lignes en tout quand le journal commence après la mission : une version
+   d'avant du mod les comptait) le dit en tête, après la ligne « Mission … » : la date de la plus ancienne
+   entrée ordinaire gardée (ce qui précède est perdu, sauf ces arrêts ; avec des entrées sans date lisible,
+   celle de la plus ancienne entrée datée, et leur nombre), le début de la mission (le `startedAt` de sa première phase) et le premier
    démarrage des discussions lues, qui n'est pas celui de la mission ; sous le plafond, rien.
 
 Avec `--modeles`, il sort à la place du journal, pour les mêmes discussions (étapes 1 et 2), qui a tourné sur
@@ -84,8 +86,10 @@ LATEST = datetime(2100, 1, 1, tzinfo=timezone.utc).timestamp() * 1000
 ROLES = (("owner", "titulaire"), ("bornIn", "née dans"))
 SHORT = 8
 # Le plafond du journal d'une mission : `LIMITS.log` de plugins/flow-board/hooks/basics.ts (le mod y garde les
-# entrées les plus récentes). Un test compare les deux valeurs.
+# entrées ordinaires les plus récentes, et à part les derniers arrêts du mode auto). Un test compare les deux valeurs.
 LOG_CAP = 80
+# Le début du texte d'un arrêt du mode auto, gardé hors du plafond (`isAutoOffEntry` de basics.ts, avec son glyphe).
+AUTO_OFF_HEAD = "Mode auto éteint : "
 # La dernière ligne de l'en-tête : les dates sorties (`shown`) sont en UTC, jamais à l'heure locale.
 UTC_LINE = "heures en UTC (temps universel, pas l'heure locale)"
 
@@ -392,23 +396,51 @@ def transcripts(base, session):
     return found
 
 
-def capped(run, events, count):
-    """Les lignes d'en-tête d'un journal au plafond (`count` entrées, lisibles ou non) : la plus ancienne
-    entrée datée gardée (et le nombre d'entrées sans date lisible, qui peuvent être plus anciennes), le début
-    de la mission (le `startedAt` de sa première phase) et le premier démarrage des discussions lues, pour
-    qu'une lecture sache que le début du journal manque."""
-    kept = [e[0] for e in events if e[1] is None]
-    undated = count - len(kept)
+def is_auto_off(item):
+    """Un arrêt du mode auto écrit par le mod, qu'il garde hors du plafond des entrées ordinaires."""
+    return (isinstance(item, dict) and as_ms(item.get("at")) is not None and item.get("glyph") == "⚡"
+            and isinstance(item.get("text"), str) and item["text"].startswith(AUTO_OFF_HEAD))
+
+
+def is_capped(run, log):
+    """Le début du journal manque : 80 entrées ordinaires ou plus, ou 80 lignes arrêts du mode auto compris quand le
+    journal commence plus d'une minute après la mission (une version d'avant du mod coupait à 80 en tout) ; dans le
+    doute (début de la mission ou entrées sans date lisible), il est dit au plafond."""
+    ordinary = [item for item in log if not is_auto_off(item)]
+    if len(ordinary) >= LOG_CAP or len(log) < LOG_CAP:
+        return len(ordinary) >= LOG_CAP
+    dates = [as_ms(item.get("at")) if isinstance(item, dict) else None for item in ordinary]
+    started = started_at(run)
+    return started is None or None in dates or min(dates, default=started + 60_001) > started + 60_000
+
+
+def started_at(run):
+    """Le début de la mission, le `startedAt` de sa première phase ; None s'il manque ou ne se lit pas."""
+    phases = run.get("phases")
+    first = phases[0] if isinstance(phases, list) and phases and isinstance(phases[0], dict) else {}
+    return as_ms(first.get("startedAt"))
+
+
+def capped(run, events, log):
+    """Les lignes d'en-tête d'un journal au plafond (`log`, ses entrées, lisibles ou non) : la plus ancienne
+    entrée ordinaire datée gardée (et le nombre d'entrées sans date lisible, qui peuvent être plus anciennes ;
+    et celui des arrêts du mode auto plus anciens, gardés à part), le début de la mission (le `startedAt` de sa
+    première phase) et le premier démarrage des discussions lues, pour qu'une lecture sache que le début du
+    journal manque."""
+    ordinary = [item for item in log if not is_auto_off(item)]
+    dates = [as_ms(item.get("at")) if isinstance(item, dict) else None for item in ordinary]
+    kept = [ms for ms in dates if ms is not None]
+    undated = len(ordinary) - len(kept)
+    older = sum(1 for item in log if is_auto_off(item) and kept and as_ms(item["at"]) < min(kept))
     if not kept:
         oldest = "aucune entrée gardée n'a de date lisible"
     elif undated:
         oldest = f"la plus ancienne entrée datée gardée date du {shown(min(kept))} ({undated} sans date lisible)"
     else:
         oldest = f"la plus ancienne gardée date du {shown(min(kept))}"
-    lines = [f"journal au plafond ({LOG_CAP} entrées) : {oldest} ; ce qui précède est perdu"]
-    phases = run.get("phases")
-    first = phases[0] if isinstance(phases, list) and phases and isinstance(phases[0], dict) else {}
-    started = as_ms(first.get("startedAt"))
+    lines = [f"journal au plafond ({LOG_CAP} entrées) : {oldest} ; ce qui précède est perdu"
+             + (f", sauf {older} arrêt{'s' if older > 1 else ''} du mode auto" if older else "")]
+    started = started_at(run)
     lines.append(f"mission commencée le {shown(started)} (début de sa première phase)" if started is not None
                  else "début de la mission inconnu (date de sa première phase absente ou illisible)")
     starts = sorted((e for e in events if e[1] is not None and e[2] == "démarrage"), key=lambda e: e[0])
@@ -466,8 +498,8 @@ def journal(wanted, base=None, models=False, relances=False):
                            else transcript_events(transcript, session, relances=relances))
             except OSError as err:
                 lines.append(f"{label} : transcript illisible ({err})")
-    if isinstance(log, list) and len(log) >= LOG_CAP and not detail:
-        lines[1:1] = capped(run, events, len(log))
+    if isinstance(log, list) and not detail and is_capped(run, log):
+        lines[1:1] = capped(run, events, log)
     lines += [UTC_LINE, ""]
     if relances and not events:
         lines.append("aucune reprise dans les transcripts lus")

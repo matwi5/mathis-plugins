@@ -6,7 +6,7 @@ import { newRun } from '../hooks/model.ts'
 import { pistesCardFolder } from '../hooks/launch.ts'
 import { applyAdvice, parseAdviceOp, type AdviceAsk, type AdviceChange } from '../hooks/pistes-avis.ts'
 import { COO_AUTHOR, PISTE_COMMENTS_MAX, emptyWaitlist, keepsPistes, pistesOf, type Piste, type Waitlist } from '../hooks/pistes.ts'
-import { PANE, PLUGIN, TOOL, openCoo, seatOf, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seatOf, seedBoard, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
 import { findAny, pressAny } from './page-coo.ts'
 
 // Les deux opérations de l'avis du COO, `avis-keep` et `avis-drop`, et la demande d'avis gardée en mémoire au clic
@@ -171,7 +171,7 @@ const endTurn = ($: any) => $.turn.complete({ answer: 'Fait.', durationMs: 10, i
 const cooOn = async ($: any, on: any, now: number, list: unknown[]) => {
   const clock = mock.clock(on, { now })
   const w = world(on)
-  writeBoard(w, b => b)
+  seedBoard(w)
   putList(w, list)
   await start($)
   await openCoo($, clock)

@@ -33,13 +33,13 @@ const checkText = (skill: string): string =>
   ' When it does but that commit was made or reached the main branch before its deposit, or its date is a doubt, or no commit is clearly found (or there is no git), it is a partial overlap, never already fixed: ask the user; in auto mode, keep the piste in its ticket, the overlap and the commit noted in the ticket. A piste you cannot check: say it « not checked » and keep it in its ticket. Every piste dropped: say so and write no ticket.'
 /**
  * Pour une mission de pistes, la ligne « A write to CLAUDE.md … a gesture of the manager » de la consigne du découpage
- * ne vaut pas (règle « Pistes d'une rétro ») : deux managers avaient écrit un fichier de gestes du manager à défaire.
+ * ne vaut pas (règle « Pistes d'une rétro » de reference/regles-mission.md) : deux managers avaient écrit un fichier de gestes du manager à défaire.
  */
 const CLAUDE_MD_BY_WORKER =
-  '\nFor this mission, the line of the breakdown instructions on CLAUDE.md (« A write to CLAUDE.md never goes into the done criteria of a group ticket … a gesture of the manager ») does not hold: a piste ticket that changes CLAUDE.md or a common rule (config/rules) has it written by its worker, who quotes in its report each sentence added or removed, and the user rereads it before the merge; write no list of manager gestures for it.'
+  '\nFor this mission, the line of the breakdown instructions on CLAUDE.md (« A write to CLAUDE.md never goes into the done criteria of a group ticket … a gesture of the manager ») does not hold: a piste ticket that changes CLAUDE.md, a common rule (config/rules) or the mission rules of flow-board (its reference/regles-mission.md) has it written by its worker, who quotes in its report each sentence added or removed, and the user rereads it before the merge; write no list of manager gestures for it.'
 
 /**
- * Lancée en auto : la relecture d'un fichier chargé partout se fait avant la fusion, ou après elle et avant la livraison quand
+ * Lancée en auto : la relecture d'un fichier chargé partout ou des règles d'une mission se fait avant la fusion, ou après elle et avant la livraison quand
  * la case d'autonomie « Relecture après la fusion » est cochée (le brief, écrit au lancement, renvoie à l'état que donnent
  * la consigne du mode auto et la réponse de l'outil `flow`). Hors auto, la phrase d'avant, mot pour mot.
  */

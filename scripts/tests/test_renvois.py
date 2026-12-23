@@ -249,6 +249,211 @@ class RenvoisTest(Depot):
         self.assertIn("sur 1 relu(s)", out)
 
 
+TS = "\n".join(["// en-tête", "", "export function lire() {", "  return 1;", "}", "", "", "", "", "",
+                "export function ecrire() {", "  return 2;", "}"]) + "\n"
+
+
+class NomNuTest(Depot):
+    """Un renvoi écrit avec le seul nom du fichier (« model.ts:3 ») : résolu vers l'unique chemin suivi qui
+    porte ce nom, sinon « chemin incomplet », code 1. Le dépôt porte les noms d'un vrai dépôt : deux
+    `index.ts` dans deux dossiers, un `model.ts` seul, un `CLAUDE.md` à la racine."""
+
+    def setUp(self):
+        super().setUp()
+        for path in ("plugins/a/hooks/model.ts", "plugins/a/index.ts", "plugins/b/index.ts", "CLAUDE.md"):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(TS, encoding="utf-8")
+            git(self.repo, "add", path)
+
+    def test_un_seul_chemin_suivi_porte_ce_nom_le_renvoi_est_relu_contre_lui(self):
+        code, out = self.run_on("La fonction `lire` (`model.ts:3`).\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 renvoi(s) faux, 0 refusé(s) non lu(s), sur 1 relu(s)", out)
+        self.assertIn("ticket.md:1 : `model.ts:3` : nom nu résolu en plugins/a/hooks/model.ts", out)
+        code, out = self.run_on("La fonction `ecrire` (`model.ts:3`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("ticket.md:1 : `model.ts:3` : décalé : ecrire est ligne 11 (nom nu résolu en "
+                      "plugins/a/hooks/model.ts)", out)
+
+    def test_plusieurs_chemins_suivis_portent_ce_nom_chemin_incomplet_sans_rien_ouvrir(self):
+        with mock.patch.object(renvois, "read_cited", wraps=renvois.read_cited) as read:
+            code, out = self.run_on("La fonction `lire` (`index.ts:3`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("ticket.md:1 : `index.ts:3` : chemin incomplet : 2 fichiers suivis portent ce nom "
+                      "(plugins/a/index.ts, plugins/b/index.ts)", out)
+        self.assertIn("1 renvoi(s) faux, 0 refusé(s) non lu(s), sur 1 relu(s)", out)
+        self.assertEqual(read.call_args_list, [], "aucun candidat n'est ouvert")
+
+    def test_aucun_chemin_suivi_ne_porte_ce_nom_chemin_incomplet(self):
+        with mock.patch.object(renvois, "read_cited", wraps=renvois.read_cited) as read:
+            code, out = self.run_on("La fonction `lire` (`absent.ts:3`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("ticket.md:1 : `absent.ts:3` : chemin incomplet : aucun fichier suivi ne porte ce nom", out)
+        self.assertEqual(read.call_args_list, [])
+
+    def test_un_nom_nu_qui_est_lui_meme_suivi_se_relit_comme_aujourd_hui(self):
+        code, out = self.run_on("La fonction `lire` (`CLAUDE.md:3`).\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 renvoi(s) faux, 0 refusé(s) non lu(s), sur 1 relu(s)", out)
+        self.assertNotIn("nom nu résolu", out)
+
+    def test_les_refus_d_aujourd_hui_restent(self):
+        # Un fichier de secrets de la racine, ignoré par git : vu sans être ouvert, refusé comme aujourd'hui.
+        (self.repo / ".env").write_text("SECRET=x\n", encoding="utf-8")
+        cases = {
+            "src/libre.py:3": "non suivi par git",
+            "plugins/model.ts:3": "non suivi par git",
+            f"{self.repo}/plugins/a/index.ts:3": "chemin absolu",
+            "../dehors.py:1": "segment « .. »",
+            ".env:1": "non suivi par git",
+            # Un hôte et son port, sans schéma : pas un nom de fichier, refusé comme avant.
+            "proxy.local:3128": "non suivi par git",
+            "example.com:8080": "non suivi par git",
+        }
+        for ref, reason in cases.items():
+            with self.subTest(ref=ref):
+                self.assert_refused(ref, reason)
+
+    def test_git_ls_files_en_echec_rien_n_est_relu(self):
+        echec = subprocess.CompletedProcess(["git"], 128, "", "fatal: not a git repository")
+        with mock.patch.object(renvois.subprocess, "run", return_value=echec):
+            code, out = self.run_on("La fonction `lire` (`model.ts:3`).\n")
+        self.assertEqual(code, 2, out)
+        self.assertIn("ÉCHEC : git ls-files", out)
+        self.assertNotIn("nom nu", out)
+
+    def test_noms_et_recherches_cites_gardent_leur_refus_d_un_nom_nu(self):
+        # La résolution ne vaut que pour les renvois `chemin:ligne` : une paire « `nom` (`fichier`) » et une
+        # recherche citée sur un nom nu restent refusées, non lues, même après un renvoi résolu du même nom.
+        code, out = self.run_on("La fonction `lire` (`model.ts:3`). La paire `lire` (`model.ts`).\n\n"
+                                "Recherche : `grep -c \"lire\" model.ts` — 1\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 nom(s) absent(s), 1 non lu(s), sur 1 relu(s)", out)
+        self.assertIn("1 non relue(s)", out)
+
+    def test_fix_ne_reecrit_rien_d_un_nom_nu(self):
+        # Ni le chemin ni le numéro d'un renvoi résolu : le fichier n'est choisi que par son nom ; un
+        # « chemin incomplet » sort « laissé ». Le même renvoi au chemin entier se corrige comme avant.
+        text = ("La fonction `ecrire` (`model.ts:3`).\n\nLa fonction `lire` (`index.ts:3`).\n\n"
+                "La fonction `ecrire` (`plugins/a/hooks/model.ts:3`).\n")
+        (self.repo / "ticket.md").write_text(text, encoding="utf-8")
+        git(self.repo, "add", "ticket.md")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = renvois.main(["--fix", str(self.repo / "ticket.md")], root=self.repo)
+        out = out.getvalue()
+        self.assertEqual((self.repo / "ticket.md").read_text(encoding="utf-8"),
+                         "La fonction `ecrire` (`model.ts:3`).\n\nLa fonction `lire` (`index.ts:3`).\n\n"
+                         "La fonction `ecrire` (`plugins/a/hooks/model.ts:11`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("laissé : ", out)
+        self.assertIn("(nom nu résolu en plugins/a/hooks/model.ts) (nom nu : écris le chemin entier, puis relance)",
+                      out)
+        self.assertIn("laissé : " + str(self.repo / "ticket.md") + ":3 : `index.ts:3` : chemin incomplet", out)
+        self.assertIn("nom nu résolu en plugins/a/hooks/model.ts ; écris le chemin entier", out)
+        self.assertIn("1 renvoi(s) corrigé(s), 2 laissé(s)", out)
+
+    def test_le_cache_partage_ne_mele_pas_noms_et_renvois_dans_les_deux_ordres(self):
+        # Deux fichiers nommés : une paire « `nom` (`model.ts`) » dans l'un, un renvoi `model.ts:3` dans
+        # l'autre, dans les deux ordres : le renvoi est toujours résolu, la paire toujours refusée.
+        first, second = Path(self.dir.name) / "un.md", Path(self.dir.name) / "deux.md"
+        first.write_text("La paire `lire` (`model.ts`).\n", encoding="utf-8")
+        second.write_text("La fonction `lire` (`model.ts:3`).\n", encoding="utf-8")
+        for order in ([first, second], [second, first]):
+            with self.subTest(order=[p.name for p in order]):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = renvois.main([str(p) for p in order], root=self.repo)
+                self.assertEqual(code, 0, out.getvalue())
+                self.assertIn("0 renvoi(s) faux, 0 refusé(s) non lu(s), sur 1 relu(s)", out.getvalue())
+                self.assertIn("0 nom(s) absent(s), 1 non lu(s), sur 1 relu(s)", out.getvalue())
+
+    def test_six_candidats_cinq_nommes_et_un_autre(self):
+        for letter in "cdef":
+            path = f"plugins/{letter}/index.ts"
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(TS, encoding="utf-8")
+            git(self.repo, "add", path)
+        code, out = self.run_on("La fonction `lire` (`index.ts:3`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("6 fichiers suivis portent ce nom (plugins/a/index.ts, plugins/b/index.ts, plugins/c/index.ts, "
+                      "plugins/d/index.ts, plugins/e/index.ts et 1 autre(s))", out)
+
+    def test_un_nom_nu_refuse_pour_une_autre_raison_reste_refuse(self):
+        self.assert_refused("~model.ts:3", "chemin absolu")
+
+    def test_la_casse_du_nom_de_la_racine_compte(self):
+        # `claude.md` n'est pas `CLAUDE.md` : comparé en chaîne exacte, quelle que soit la casse du disque.
+        code, out = self.run_on("La fonction `lire` (`claude.md:3`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("chemin incomplet : aucun fichier suivi ne porte ce nom", out)
+
+
+LONG_PY = "\n".join(["# Lit le ticket.", "def longue():", "    a = 1"] + [f"    b{i} = {i}" for i in range(12)]
+                    + ["    return a"] + [""] * 6 + ["def appelle():", "    return longue()", "", "",
+                       "def double():", "    pass", "", "", "def double():", "    pass"]) + "\n"
+LONG_TS = "\n".join(["// Lit le ticket.", "export function longue(): number {", "  const a = 1;"]
+                    + [f"  const b{i} = {i};" for i in range(12)]
+                    + ["  return a;", "}"] + [""] * 6 + ["export function appelle(): number {", "  return longue();", "}"]) + "\n"
+
+
+class CorpsTest(Depot):
+    """Un renvoi dont la plage tombe dans le corps de la déclaration nommée (de sa première à sa dernière
+    ligne) est juste, même loin de la ligne de son mot-clé. `longue` va des lignes 1 à 16 (`.py`) ou 17
+    (`.ts`), mot-clé ligne 2, et `appelle`, qui l'appelle, des lignes 23 à 24 (`.py`) ; `double` est déclarée
+    deux fois."""
+
+    def setUp(self):
+        super().setUp()
+        for path, text in (("src/long.py", LONG_PY), ("src/long.ts", LONG_TS)):
+            (self.repo / path).write_text(text, encoding="utf-8")
+            git(self.repo, "add", path)
+
+    def test_une_plage_dans_le_corps_est_juste(self):
+        for path in ("src/long.py", "src/long.ts"):
+            with self.subTest(path=path):
+                code, out = self.run_on(f"La fonction `longue` (`{path}:12-14`).\n")
+                self.assertEqual(code, 0, out)
+                self.assertIn("0 renvoi(s) faux, 0 refusé(s) non lu(s), sur 1 relu(s)", out)
+
+    def test_une_plage_qui_deborde_de_la_declaration_reste_decalee(self):
+        for path in ("src/long.py", "src/long.ts"):
+            with self.subTest(path=path):
+                code, out = self.run_on(f"La fonction `longue` (`{path}:12-18`).\n")
+                self.assertEqual(code, 1, out)
+                self.assertIn("décalé : longue est ligne", out)
+
+    def test_un_nom_seulement_appele_dans_le_corps_d_une_autre_reste_decale(self):
+        # `outil` n'est qu'appelé, ligne 10, dans le corps de `longue` : une plage de ce corps loin de l'appel
+        # reste décalée.
+        (self.repo / "src/long.py").write_text(LONG_PY.replace("    b6 = 6", "    b6 = outil()"), encoding="utf-8")
+        code, out = self.run_on("L'appel `outil` (`src/long.py:14-15`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("décalé : outil est ligne 10", out)
+        # `appelle` est déclarée lignes 23-24 : une plage du corps de `longue` n'est pas la sienne.
+        code, out = self.run_on("La fonction `appelle` (`src/long.py:12`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("décalé : appelle est ligne 23", out)
+
+    def test_deux_declarations_du_meme_nom_gardent_la_regle_des_trois_lignes(self):
+        text = LONG_PY.replace("def double():\n    pass\n", "def double():\n" + "    x = 1\n" * 8 + "    pass\n", 1)
+        (self.repo / "src/long.py").write_text(text, encoding="utf-8")
+        code, out = self.run_on("La fonction `double` (`src/long.py:33-34`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("décalé : double est ligne", out)
+
+    def test_un_nom_qualifie_garde_la_regle_des_trois_lignes(self):
+        code, out = self.run_on("Le membre `Mod.longue` (`src/long.py:12-14`).\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("décalé : longue est ligne", out)
+
+    def test_les_declarations_ne_se_lisent_que_pour_un_renvoi_decale(self):
+        with mock.patch.object(renvois, "declarations_of", wraps=renvois.declarations_of) as read:
+            code, out = self.run_on("La fonction `longue` (`src/long.py:2`).\n")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read.call_args_list, [])
+
+
 DECISIONS = """# Décisions — essai
 
 ## Décisions en vigueur
@@ -723,7 +928,7 @@ class FixTest(Depot):
         code, out = self.fix(None, raw=raw)
         self.assertEqual(code, 0, out)
         self.assertEqual(self.named.read_bytes(), raw.replace(b"code.py:3`", b"code.py:11`"))
-        self.assertIn("corrigé : travail/", out.replace(str(self.repo) + "/", ""))
+        self.assertIn("corrigé : travail/", out.replace(str(self.repo) + os.sep, "").replace(os.sep, "/"))
         self.assertIn("décalé : second est ligne 11 → 11", out)
         self.assertIn("0 renvoi(s) faux", out)
         self.assertIn("1 renvoi(s) corrigé(s), 0 laissé(s), 0 fichier(s) non écrit(s)", out)
@@ -812,6 +1017,7 @@ class FixTest(Depot):
         self.assertIn("(retour chariot seul en fin de ligne)", out)
         self.assertEqual(self.named.read_bytes(), raw)
 
+    @unittest.skipIf(os.name == "nt", "droits POSIX : Windows n'en garde que la lecture seule")
     def test_les_droits_du_fichier_reecrit_sont_gardes(self):
         self.named.write_text("x", encoding="utf-8")
         os.chmod(self.named, 0o640)
@@ -827,7 +1033,7 @@ class FixTest(Depot):
         self.named.write_text("La fonction `second` (`src/code.py:3`).\n", encoding="utf-8")
         git(self.repo, "add", "travail/t.md")
         res = subprocess.run([sys.executable, "-I", "scripts/renvois.py", "--fix", "travail/t.md"], cwd=self.repo,
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(self.named.read_text(encoding="utf-8"), "La fonction `second` (`src/code.py:11`).\n")
 

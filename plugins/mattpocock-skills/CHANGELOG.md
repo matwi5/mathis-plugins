@@ -4,6 +4,20 @@ Les versions suivent celles de l'amont ([mattpocock/skills](https://github.com/m
 
 ---
 
+## 1.3.1-mathis.17 — 2026-12-23
+
+### Ajouté
+- **`to-tickets`** : les faits vérifiés se demandent à des explorateurs en lecture seule, un par domaine ; la série de décisions s'écrit avant les tickets ; une partie de document citée par un critère est d'abord retrouvée ; chaque ticket dit sa ligne « Design ».
+- **`triage`** : une ligne « corrige » en zone sensible porte la recherche de son objet dans les fichiers de décisions, sans jamais mettre un mot de l'entrée dans une commande.
+- **`domain-modeling`** : un rôle nouveau est nommé dès le cadrage, face aux noms voisins du glossaire.
+
+### Modifié
+- **`grilling`** : une question qui contredit une décision déjà prise la cite et demande sa propre réponse ; une information que seul l'utilisateur détient est une question numérotée.
+- **`wizard`** : il part de `.env.example` et demande le nom des variables quand un fichier `.env` ne se lit pas.
+- **Invariant confronté** : la recherche des exceptions lit aussi les règles d'une mission.
+
+---
+
 ## 1.3.1-mathis.16 — 2026-12-21
 
 ### Ajouté

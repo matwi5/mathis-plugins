@@ -324,6 +324,19 @@ test('réveil refusé, référence du manager relue : la ligne de cette référe
   expect(text).toContain(`send with SendMessage, to the row of ListAgents whose [ref] is [bb12cd], as that row's "<name> [ref]" exactly as listed; if no row of ListAgents carries that [ref] (its discussion restarted under another), to the session of ListAgents titled « Mission B » (never a session whose title starts with it followed by « · » or « > »), exactly this text and nothing else: « ${WAKE_TEXT} ». If no session matches either way, or the send is refused, tell the user the mission waits until its discussion is opened.`)
 })
 
+test('réveil refusé, la mission a noté son numéro : la consigne cite les deux titres que sa discussion peut porter', { timeoutMs: 20000 }, async ($, on) => {
+  const now = 201_500_000
+  const clock = mock.clock(on, { now })
+  const w = world(on)
+  w.deliver.ok = false
+  const run = { ...missionOfB(now - 1000), title: 'Mission B', shortNumber: { n: 51, at: now - 500 } }
+  writeBoard(w, b => ({ ...b, runs: [run] }))
+  await start($)
+  await openCoo($, clock)
+  const text = String(((await $.tool.call({ tool: TOOL, coordinate: { close: [{ mission: run.id }] } } as any)) as any).result)
+  expect(text).toContain(`send with SendMessage, to the session of ListAgents titled « M51 Mission B », or, if there is none, the one titled « Mission B » (never a session whose title starts with either of them followed by « · » or « > »), exactly this text and nothing else: « ${WAKE_TEXT} »`)
+})
+
 test('« clore » une mission en pause : close tout de suite par le mod du COO, sans archivage ni marque de livraison, sans entrée ni réveil', { timeoutMs: 20000 }, async ($, on) => {
   const now = 202_000_000
   const clock = mock.clock(on, { now })
@@ -369,7 +382,11 @@ test('le siège repris ailleurs pendant l’écriture : rien ne s’écrit', { t
   await start($)
   await openCoo($, clock)
   // La reprise tombe au moment où le mod relit le fichier de coordination, entre ses deux relectures du siège.
-  w.probe.onCoordRead = () => writeBoard(w, b => ({ ...b, coo: seatOf('session-C', now + 30_000) }))
+  // Une seule fois : répété, le même changement ferait lever writeBoard dans le faux moteur, que le mod lirait comme une lecture ratée.
+  w.probe.onCoordRead = () => {
+    w.probe.onCoordRead = undefined
+    writeBoard(w, b => ({ ...b, coo: seatOf('session-C', now + 30_000) }))
+  }
   const text = String(((await $.tool.call({ tool: TOOL, coordinate: { close: [{ mission: run.id }] } } as any)) as any).result)
   expect(text).toMatch(/does not hold the COO seat/)
   expect(w.coord.writes).toEqual([])

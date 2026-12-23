@@ -22,9 +22,9 @@ declare module "claude-code" {
   interface PluginState {
     "session-tools": {
       lastRequestAt: LastRequestAt;
-      // Vrai pendant qu'Opus réécrit le brouillon (bouton « Réécrire »).
+      // Vrai pendant que le modèle réécrit le brouillon (bouton « Réécrire »).
       rewriting: boolean;
-      // Vrai pendant qu'Opus choisit le niveau d'effort du brouillon (bouton « Effort auto »).
+      // Vrai pendant que le modèle choisit le niveau d'effort du brouillon (bouton « Effort auto »).
       choosingEffort: boolean;
       responseTimer: ResponseTimer;
       generationSpeed: GenerationSpeed;

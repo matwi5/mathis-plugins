@@ -8,6 +8,7 @@ import { TOOL_SCHEMA } from '../hooks/tool-schema.ts'
 import type { Board } from '../types'
 import { withItemsLink } from './lien-pistes.ts'
 import { pistesBriefText } from '../hooks/pistes-brief.ts'
+import { splitRequest } from '../hooks/decoupage.ts'
 import { emptyWaitlist, type Piste } from '../hooks/pistes.ts'
 
 // Le bouton des pistes d'une rétro demande leur découpage en tickets au lieu de lancer une session
@@ -129,9 +130,9 @@ test('le bouton des pistes met la demande de découpage dans le prompt, n’enre
   expect(text).toMatch(/le problème constaté en une phrase, la correction attendue, les fichiers touchés et un critère de fin à cocher/)
   expect(text).toContain('« Pistes : <ids> »')
   expect(text).toMatch(/« Zone sensible », « Logique »/)
-  // La ligne « Jugement » et son drapeau, comme au découpage d'une mission.
-  expect(text).toContain('« Zone sensible », « Logique », « Jugement » et, au besoin, « Lecteur »')
-  expect(text).toContain('les tickets (avec sensitive, logic, judgment et files)')
+  // Les lignes « Jugement » et « Design » et leurs drapeaux, comme au découpage d'une mission.
+  expect(text).toContain('« Zone sensible », « Logique », « Jugement », « Design » et, au besoin, « Lecteur »')
+  expect(text).toContain('les tickets (avec sensitive, logic, judgment, design et files)')
   expect(text).toMatch(/l'invariant fixé avec moi/)
   // Tout ticket sensible porte sa ligne « Invariant » ; hors concurrence et suppression, la session l'écrit.
   expect(text).toContain("en zone sensible, sa ligne « Invariant » : en zone concurrence ou suppression, l'invariant fixé avec moi ; sinon, celui que tu écris et me montres avec le découpage")
@@ -150,6 +151,7 @@ test('le bouton des pistes met la demande de découpage dans le prompt, n’enre
   // Les pistes ont leur règle de CLAUDE.md (celle de /to-tickets, « un geste du manager », n'y est pas : cas
   // « le brief d'une mission de pistes … » plus bas, qui lit la consigne du découpage d'une rétro et le brief).
   expect(text).toMatch(/fichier chargé dans toutes mes sessions \(mes règles communes, un CLAUDE\.md\).*la session l'écrit.*cite dans son compte rendu chaque phrase ajoutée ou retirée.*je relis avant la fusion/)
+  expect(text).toContain("(mes règles communes, un CLAUDE.md) ou les règles d'une mission de flow-board (son reference/regles-mission.md) dit que la session l'écrit")
   // Où écrire.
   expect(text).toMatch(/dans le suivi que \/to-tickets utilise pour ce projet/)
   expect(text).toMatch(/dans le dossier travail\/ de la mission étudiée par la rétro, en continuant sa numérotation, sinon dans travail\/retro-<sujet>\//)
@@ -307,7 +309,7 @@ test('le brief d’une mission de pistes remplace la ligne « CLAUDE.md : un ges
   world(on)
   const piste: Piste = { id: 'retroA/p1', retro: 'retroA', text: 'Texte', files: [], state: 'validated', card: 'kpistes01', by: 'retroA', at: 1_000, history: [], comments: [] }
   const brief = pistesBriefText({ state: 'read', list: { ...emptyWaitlist(''), pistes: [piste] } }, 'kpistes01', null)
-  expect(brief).toContain('does not hold: a piste ticket that changes CLAUDE.md or a common rule (config/rules) has it written by its worker, who quotes in its report each sentence added or removed, and the user rereads it before the merge')
+  expect(brief).toContain('does not hold: a piste ticket that changes CLAUDE.md, a common rule (config/rules) or the mission rules of flow-board (its reference/regles-mission.md) has it written by its worker, who quotes in its report each sentence added or removed, and the user rereads it before the merge')
   // Rien à découper : pas de phrase sur CLAUDE.md.
   expect(pistesBriefText({ state: 'read', list: emptyWaitlist('') }, 'kpistes01', null)).not.toContain('CLAUDE.md')
   // Le découpage d'une rétro (son étape de consignes) n'a pas la ligne des groupes ordinaires.
@@ -497,4 +499,16 @@ test('une piste confiée omise de l’envoi garde son id : une autre piste sous 
   const phase = phaseOf(out.board)
   expect(phase.items.map(i => `${i.id}:${i.label}`).sort()).toEqual([`${one}:Un`, `${two}:Deux`].sort())
   expect(phase.linked!.items).toEqual([one])
+})
+
+// Un découpage relisait lui-même le code dans son fil principal et refaisait un inventaire perdu : la demande de
+// découpage d'une rétro reprend la consigne de /to-tickets, faits des tickets demandés à des explorateurs par domaine,
+// leurs rapports gardés dans le dossier de la mission.
+test('la demande de découpage d’une rétro fait demander les faits des tickets à des explorateurs, garder leurs rapports et écrire sa série avant ses tickets', () => {
+  const board = retro()
+  const text = splitRequest(activeRun(board)!, phaseOf(board), PISTES as any)
+  expect(text).toContain('the verified facts of the tickets (the search lines, the tests that read a function, the callers) are asked to read-only explorers, one per domain or feature, launched together')
+  expect(text).toContain('each report is written, as soon as it returns, into a file of the mission folder, one per domain, which the tickets cite')
+  // Et sa série s'écrit avant ses tickets, qui citent le numéro lu dans la sortie de la commande.
+  expect(text).toContain('at a breakdown, the series of its decisions is written before the tickets, by the project command when its CLAUDE.md names one, and the tickets then quote the number read in its output')
 })

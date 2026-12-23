@@ -155,16 +155,13 @@ class PhraseTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout, "1\tUne ligne « needs input », ou un « ? » puis « fin ; suite » avec le motif ici.\n")
 
-    def test_les_textes_qui_decrivent_la_regle_suivent_ses_constantes(self):
+    def test_l_en_tete_qui_decrit_la_regle_suit_ses_constantes(self):
         sys.path.insert(0, str(SCRIPT.parent))
         import show
         limit = f"{show.PHRASE_MAX:,}".replace(",", " ")
-        claude = (SCRIPT.parent.parent / "CLAUDE.md").read_text(encoding="utf-8")
-        line = next(row for row in claude.splitlines() if row.startswith("python3 scripts/show.py --phrase"))
-        self.assertIn(f"au-delà de {limit} signes", line)
-        self.assertIn(f"plus\nde {limit} signes", SCRIPT.read_text(encoding="utf-8"))
-        self.assertEqual(show.PHRASE_END.pattern, r"[.?!;](?=\s|$)", "la ligne de CLAUDE.md et l'en-tête nomment « . ? ! ; »")
-        self.assertIn("« . », « ? », « ! » ou « ; »", line)
+        self.assertIn(f"plus\nde {limit} signes", show.__doc__)
+        self.assertEqual(show.PHRASE_END.pattern, r"[.?!;](?=\s|$)", "l'en-tête nomme « . ? ! ; »")
+        self.assertIn("point, point d'interrogation, point d'exclamation ou point-virgule suivi d'un blanc", show.__doc__)
 
     def test_une_phrase_trop_longue_est_coupee_autour_du_motif_et_le_dit(self):
         self.file.write_text("x " * 3000 + "le motif rare " + "y " * 3000 + ".\n", encoding="utf-8")

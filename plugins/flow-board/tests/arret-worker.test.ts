@@ -8,7 +8,7 @@ import { TOOL, start, world, writeBoard } from './monde-coordination.ts'
 
 import { applyReport, emptyBoard, factsRelayOf, isStillActive, newRun } from '../hooks/model.ts'
 import { applyRelay, relayForGroup, shownWorkerStop, WORKER_RESUME_STOP_TEXT, WORKER_RESUMED_TEXT, workerStopOf, workerStopText } from '../hooks/relay.ts'
-import { silenceNote, silentWorkers } from '../hooks/silence.ts'
+import { ACTIVITY_SIGNAL_MS, activityCadence, silenceNote, silentWorkers } from '../hooks/silence.ts'
 import type { Board, Run, Ticket } from '../types'
 
 // Un worker arrêté par une erreur que réessayer ne résout pas le dit : un toast et une note à son relais ; le manager
@@ -167,8 +167,8 @@ test('un billing_error repris par le repli Fable : pas de note ; le relais illis
   await stopFailure($, 'billing_error')
   await clock.advance(1000)
   // Le repli a bien joué (son toast), et le message de reprise est entré : pas d'arrêt.
-  expect(w.toasts).toContain('Fable indisponible : retour sur Opus jusqu’à la fin de la session')
-  expect(w.prompts.some(p => p.includes('Fable indisponible : reprends sur Opus'))).toBe(true)
+  expect(w.toasts).toContain('Fable indisponible : retour au défaut du rôle jusqu’à la fin de la discussion')
+  expect(w.prompts.some(p => p.includes('Fable indisponible : reprends là où'))).toBe(true)
   expect(w.toasts.filter(t => t.startsWith('worker arrêté'))).toEqual([])
   expect(lastOf(w, mission.id)).toEqual(before)
   // Le relais de la session illisible : le toast part quand même, rien ne s'écrit.
@@ -192,8 +192,8 @@ test('un billing_error dont le message de reprise Fable n’entre pas : le worke
   await stopFailure($, 'billing_error')
   await clock.advance(1000)
   // Le repli a joué, sa reprise a été refusée : c'est de là que part la note, une seule fois.
-  expect(w.toasts).toContain('Fable indisponible : retour sur Opus jusqu’à la fin de la session')
-  expect(w.toasts).toContain('Fable indisponible : le message de reprise n’est pas entré, le worker reste arrêté ; dis-lui de reprendre sur Opus')
+  expect(w.toasts).toContain('Fable indisponible : retour au défaut du rôle jusqu’à la fin de la discussion')
+  expect(w.toasts).toContain('Fable indisponible : le message de reprise n’est pas entré, le worker reste arrêté ; dis-lui de reprendre')
   expect(w.toasts.filter(t => t === 'worker arrêté : billing_error')).toHaveLength(1)
   expect(lastOf(w, mission.id)).toMatchObject({ kind: 'note', text: 'worker arrêté : billing_error' })
 })
@@ -210,7 +210,7 @@ test('un billing_error d’un spécialiste après une requête Fable, la reprise
   await $.classic.StopFailure({ session_id: 'session-A', transcript_path: '/t', cwd: '', hook_event_name: 'StopFailure', error: 'billing_error', agent_id: 'agent-1' } as any)
   await clock.advance(1000)
   // Le repli a joué (comportement d'avant, inchangé), mais rien ne dit le worker arrêté.
-  expect(w.toasts).toContain('Fable indisponible : le message de reprise n’est pas entré, le worker reste arrêté ; dis-lui de reprendre sur Opus')
+  expect(w.toasts).toContain('Fable indisponible : le message de reprise n’est pas entré, le worker reste arrêté ; dis-lui de reprendre')
   expect(w.toasts.filter(t => t.startsWith('worker arrêté'))).toEqual([])
   expect(lastOf(w, mission.id)).toEqual(before)
 })
@@ -906,4 +906,80 @@ test('la session finie sur la note de la relance non entrée, relancée : sa fin
   expect(shownWorkerStop(now)).toEqual({ text: RESUME_STOP, at: T0 + 100 })
   const resumed: any = applyRelay(revived, 'm1', 'fille', { kind: 'resume', turnAt: T0 + 300 }, T0 + 400)!.sessions.fille
   expect(resumed.last).toEqual({ kind: 'note', text: WORKER_RESUMED_TEXT, at: T0 + 400 })
+})
+
+// ─── Le signal d'activité d'un worker et le login expiré d'un manager ─────────────────────────
+
+// Un worker qui enchaînait des commandes sans lancer de spécialiste passait pour silencieux au bout de 30 minutes.
+test('la cadence du signal d’activité : le premier appel écrit, puis au plus une fois par 5 minutes ; une date hors forme n’écrit pas', () => {
+  const due = activityCadence()
+  expect(due(T0)).toBe(true)
+  expect(due(T0 + ACTIVITY_SIGNAL_MS - 1)).toBe(false)
+  expect(due(T0 + ACTIVITY_SIGNAL_MS)).toBe(true)
+  expect(due(Number.NaN)).toBe(false)
+  // Une horloge qui recule écrit (la date d'avant ne vaut plus rien).
+  expect(due(T0)).toBe(true)
+  // Une autre cadence (un autre processus, un redémarrage) écrit dès son premier appel.
+  expect(activityCadence()(T0 + 1)).toBe(true)
+})
+
+test('le signal d’activité n’avance que la date de l’entrée : 40 minutes d’appels d’outil ne font pas un silence, et la note d’arrêt reste', () => {
+  let relay = applyRelay(undefined, 'm1', 'fille', { kind: 'start', group: 'A' }, T0 + 1_000)!
+  relay = applyRelay(relay, 'm1', 'fille', { kind: 'note', text: LOGIN }, T0 + 2_000)!
+  const before: any = relay.sessions.fille
+  for (let at = T0 + 4 * MIN; at <= T0 + 40 * MIN; at += 4 * MIN) relay = applyRelay(relay, 'm1', 'fille', { kind: 'activity' }, at)!
+  const after: any = relay.sessions.fille
+  expect(after.at).toBe(T0 + 40 * MIN)
+  expect({ ...after, at: before.at }).toEqual(before)
+  expect(shownWorkerStop(after)).toEqual({ text: LOGIN, at: T0 + 2_000 })
+  expect(silentWorkers(flying(), relay, T0 + 41 * MIN)).toEqual([])
+  // Sans appel d'outil depuis 30 minutes : silencieux de nouveau.
+  expect(silentWorkers(flying(), relay, T0 + 70 * MIN)).toEqual([{ group: 'A', lastAt: T0 + 40 * MIN }])
+  // Une session finie n'écrit plus rien.
+  const ended = applyRelay(relay, 'm1', 'fille', { kind: 'end' }, T0 + 41 * MIN)!
+  expect(applyRelay(ended, 'm1', 'fille', { kind: 'activity' }, T0 + 50 * MIN)).toBeNull()
+})
+
+test('dans un worker, un appel d’outil du fil principal avance la date de son entrée, au plus une fois par 5 minutes ; pas celui d’un spécialiste', { timeoutMs: 30000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const { w } = engine(on)
+  on('tool.call', { tool: 'Read' }, () => ({ result: { ok: true } }))
+  const mission = missionWith(w)
+  await start($)
+  await $.tool.call({ tool: TOOL, delegate: mission.id, group: 'A', main: '[abc123]' } as any)
+  await clock.advance(1000)
+  const entryAt = (): number => {
+    const file = Object.entries(w.files).find(([path]) => path.endsWith('.entry.json') && path.includes(mission.id))?.[1]
+    const stored = w.mem[`relay:${mission.id}:session-A`] as any
+    return (file !== undefined ? JSON.parse(file).entry : stored?.entry)?.at
+  }
+  const lastBefore = lastOf(w, mission.id)
+  const read = async (agentId?: string) => {
+    await $.tool.call({ tool: 'Read', file_path: '/p/a.ts', ...(agentId ? { agentId } : {}) } as any)
+    await clock.advance(1000)
+  }
+  await clock.advance(MIN)
+  await read()
+  const first = entryAt()
+  expect(first).toBeGreaterThanOrEqual(T0 + MIN)
+  await clock.advance(3 * MIN)
+  await read()
+  expect(entryAt()).toBe(first)
+  await clock.advance(3 * MIN)
+  await read()
+  const second = entryAt()
+  expect(second).toBeGreaterThan(first + 5 * MIN)
+  // Un spécialiste du worker : rien.
+  await clock.advance(10 * MIN)
+  await read('a1')
+  expect(entryAt()).toBe(second)
+  // Seule la date : le dernier signal reste celui d'avant.
+  expect(lastOf(w, mission.id)).toEqual(lastBefore)
+})
+
+test('un login expiré chez un worker : sa note d’arrêt et son toast, jamais la notification « /login attendu » d’un manager', { timeoutMs: 30000 }, async ($, on) => {
+  const { w } = await stoppedWorker($, on)
+  // L'effet du worker a eu lieu : le toast de l'arrêt (la note, vérifiée par `stoppedWorker`).
+  expect(w.toasts.some(t => t.includes('/login'))).toBe(true)
+  expect(w.notices.filter(n => n.includes('/login attendu'))).toEqual([])
 })

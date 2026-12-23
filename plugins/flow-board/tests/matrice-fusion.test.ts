@@ -12,6 +12,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { clampFuture, emptyBoard, mergeBoards, newRun } from '../hooks/model.ts'
 import { reopenStateOf } from '../hooks/basics.ts'
+import { shortNumberOf } from '../hooks/noted-number.ts'
 import type { Board, Run } from '../types'
 
 const T0 = 91_000_000
@@ -133,6 +134,43 @@ test('matrice · launch · valeur abîmée : un rattachement hors forme ne rempl
 test('matrice · launch · deux ordres : le rattachement d’une seule copie se garde, quelle que soit la copie gardée', () => {
   for (const run of bothWays({ launch: launch(T0 + 5) }, {})) expect(run.launch).toEqual(launch(T0 + 5))
   for (const run of bothWays({}, { launch: launch(T0 + 5) })) expect(run.launch).toEqual(launch(T0 + 5))
+})
+
+// --- shortNumber (keepShortNumber) --------------------------------------------
+
+const number = (n: unknown, at: unknown) => ({ n, at })
+
+test('matrice · shortNumber · date illisible : un numéro à la date illisible, ou d’avant le début de la mission, ne remplace jamais celui en forme de l’autre copie, dans les deux ordres', () => {
+  for (const at of ['hier', Number.NaN, null, -1, 0, T0 - 1]) for (const run of bothWays({ shortNumber: number(7, at) }, { shortNumber: number(51, T0 + 5) })) expect(run.shortNumber, String(at)).toEqual(number(51, T0 + 5))
+})
+
+test('matrice · shortNumber · début illisible dans une copie : le début lu dans l’autre borne les deux notes, dans les deux ordres', () => {
+  for (const startedAt of ['hier', Number.NaN, null]) {
+    for (const run of bothWays({ startedAt, shortNumber: number(7, 0) }, { shortNumber: number(51, T0 + 5) })) expect(run.shortNumber, String(startedAt)).toEqual(number(51, T0 + 5))
+    for (const run of bothWays({ shortNumber: number(7, 0) }, { startedAt, shortNumber: number(51, T0 + 5) })) expect(run.shortNumber, String(startedAt)).toEqual(number(51, T0 + 5))
+    // Seule note des deux copies, que le début lu écarte : elle ne reste dans aucun des deux ordres.
+    for (const run of bothWays({ startedAt, shortNumber: number(7, 0) }, {})) expect(shortNumberOf(run), String(startedAt)).toBeUndefined()
+    // Que ce début admet : elle reste.
+    for (const run of bothWays({ startedAt, shortNumber: number(51, T0 + 5) }, {})) expect(run.shortNumber, String(startedAt)).toEqual(number(51, T0 + 5))
+  }
+})
+
+test('matrice · shortNumber · date future : un numéro noté loin dans le futur ne l’emporte jamais sur un numéro noté avant, dans les deux ordres', () => {
+  for (const run of bothWays({ shortNumber: number(7, FUTURE) }, { shortNumber: number(51, T0 + 5) })) expect(run.shortNumber).toEqual(number(51, T0 + 5))
+})
+
+test('matrice · shortNumber · valeur absente : une copie sans numéro n’efface pas celui de l’autre, dans les deux ordres', () => {
+  for (const run of bothWays({ shortNumber: number(51, T0 + 5) }, {})) expect(run.shortNumber).toEqual(number(51, T0 + 5))
+  for (const run of bothWays({}, { shortNumber: number(51, T0 + 5) })) expect(run.shortNumber).toEqual(number(51, T0 + 5))
+})
+
+test('matrice · shortNumber · valeur abîmée : une valeur hors forme ne remplace jamais le numéro en forme de l’autre copie, dans les deux ordres', () => {
+  for (const bad of ['M7', 7, null, [], {}, number(0, T0 + 1), number(1.5, T0 + 1), number(100_000, T0 + 1), number('7', T0 + 1)]) for (const run of bothWays({ shortNumber: bad }, { shortNumber: number(51, T0 + 5) })) expect(run.shortNumber, JSON.stringify(bad)).toEqual(number(51, T0 + 5))
+})
+
+test('matrice · shortNumber · deux ordres : de deux numéros en forme, la note la plus ancienne reste, et à dates égales le plus petit, quelle que soit la copie gardée', () => {
+  for (const run of bothWays({ shortNumber: number(51, T0 + 9) }, { shortNumber: number(60, T0 + 5) })) expect(run.shortNumber).toEqual(number(60, T0 + 5))
+  for (const run of bothWays({ shortNumber: number(51, T0 + 5) }, { shortNumber: number(60, T0 + 5) })) expect(run.shortNumber).toEqual(number(51, T0 + 5))
 })
 
 // --- waiting (keepWaiting) ---------------------------------------------------

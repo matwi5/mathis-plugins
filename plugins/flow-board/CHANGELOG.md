@@ -4,6 +4,42 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.94.0 — 2026-12-23
+
+Six missions : « Modèle et effort par rôle », « Livraison sans dépôt distant », « Relève des managers et titres », « Bonnes pratiques Claude Code », « Tests du commit rapides et ciblés » et la première partie de « Découpage des pistes de rétro ».
+
+### Ajouté
+- **Modèle et effort par rôle** : la page « Réglages » de la vue Coordination a une section « Modèles et efforts », une ligne pour chacun des 31 rôles (COO, cadrage, manager, workers, revues, spécialistes, relances). Un clic change le modèle ou l'effort, un autre revient au défaut. Le réglage vaut pour tous les projets du poste, la synchro le porte aux autres postes, et chaque requête, chaque lancement de worker et chaque consigne de revue le suit.
+- **Modèle ou effort tapé** : un `/model` ou un `/effort` tapé suspend le réglage du rôle dans cette discussion ; le bandeau le dit et « ↩ Réglage du rôle » y revient.
+- **Ligne « Design » d'un ticket** : le découpage la demande ; le worker prend au moins l'effort du rôle de design pendant ce ticket et soigne le rendu.
+- **Livraison sans dépôt distant** : dans un projet sans `origin`, la case « Livrer sans dépôt distant » de la page « Réglages » laisse « ▶ Livrer » poser la version, puis suivre les étapes du projet et le rangement, sans jamais relier ni pousser le dossier de travail d'office. La carte liste les commits depuis le début de la plus ancienne mission à livrer.
+- **Numéros courts dans les titres** : une mission note son numéro ; sa discussion s'appelle « M51 <titre> » et ses workers « M51 · Groupe A · <thème> ».
+- **Activité d'un worker** : ses appels d'outils comptent comme signe de vie, et un manager en auto dont la connexion a expiré envoie « /login attendu ».
+- **Mise de côté** : une chose mise de côté pour une entrée de la feuille de route (« R49: … ») reçoit en réponse l'entrée visée, son état, ou l'absence de cette entrée.
+- **Fusion d'un groupe** : le script s'arrête quand le groupe change un fichier chargé dans toutes les sessions ou les règles d'une mission, et repart avec `--regles-vues` une fois la relecture faite.
+- **Pause de l'auto sur une lecture ratée** : le journal de la mission et l'outil flow nomment la lecture qui a raté et comment.
+- **Scripts du compte rendu et du tri** : `rapport-lignes.mjs` compte les lignes d'un rapport, `tri-etats.mjs` les états d'un tri.
+
+### Modifié
+- **Règles d'une mission** : elles vivent dans `reference/regles-mission.md`, lu par les managers, les workers et le COO ; la règle commune des lots, chargée dans chaque session, n'en garde que l'essentiel (de 23 Ko à 4 Ko).
+- **Cadrage** : il ne part plus sur Fable d'office, il suit le réglage de son rôle.
+- **Découpage** : les faits vérifiés viennent d'explorateurs en lecture seule, la série de décisions s'écrit avant les tickets, et une partie de document citée par un critère est d'abord retrouvée.
+- **Revues d'un ticket** : le relecteur écrit ses constats dans un fichier, avec le fichier et la ligne pour l'axe Spec aussi ; les zones de sécurité s'écrivent dans les consignes ; un ajout fait après la dernière passe est relu à son tour.
+- **Questions à l'utilisateur** : chacune part d'un cas concret, sans numéro de décision ni de ticket, et un message qui en annonce plusieurs les redonne toutes.
+- **Fusions** : elles se lancent en arrière-plan, puisqu'elles peuvent attendre leur tour dans la file des suites de tests.
+- **Outil flow** : les descriptions des champs du COO sont plus courtes, et leur taille est mesurée à chaque contrôle.
+- **« ▶ Livrer »** : le bouton n'est plus montré là où il ne pouvait que refuser, et le clic attend les messages déjà envoyés.
+
+### Corrigé
+- Un worker n'est plus jamais fermé d'après son seul titre : sans id noté, il faut une entrée unique du bon dossier.
+- Un rapport validé qui attend sa livraison ne cache plus au COO sa tâche de rangement.
+- L'approbation d'un lancement compare la fiche au texte exact que la discussion a écrit.
+- Un compte rendu déjà cité en entier n'est plus recopié à chaque reprise.
+- L'annonce d'un choix d'expérience ne se déclenche plus pour un nom de fichier de documentation ni pour un invariant réglé par sa case d'autonomie.
+- Un arrêt de l'auto repris d'une autre copie ne compte plus comme une activité de la mission.
+
+---
+
 ## 0.93.0 — 2026-12-21
 
 Six missions : « Livraison, archivage et réveil », « Retours d'un projet sous Windows », « Siège du COO perdu dans l'app », « Avis du COO sur les pistes », « Mode par défaut des missions », « Retrait de l'advisor ».

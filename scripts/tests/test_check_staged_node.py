@@ -91,9 +91,13 @@ class NodeTestsStagedTest(StagedRepo):
     def test_les_tests_node_tournent_sur_la_copie_de_l_index_avant_la_suite_du_moteur(self):
         # L'arbre de travail porte un cycle que l'index n'a pas : seul ce qui part est relu.
         self.write("plugins/flow-board/hooks/a.ts", "import { a } from './a'\n")
+        # Attendu changé par le passage aux tests ciblés au commit : un fichier de test indexé, que le choix
+        # retient, tourne par `engine_subset` après les tests Node, à la place de la suite entière.
+        self.stage("plugins/flow-board/tests/titre.test.ts", "titre(run);\n")
         self.stage(HOOK, CODE.replace("Parcours", "Mission"))
         out = self.staged()
-        self.assertEqual([n for n in self.ran() if n in ("node_tests", "plugin_tests")], ["node_tests", "plugin_tests"])
+        self.assertEqual([n for n in self.ran() if n in ("node_tests", "plugin_tests", "engine_subset")],
+                         ["node_tests", "engine_subset"])
         tree = self.calls[self.ran().index("node_tests")][1][0]
         self.assertNotEqual(tree, check.PLUGINS / "flow-board")
         self.assertIn("node --test plugins/flow-board/tests/modules-sans-cycle.test.mjs", out)

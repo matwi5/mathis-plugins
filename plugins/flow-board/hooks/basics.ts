@@ -3,8 +3,12 @@
 // feuille : il n'importe ni le modèle, ni le relais, ni le lien, que ces modules importent (un test le
 // vérifie).
 
-import type { Board, DecisionOrigin, FlowPhase, FlowStep, Run, SecurityCheck, Ticket, TicketGroup, TicketStatus, Tone } from '../types'
+import type { Board, DecisionOrigin, FlowPhase, FlowStep, LogEntry, Run, SecurityCheck, Ticket, TicketGroup, TicketStatus, Tone } from '../types'
 import { asciiJson, isGroupId, neutralRelayed } from './closing.ts'
+import { isTime } from './timeline.ts'
+
+/** Déclarée dans `timeline.ts`, qui n'importe rien : `noted-number.ts` s'en sert sans atteindre ce module, qui importe `closing.ts`. */
+export { isTime }
 
 /** Longueur gardée d'un texte affiché en entier (élément, ticket, raison, choix, entrée du journal). */
 export const TEXT_MAX = 300
@@ -12,6 +16,8 @@ export const TEXT_MAX = 300
 export const LIMITS = {
   runs: 15,
   log: 80,
+  /** Entrées « Mode auto éteint » gardées à part des `log` entrées ordinaires (`capLog`). */
+  autoOffLog: 10,
   artifacts: 40,
   tests: 40,
   tickets: 150,
@@ -49,6 +55,8 @@ export type Effects = {
    * partagé, et le renvoie au moteur au prochain message ou à la reprise.
    */
   discussionTitle?: string
+  /** Le numéro court déjà noté de la mission, à mettre devant `discussionTitle` (« M51 <titre> ») ; absent sans lui. */
+  discussionNumber?: number
 }
 
 export type Outcome = { board: Board; fx: Effects } | null
@@ -155,9 +163,6 @@ export const unreadableCounts = (check: { findings?: unknown; fixed?: unknown; d
 /** Un avis de sécurité dont un compte est hors forme : dans le doute, il n'est pas tranché. */
 export const hasUnreadableCounts = (check: SecurityCheck): boolean => unreadableCounts(check).length > 0
 
-/** Une date relue (relais, tableau de bord) : un nombre fini que `Date` sait écrire. */
-export const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 8.64e15
-
 export const countTickets = (tickets: readonly Ticket[]) => ({
   total: tickets.length,
   done: tickets.filter(t => t.status === 'done').length,
@@ -167,8 +172,85 @@ export const countTickets = (tickets: readonly Ticket[]) => ({
 })
 
 export const log = (run: Run, now: number, glyph: string, text: string, tone: Tone = 'info') => {
-  run.log = [{ at: now, glyph, text: clip(text, TEXT_MAX), tone }, ...run.log].slice(0, LIMITS.log)
+  run.log = capLog([{ at: now, glyph, text: clip(text, TEXT_MAX), tone }, ...(Array.isArray(run.log) ? run.log : [])])
 }
+
+/** Le début du texte de l'entrée du journal qui dit l'arrêt de l'auto, sa raison à la suite (`logAutoOff`). */
+const AUTO_OFF_HEAD = 'Mode auto éteint : '
+const AUTO_OFF_GLYPH = '⚡'
+
+/** Une entrée « Mode auto éteint : <raison> » lisible du journal ; une entrée abîmée ou hors forme compte comme ordinaire. */
+export const isAutoOffEntry = (entry: unknown): entry is LogEntry => {
+  const e = entry as Partial<LogEntry> | null | undefined
+  return typeof e === 'object' && e !== null && isTime(e.at) && e.glyph === AUTO_OFF_GLYPH && typeof e.text === 'string' && e.text.startsWith(AUTO_OFF_HEAD)
+}
+
+/**
+ * La borne du journal d'une mission, du plus récent au plus ancien : les 80 premières entrées ordinaires et, à part, les
+ * 10 premières « Mode auto éteint », pour qu'une pause se diagnostique encore 80 entrées plus tard. Aucune entrée n'est
+ * réécrite ni déplacée.
+ */
+export const capLog = (entries: readonly LogEntry[]): LogEntry[] => {
+  let ordinary = 0
+  let offs = 0
+  return entries.filter(e => (isAutoOffEntry(e) ? offs++ < LIMITS.autoOffLog : ordinary++ < LIMITS.log))
+}
+
+/** Le texte de l'entrée d'un arrêt de l'auto : sa raison, et sa cause entre parenthèses, coupée pour que l'entrée tienne dans `TEXT_MAX`. */
+export const autoOffText = (reason: string, cause = ''): string => {
+  const head = `${AUTO_OFF_HEAD}${reason}`
+  return cause === '' ? head : `${head} (${clip(cause, TEXT_MAX - head.length - 3)})`
+}
+
+/** Écrit au journal l'arrêt de l'auto : une ligne « ⚡ Mode auto éteint : <raison> (<cause>) ». */
+export const logAutoOff = (run: Run, now: number, reason: string, cause = ''): void => log(run, now, AUTO_OFF_GLYPH, autoOffText(reason, cause), 'info')
+
+const sameEntry = (a: LogEntry, b: unknown): boolean => {
+  const e = b as Partial<LogEntry> | null | undefined
+  return e?.at === a.at && e.glyph === a.glyph && e.text === a.text
+}
+
+/**
+ * Le journal d'une copie, avec les entrées « Mode auto éteint » de `more` qu'elle n'a pas, chacune telle quelle, à sa
+ * place par sa date ; puis la borne (`capLog`). Le même tableau quand rien ne change.
+ */
+export const withAutoOffs = (kept: LogEntry[], more: readonly unknown[]): LogEntry[] => {
+  const entries = [...kept]
+  // De la plus ancienne à la plus récente : à date égale, l'ordre de l'autre copie reste.
+  for (const e of more.filter(isAutoOffEntry).reverse()) {
+    if (entries.some(k => sameEntry(e, k))) continue
+    const at = entries.findIndex(k => isTime(k?.at) && k.at <= e.at)
+    entries.splice(at < 0 ? entries.length : at, 0, e)
+  }
+  const capped = capLog(entries)
+  return capped.length === kept.length && capped.every((e, i) => e === kept[i]) ? kept : capped
+}
+
+/** Une entrée « Mode auto allumé » ou « Mode auto repris : … » lisible du journal (`switchOnAuto` de model.ts). */
+export const isAutoOnEntry = (entry: unknown): entry is LogEntry => {
+  const e = entry as Partial<LogEntry> | null | undefined
+  return typeof e === 'object' && e !== null && isTime(e.at) && e.glyph === AUTO_OFF_GLYPH && typeof e.text === 'string' && /^Mode auto (?:allumé|repris)/.test(e.text)
+}
+
+/** Les entrées lisibles du journal d'une mission (une date, un texte) : une entrée abîmée ou un journal qui n'est pas une liste ne fait lever aucun lecteur. */
+export const soundLog = (run: Run): LogEntry[] =>
+  Array.isArray(run.log) ? run.log.filter((e: unknown) => typeof e === 'object' && e !== null && isTime((e as LogEntry).at) && typeof (e as LogEntry).text === 'string') : []
+
+/**
+ * Les dates des entrées lisibles du journal qui disent une activité de cette copie : sans les « Mode auto éteint », que la
+ * fusion peut reprendre d'une autre copie, où une lecture ratée les écrit sans que la mission y ait travaillé.
+ */
+export const workedAt = (run: Run): number[] => soundLog(run).filter((e): boolean => !isAutoOffEntry(e)).map(e => e.at)
+
+/**
+ * Aucun allumage de l'auto entre `from` (exclu) et `to`, prouvé par ces journaux : aucun n'en porte un, et l'un des
+ * `witnesses` (les journaux des copies à jour : une copie en retard n'a jamais reçu l'allumage écrit ailleurs) garde encore
+ * ses entrées ordinaires d'alors (moins de 80 entrées en tout : une version d'avant coupait à 80, arrêts de l'auto compris ;
+ * ou une entrée d'avant `from`). Faux dans le doute.
+ */
+export const isUnlitBetween = (logs: readonly LogEntry[][], witnesses: readonly LogEntry[][], from: number, to: number): boolean =>
+  !logs.some(log => log.some(e => isAutoOnEntry(e) && e.at > from && e.at <= to)) &&
+  witnesses.some(log => log.length < LIMITS.log || log.some((e): boolean => isTime(e?.at) && e.at <= from && !isAutoOffEntry(e)))
 
 /**
  * Ouvre l'étape `id` ; une étape active d'après redevient à faire. Avant elle, l'étape qui était
@@ -217,6 +299,13 @@ export const sameTicket = (a: string, b: string): boolean => {
  * à l'effort calculé (invariant de la ligne « Jugement », décision de Mathis du 13/11/2026).
  */
 export const isJudgmentTicket = (ticket: Pick<Ticket, 'judgment'> | undefined): boolean => ticket?.judgment === true
+
+/**
+ * Un ticket « Design : oui » : seul un drapeau `design` à `true`, envoyé par la discussion qui tient la mission, le
+ * dit ; absent, `false` ou hors forme, le ticket n'a pas le plancher du design, et garde ceux d'un ticket sensible et
+ * d'un ticket de jugement.
+ */
+export const isDesignTicket = (ticket: Pick<Ticket, 'design'> | undefined): boolean => ticket?.design === true
 
 /**
  * Date UTC à la minute : `2026-10-06 10:40`. Une date relue (relais, tableau de bord) peut être

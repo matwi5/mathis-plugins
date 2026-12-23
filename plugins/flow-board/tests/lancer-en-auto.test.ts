@@ -6,7 +6,7 @@ import { LAUNCH_STALE, LAUNCH_TTL_MS, launchKey, type LaunchRecord } from '../ho
 import { coordinationRows } from '../hooks/coo-view.tsx'
 import { cooStatement } from '../hooks/coo.ts'
 import { emptyBoard, isAutoOn, newRun } from '../hooks/model.ts'
-import { PANE, PLUGIN, TOOL, openCoo, settle, start, stored, world, writeBoard } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seedBoard, settle, start, stored, world, writeBoard } from './monde-coordination.ts'
 import { pressAny } from './page-coo.ts'
 
 // « Lancer en auto » chez le COO. Invariant de l'accord du mode auto : « Le mode auto d'une mission n'est jamais allumé
@@ -119,7 +119,7 @@ test('un lancement en manuel puis l’auto allumé dans la mission : le cadrage 
   expect(text).not.toMatch(/demande\.md/)
 })
 
-test('chez le COO : « Lancer en auto » en tête quand l’auto est recommandé, et jamais sur une carte en xhigh', () => {
+test('chez le COO : « Lancer en auto » en tête quand l’auto est recommandé, et jamais sur une carte en xhigh que Claude propose', () => {
   const card = (mode: 'auto' | 'manual', effort: 'high' | 'xhigh') => ({ id: 'kabcdef12', title: 'Export CSV', start: 'grill-with-docs' as const, askMatt: 'l. 19', alts: [], mode, modeWhy: '', effort, effortWhy: '', folder: 'export-csv', at: 1 })
   const labels = (c: ReturnType<typeof card>) => coordinationRows(cooStatement(emptyBoard('', 'p'), { now: 2, cards: [c] }), { page: 'overview' }).find(row => row.key === 'coo-card-kabcdef12')?.actions?.map(a => a.label.replace(/\s/g, ' ')) ?? []
   // Une carte ordinaire prête porte aussi « ✕ Retirer », à la suite de ses boutons de lancement.
@@ -133,7 +133,7 @@ test('le clic « Lancer en auto » écrit un enregistrement en auto et fait vér
   const clock = mock.clock(on, { now })
   const w = world(on)
   w.ids.now = 'session-COO'
-  writeBoard(w, b => b)
+  seedBoard(w)
   await start($)
   await openCoo($, clock)
   const answer = String(((await $.tool.call({ tool: TOOL, card: { title: 'Export CSV', start: 'grill-with-docs', askMatt: 'l. 19', mode: 'auto', effort: 'high', folder: 'export-csv', goal: 'Objectif de test.' } } as any)) as any).result)

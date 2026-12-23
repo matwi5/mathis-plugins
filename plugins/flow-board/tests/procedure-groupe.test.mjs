@@ -109,7 +109,7 @@ test('worker autonome : seulement sur le dire du prompt, choix écrits puis tran
     "elle l'écrit d'abord (le brouillon de son entrée du fichier de décisions : les options, ce que chacune engage), puis demande l'avis du consultant sur ce brouillon (règle « Demander l'avis du consultant », moment (c)), une fois par ticket",
     'puis le déclare aussitôt dans `{"decided": …}` avec sa raison',
     'ou dont la sensibilité est douteuse, reste une question pour moi : dans le doute, sensible',
-    "Ses revues gardent l'effort que leur fixe la règle des revues",
+    "Ses revues gardent le modèle et l'effort de leur rôle",
     '`config/rules/agents.md`',
   )
   // Les règles se citent, elles ne se recopient pas.
@@ -134,7 +134,7 @@ test('relecture du fond et de la forme : la revue d’un ticket « Lecteur » la
   has(
     section(2),
     'pour un ticket qui a une ligne « Lecteur : <qui> », lancer dans le même message, sur la même cible, la relecture du fond et de la forme',
-    'un spécialiste relecteur (outil Agent, type general-purpose, modèle opus, effort high, passés explicitement), en lecture seule',
+    'un spécialiste relecteur (outil Agent, type general-purpose, description « Fond et forme · <ticket> », au modèle et à l\'effort du rôle « Relecture du fond et de la forme », passés explicitement), en lecture seule',
     'le chemin du fichier de méthode de la relecture du fond et de la forme dans son prompt, à côté de son fichier de consignes',
     'nommer soi-même le lecteur et le déclarer dans `{"decided": …}`',
     'son fichier de consignes donne le lecteur visé (la ligne « Lecteur », ou celui que la session a nommé)',
@@ -185,14 +185,15 @@ test('chaque ticket : décisions relues, statut, TDD, revue à deux axes en un r
     'le relais y reconnaît la passe « bogues » d\'un ticket en cours',
     'n\'est pas un blocage externe : le ticket reste « en cours », ligne « Statut : en attente (porteur) », jamais « blocked » au tableau de bord',
     '`<tdd>` ne sert qu\'à un ticket qui change un comportement testable : le sauter pour un ticket de texte ou de renommage',
-    'sur les seuls changements du ticket (point fixe : le commit d\'avant le ticket). Pour un ticket hors zone sensible, les deux axes dans un seul spécialiste relecteur (outil Agent, modèle opus, effort medium, passés explicitement), quelle que soit la taille du diff',
-    'Pour un ticket sensible ou très sensible (un ticket muet compte comme sensible), l\'axe Spec seul, sans l\'axe Standards que sa passe « bogues » refait, dans un seul spécialiste relecteur (outil Agent, modèle opus, effort high, passés explicitement), de description « Spec · <ticket> » (et son `name` : gabarit), d\'après la variante « axe Spec seul » du gabarit `prompt-relecteur.md`',
+    'sur les seuls changements du ticket (point fixe : le commit d\'avant le ticket). Pour un ticket hors zone sensible, les deux axes dans un seul spécialiste relecteur (outil Agent, au modèle et à l\'effort du rôle « Relecteur d\'un ticket hors zone sensible », passés explicitement : section 3, « Modèle et effort d\'une revue »), de description « Standards+Spec · <ticket> », quelle que soit la taille du diff',
+    'Pour un ticket sensible ou très sensible (un ticket muet compte comme sensible), l\'axe Spec seul, sans l\'axe Standards que sa passe « bogues » refait, dans un seul spécialiste relecteur (outil Agent, au modèle et à l\'effort du rôle « Relecteur d\'un ticket sensible (axe Spec) », passés explicitement), de description « Spec · <ticket> » (et son `name` : gabarit), d\'après la variante « axe Spec seul » du gabarit `prompt-relecteur.md`',
     'il ne juge pas le code sur `CODING_STANDARDS.md`, et ses constats partent avec `"standards": 0` (point 8)',
     'arguments « <niveau> --max-findings all <plage de l\'instantané> consignes : <chemin> »',
-    '<niveau> valant xhigh si le ticket supprime des données (ou décide ou garde une suppression : ce qui est effacé dépend de son code, même s\'il n\'efface rien lui-même) ou touche la concurrence',
+    '<niveau> étant l\'effort du rôle « Passe « bogues » », le même pour tout ticket sensible',
     'l\'invariant du ticket quand il en a un',
-    'Après la passe « bogues », une seule passe high relit tout ce qui a changé depuis son instantané : ses correctifs, et le code ajouté après elle',
+    'Après la passe « bogues », une seule passe de plus, au même niveau, relit tout ce qui a changé depuis son instantané : ses correctifs, et le code ajouté après elle',
     'si cette passe trouve encore une violation de l\'invariant, la session la corrige, écrit le scénario en test et me pose la question, sans nouvelle passe',
+    'Un changement fait après cette passe qui n\'est pas le correctif d\'un de ses constats (un mécanisme neuf, un ajout venu d\'un avis du consultant) reçoit sa propre passe, au même niveau, sur sa seule plage, avant le commit du ticket, ou devient un ticket à part ; les correctifs de ses constats n\'ont pas de passe de plus.',
     'sur la plage `<hash du premier instantané>..<hash d\'un nouvel instantané>`',
     'Un constat qui nomme d\'autres endroits (« même défaut dans X ») les fait tous corriger dès la première fois (hors du code antérieur au lot : section 7), et une classe de défaut qui revient une deuxième fois sans cela (par la revue du ticket, celle d\'un autre ticket du groupe ou cette passe) se traite de même',
     'la session cherche le motif de la classe et ses variantes (appelants, formes voisines), pas les seules lignes écrites, cite sa recherche (la commande et son résultat) au compte rendu et corrige toutes les occurrences d\'un coup, sans passe de plus pour elle',
@@ -215,7 +216,9 @@ test('règles de travail : spécialistes en lecture seule, dossier temporaire, a
   has(
     section(3),
     'sans spécialistes qui écrivent',
-    'seule exception, une session qui ne tourne pas sur Opus et confie sa revue du groupe à un relecteur Opus',
+    'seule exception, une session qui confie sa revue du groupe à un relecteur, faute de tourner sur le modèle de ce rôle',
+    '**Modèle et effort d\'une revue** : ceux de son rôle, réglés dans la page « Réglages » et dits par la note du réglage jointe à chaque message',
+    'une session d\'une autre famille que le rôle, ou dont le mod envoie les requêtes sur une autre famille, confie cette revue à un relecteur',
     '`printenv CLAUDE_JOB_DIR`, seule dans sa commande, suivi de `/tmp`',
     'Le dossier temporaire de la session, `$CLAUDE_JOB_DIR/tmp` (l\'outil Write est refusé à la racine de `CLAUDE_JOB_DIR`)',
     'Ne jamais attendre par `sleep`',
@@ -233,19 +236,19 @@ test('règles de travail : spécialistes en lecture seule, dossier temporaire, a
   )
 })
 
-test('revue du groupe : lancée par la session, high --fix sur <base>..HEAD, sans --fix en zone sensible, conflit remonté', () => {
+test('revue du groupe : lancée par la session, au niveau de son rôle, --fix sur <base>..HEAD, sans --fix en zone sensible, conflit remonté', () => {
   has(
     section(4),
     'un groupe dont chaque ticket est dit ni sensible ni avec logique n\'a ni revue du groupe ni revue de sécurité',
     'un seul ticket avec de la logique, en zone sensible, ou qui ne dit pas l\'un des deux, et la revue du groupe et l\'avis de sécurité sont dus',
     'par l\'outil Skill, sans spécialiste qui l\'enveloppe',
-    'arguments « high --fix <base>..HEAD consignes : <chemin> »',
+    'arguments « <niveau> --fix <base>..HEAD consignes : <chemin> », <niveau> étant l\'effort du rôle « Revue de groupe »',
     'avec pour cible `<base>..HEAD` (<base> : le commit d\'où part sa branche)',
     'se concentrer sur les interactions entre les tickets',
     'sans `--fix` : la session applique elle-même les seuls constats qu\'elle retient',
     'Elle ne tranche pas un conflit entre la spec et une consigne (CLAUDE.md, une demande de ma part) : elle ne corrige pas ce point et me le remonte',
     'relire le diff de ses correctifs, lancer la suite complète, une fois',
-    'puis commiter les correctifs : dans le dépôt de flow-board, le pre-commit saute alors la suite par son empreinte (quand l\'index porte exactement l\'arbre testé)',
+    'puis commiter les correctifs : dans le dépôt de flow-board, le commit ne lance que les tests que ses fichiers choisissent, et la suite complète est donc le seul passage qui relit tout avant que le groupe soit rendu',
   )
 })
 
@@ -254,7 +257,7 @@ test('revue de sécurité : relecteur en lecture seule sur le diff du groupe, ja
     section(5),
     'Un groupe sans logique ni zone sensible n\'a ni revue du groupe ni revue de sécurité. Pour tout autre groupe, juger si une revue de sécurité vaut la peine : dans le même message que la revue du groupe (elle est en lecture seule et n\'attend pas ses correctifs), ou, pour un groupe d\'un seul ticket, qui n\'a pas de revue du groupe, à la fin de son ticket',
     'dans le même message que la revue du groupe',
-    'type general-purpose, modèle opus, effort high, en une seule passe : il cherche et vérifie lui-même, sans lancer d\'agent',
+    'type general-purpose, description « Sécurité · groupe <lettre> », au modèle et à l\'effort du rôle « Revue de sécurité », en une seule passe : il cherche et vérifie lui-même, sans lancer d\'agent',
     'les changements du groupe font franchir quelque chose à la limite du compte',
     'un fichier sous `~/.claude` écrit par une autre session du compte n\'est pas une entrée hostile, et ni une suppression de données ni la concurrence seule n\'en font partie',
     'avec pour seul périmètre `git diff <base>..<lancement>`',
@@ -273,8 +276,8 @@ test('revue de sécurité désactivée : l’avis d’abord, en tête de la sect
     'la consigne de l’avis d’abord n’ouvre pas la section 5',
   )
   // Le noyau (point 5 de la section 2) y renvoie ; le détail est dans l'annexe, en tête de la section 5.
-  has(section(2), 'Revue de sécurité désactivée (dite par la réponse à `delegate`) : ses zones y entrent, tête de la section 5.')
-  has(s5, 'À la place, et dès le premier ticket : le fichier de consignes de la passe « bogues » de chaque ticket sensible du groupe reçoit aussi la liste des zones de la section 1 du fichier de méthode de la revue de sécurité', 'et le relecteur signale comme Important un défaut dans l\'une d\'elles ; pas de relecteur de plus ni de question')
+  has(section(2), 'Revue de sécurité désactivée (dite par la réponse à `delegate`) : ses zones y entrent par l\'option `--zones-securite` de `consignes.mjs` (point 7), jamais recopiées à la main, tête de la section 5.')
+  has(s5, 'À la place, et dès le premier ticket : le fichier de consignes de la passe « bogues » de chaque ticket sensible du groupe reçoit aussi la liste des zones de la section 1 du fichier de méthode de la revue de sécurité, écrite par l\'option `--zones-securite` de `consignes.mjs` (section 2, point 7), jamais recopiée à la main, et le relecteur signale comme Important un défaut dans l\'une d\'elles ; pas de relecteur de plus ni de question')
 })
 
 test('compte rendu : complet au relais, une ligne au manager', () => {
@@ -307,7 +310,7 @@ test('sans git : copies avant chaque ticket, points fixes et périmètres par ce
     'un fichier que le ticket crée n\'a pas de copie : il est nouveau et se lit en entier',
     'la copie de ses fichiers prise avant le ticket, comparée aux fichiers actuels',
     '`/code-review <niveau> consignes : <chemin>` (la revue de Claude Code ; le fichier liste les copies et les fichiers à comparer)',
-    'arguments « high --fix consignes : <chemin> », sur les changements du groupe (point fixe : pour chaque fichier, la plus ancienne copie parmi les tickets du groupe',
+    'arguments « <niveau> --fix consignes : <chemin> », sur les changements du groupe (point fixe : pour chaque fichier, la plus ancienne copie parmi les tickets du groupe',
     'pas d\'instantané',
   )
 })
@@ -452,10 +455,10 @@ test('un constat de passe « bogues » qui ne viole pas l’invariant va aux pis
   has(
     section(2),
     'un constat de la passe « bogues » qui ne le viole pas n\'ouvre pas de question : il va au compte rendu, sous « Pistes » (section 6)',
-    'seul ce qui viole l\'invariant, une régression ou un critère manqué sans signal se corrige ou devient une question',
+    'seul ce qui viole l\'invariant, une régression, un critère manqué sans signal ou un tel défaut dans une zone de sécurité se corrige ou devient une question',
   )
   has(section(6), 'les pistes (les constats des passes « bogues » qui ne violent pas l\'invariant')
-  has(template, 'un constat qui ne le viole pas se range sous « Pistes », sans question ni correctif, sauf une régression introduite par le diff, ou un constat sur le code du lot qui fait manquer un critère du ticket sans signal (le comportement promis ne se produit pas, et rien ne le dit), Important et corrigé')
+  has(template, 'un constat qui ne le viole pas se range sous « Pistes », sans question ni correctif, sauf une régression introduite par le diff, ou un constat sur le code du lot qui fait manquer un critère du ticket sans signal (le comportement promis ne se produit pas, et rien ne le dit), ou, revue de sécurité désactivée, un défaut dans une des zones de sa liste, Important et corrigé')
 })
 
 test('une question sensible née en cours de ticket part tout de suite, la recommandation codée ; le commit n’attend que les cas bloquants', () => {
@@ -551,10 +554,10 @@ test('worker autonome : l’avis du consultant à un seul moment hors auto, avan
   // Plus aucun avis avant le compte rendu, ni l'exception du worker sur Sonnet ni l'exemption du worker Fable.
   assert.ok(!section(10).includes('avant son compte rendu'), 'la section 10 parle encore d’un avis avant le compte rendu')
   assert.ok(!section(10).includes('advisor'), 'la section 10 nomme encore l’advisor')
-  // Le consultant d'un worker : Fable 5.2 pour un worker sur Opus ou Fable, Opus high passé à l'appel pour un worker sur Sonnet.
+  // Le consultant d'un worker : au réglage de son rôle pour un worker sur Opus ou Fable, celui de son autre rôle passé à l'appel pour un worker sur Sonnet.
   has(
     section(10),
-    'Le consultant d\'un worker est le spécialiste `agents:consultant`, sur Fable 5.2 medium que fixe son en-tête, pour un worker sur Opus comme pour un worker Fable ; un worker sur Sonnet passe à l\'appel le modèle `opus` et l\'effort `high`',
+    'Le consultant d\'un worker est le spécialiste `agents:consultant`, au réglage du rôle « Consultant », pour un worker sur Opus comme pour un worker Fable ; un worker sur un autre modèle (Sonnet, Haiku) passe à l\'appel le modèle et l\'effort du rôle « Consultant, depuis une discussion sur Sonnet », que donne la note du réglage',
     'Sa description est « Consultant · décision <id> »',
     '« Consultant indisponible : relu par moi-même. »',
   )
@@ -631,8 +634,8 @@ test('la consigne des relecteurs rend Important une régression, et les pistes l
     consigne,
     'une régression introduite par le diff (une entrée qui passait avant lui et qui maintenant lève, change de résultat ou est refusée) est Important, que le ticket ait un invariant ou non',
   )
-  has(section(2), 'sauf une régression introduite par le diff (section 7), Important, qui se corrige', 'sous « Pistes », sauf une régression ou un critère manqué sans signal, qui se corrige')
-  has(section(6), 'hors régressions et critères manqués sans signal, corrigés')
+  has(section(2), 'sauf une régression introduite par le diff (section 7), Important, qui se corrige', 'sous « Pistes », sauf une régression, un critère manqué sans signal ou un tel défaut dans une zone de sécurité, qui se corrige')
+  has(section(6), 'hors régressions, critères manqués sans signal et, revue de sécurité désactivée, défauts dans une des zones de sa liste, corrigés')
 })
 
 // Un groupe avait rangé sous « Pistes » un constat qui rendait une fonction muette (le comportement promis
@@ -673,7 +676,12 @@ test('la procédure ne coûte plus d’appel refusé et dit quand lancer la suit
   assert.ok(!section(4).includes('relancer les contrôles et les commiter. La suite complète tourne alors'), 'reste l’ordre « commiter, puis la suite »')
   has(section(2), '`--chemins <c> --chemins <c>…` (une option par chemin de la mission)', '`--faits <t> --faits <t>…` (une option par ticket déjà fait du groupe')
   has(section(2), 'dans un worker, la couture de test que fixe le ticket (ses critères, les tests qu\'il nomme) vaut la confirmation que `<tdd>` demande à la personne')
-  has(section(4), 'lancer la suite complète, une fois (dans le dépôt de flow-board', 'puis commiter les correctifs', 'une fusion dont le hook `pre-merge-commit` a passé ne la fait pas relancer', '(paramètre `timeout` de l\'outil Bash, 600000)')
+  has(section(4), 'lancer la suite complète, une fois (dans le dépôt de flow-board', 'puis commiter les correctifs', 'une fusion dont le hook `pre-merge-commit` a passé ne la fait pas relancer', 'une fusion dont le hook peut la relancer part d\'emblée en arrière-plan, sous surveillance (outil Monitor)')
+  // La file d'attente des suites complètes : une fusion peut attendre son tour au-delà du délai de l'outil Bash, et
+  // « pas de tour en 60 min » est une attente, relancée une fois par le worker lui-même.
+  has(section(4), 'Devant « pas de tour en 60 min » (la file d\'attente des suites complètes, à cette suite comme à une fusion), relancer de soi-même, une fois, sans question ni échec du ticket (une fusion refusée se défait d\'abord par `git merge --abort`)', 'au second refus, le dire au manager')
+  has(read('reference/procedure-groupe-fin.md'), '`git merge --no-edit <branche de travail>`, lancé d\'emblée en arrière-plan, sous surveillance (outil Monitor)', 'devant « pas de tour en 60 min », relancer la fusion de soi-même (`git merge --abort`, puis `git merge --no-edit <branche de travail>`, de nouveau en arrière-plan sous Monitor), une fois, sans question ni échec du ticket, et au second refus le dire au manager')
+  assert.ok(!read('reference/procedure-groupe-fin.md').includes('600000'), 'la procédure de fin nomme encore le délai de 600000 de l’outil Bash')
   has(section(6), 'de son worktree ou de son dossier de job `CLAUDE_JOB_DIR`, son sous-dossier `tmp` compris (pas un autre)')
   has(section(1), 'elle est due dès que le groupe compte au moins deux tickets très sensibles')
   has(section(10), 'Une recommandation prise en partie (un filtre sur deux, par exemple) se déclare dans `{"decided": …}` avec la partie laissée et sa raison, jamais comme « plus prudente » sans dire ce qui manque')
@@ -690,6 +698,53 @@ test('l’axe Spec des deux variantes vérifie « What to build » et confronte 
   ]) assert.equal(prompt.split(part).length - 1, 2, `pas dans les deux variantes : « ${part} »`)
 })
 
+// Chaque rapport de relecteur entrait en entier dans le contexte de la session : les deux variantes écrivent
+// les constats dans un fichier du dossier du relecteur, et la réponse n'en porte que le chemin et le compte.
+test('le relecteur d’un ticket écrit ses constats dans un fichier et n’en rend que le chemin et le compte, dans les deux variantes', () => {
+  const prompt = read('reference/prompt-relecteur.md')
+  const cut = prompt.indexOf('## Variante « axe Spec seul »')
+  assert.ok(cut > 0)
+  const variants = { 'deux axes': prompt.slice(0, cut), 'axe Spec seul': prompt.slice(cut) }
+  for (const [name, text] of Object.entries(variants)) {
+    for (const part of [
+      'Rapport, dans un fichier : écris tes constats dans `<dossier du relecteur>/constats.md` (par l\'outil Write)',
+      'un constat par titre `### `, chacun avec sa gravité (Important, ou Antérieur et sa gravité haute, moyenne ou basse), son fichier et sa déclaration, ce qui est attendu et ce qui est fait (son scénario : ce qui casse, pour quelle entrée), et les autres endroits du même motif',
+      'Ta réponse ne porte que le chemin de ce fichier, le compte des constats par gravité',
+      'vont dans `<dossier du relecteur>`, ton fichier de constats compris (le repli d\'une écriture refusée, plus bas, vaut aussi pour lui)',
+      'Sans dossier du relecteur dans ce prompt, ou sans aucun dossier où écrire, rends ton rapport dans ta réponse',
+    ]) assert.ok(text.includes(part), `${name} : « ${part} » manque`)
+  }
+  assert.ok(variants['deux axes'].includes('le compte des constats par gravité et par axe (Importants, Antérieurs, Mineurs)'))
+  has(
+    section(2),
+    'écrit ses constats dans `constats.md` de son dossier, celui que crée `consignes.mjs --relecteur` (point 7)',
+    'la session lit ce fichier constat par constat',
+    'corrige ou écarte chacun, et le laisse dans le dossier du relecteur jusqu\'à la fin du groupe',
+    'un relecteur qui ne rend ni chemin ni compte se relance une fois, comme un relecteur en échec',
+  )
+})
+
+// Un constat sur un chemin qui écrit une donnée gardée ne nommait que l'écrivain relu : l'axe Spec d'un ticket
+// sensible (variante « axe Spec seul ») liste tous les écrivains du champ, recherche citée.
+test('l’axe Spec seul d’un ticket sensible liste tous les écrivains d’une donnée gardée', () => {
+  const prompt = read('reference/prompt-relecteur.md')
+  const variant = prompt.slice(prompt.indexOf('## Variante « axe Spec seul »'))
+  const part = 'Pour chaque constat sur un chemin qui écrit une donnée gardée, donne la liste de tous les écrivains de ce champ, par une recherche citée (la commande et son résultat), et lesquels portent le même défaut.'
+  assert.ok(variant.includes(part), 'la variante Spec seul ne demande pas la liste des écrivains')
+})
+
+// L'axe Spec ne demandait que la phrase citée, et le rapport le fichier et la déclaration : seul l'axe Standards
+// demandait la ligne.
+test('l’axe Spec demande le fichier et la ligne de chaque constat, dans le gabarit à deux axes comme dans sa variante', () => {
+  const prompt = read('reference/prompt-relecteur.md')
+  const start = prompt.indexOf('## Variante « axe Spec seul »')
+  for (const text of [prompt.slice(0, start), prompt.slice(start)]) {
+    const axis = text.split('\n').filter(line => line.startsWith('**Axe Spec**'))
+    assert.equal(axis.length, 1)
+    assert.ok(axis[0].includes('Pour chaque constat : le fichier et la ligne, et la phrase du ticket ou de la spec citée : (a)'), 'fichier et ligne non demandés')
+  }
+})
+
 test('un worker ne demande jamais d’envoyer "sensitive" lui-même : il corrige la ligne et prévient', () => {
   // L'outil ne relaie pas "tickets" depuis un worker : aucun point de la section 2 ne doit lui faire envoyer "sensitive".
   assert.ok(!section(2).includes('(`"sensitive"` à l\'outil flow)'), 'le point 5 fait encore envoyer "sensitive" par le worker')
@@ -701,17 +756,19 @@ test('un ticket reclassé par un worker : la description de l’outil fait renvo
   assert.ok(toolSchema.includes('and resend with "sensitive": true each ticket its report reclassified (a worker cannot send it)'))
 })
 
-test('la passe « bogues » d’un ticket sensible cite le critère d’effort qui lui est propre, dans la méthode de sécurité', () => {
-  assert.ok(section(2).includes('selon le critère d\'effort de la passe « bogues » du fichier de méthode de la revue de sécurité'))
-  const method = read('reference/revue-securite.md')
-  assert.ok(method.includes('### Critère d\'effort de la passe « bogues » d\'un ticket sensible'))
-  assert.ok(register.includes('as the bug pass effort criterion of the security review method file decides') || read('hooks/catalog.ts').includes('as the bug pass effort criterion of the security review method file decides'))
+// Un rôle réglé autrement laissait la procédure nommer l'ancienne valeur : une revue s'y dit par son rôle.
+test('aucun fichier que suit une revue ne nomme son modèle ni son effort', () => {
+  const texts = { 'section 2': section(2), 'section 4': section(4), 'section 5': section(5), 'section 9': section(9), méthode: read('reference/revue-securite.md'), gabarit: read('reference/prompt-relecteur.md') }
+  for (const [where, text] of Object.entries(texts)) {
+    // « Opus » n'y reste que pour une session, un ticket ou un autre rôle ; un réglage de revue s'écrivait sous ces formes.
+    assert.deepEqual([where, text.match(/mod[èe]le opus|effort (?:low|medium|high|xhigh)|en (?:effort )?`?x?high`?|passe high|`x?high`|relecteur Opus|model: "|\/code-review x?high/g)], [where, null])
+  }
 })
 
 // Rétro de la mission « Coordinateur de parcours » : les passes « bogues » rendaient exactement 15 constats en xhigh et
 // 10 en high, le plafond de /code-review quelle que soit la taille du diff.
 test('la passe « bogues » passe --max-findings all, avec ou sans git', () => {
-  has(section(2), 'sans `--max-findings all`, elle s\'arrête, avec la table de recettes par défaut, à 10 constats en high et 15 en xhigh, quelle que soit la taille du diff')
+  has(section(2), 'sans `--max-findings all`, elle s\'arrête, avec la table de recettes par défaut, à un nombre fixe de constats selon le niveau, quelle que soit la taille du diff')
   has(section(9), 'la passe « bogues » prend pour arguments « <niveau> --max-findings all consignes : <chemin> », sans plage')
   has(template, 'lancée avec `--max-findings all`, elle range ses constats par gravité, les bogues d\'abord')
 })
@@ -720,7 +777,7 @@ test('la passe « bogues » passe --max-findings all, avec ou sans git', () => {
 // (deux fois sur deux) a montré que la seconde passe au premier plan.
 test('une /code-review ne se lance qu’une fois la précédente revenue', () => {
   has(section(2), 'Une `/code-review` ne se lance qu\'une fois la précédente revenue (sa notification reçue) : lancée pendant qu\'une autre tourne, elle passe au premier plan et retient la session jusqu\'à sa fin')
-  has(section(2), 'quand deux passes doivent tourner en même temps, la seconde se confie à un spécialiste relecteur (outil Agent, modèle opus, effort passé explicitement), qui la lance lui-même')
+  has(section(2), 'quand deux passes doivent tourner en même temps, la seconde se confie à un spécialiste relecteur (outil Agent, au modèle et à l\'effort du même rôle, passés explicitement), qui la lance lui-même')
 })
 
 // Un tour de revue était parti sur un instantané déjà périmé, que les contrôles avaient fait reprendre ;
@@ -877,14 +934,18 @@ test('en auto, un worker commite avec sa recommandation d’expérience et regro
   has(
     section(11),
     'Avant de déclarer une question, il la fond avec une question déjà ouverte sur le même élément (le même id et sa cible, renvoyés par `waiting` avec son texte complété',
-    'pose en une fois celles d\'un même message, et ne me reliste que les nouvelles, les autres par leur id',
+    'pose en une fois celles d\'un même message, et ne me pose que les nouvelles, sans relister les autres, que le tableau de bord porte',
+    'un message qui dit que d\'autres questions attendent les redonne toutes, entières (règle « Style de communication »)',
+    'le message qui la suit redonne les N questions (bloc « mode auto » de la consigne flow-board)',
   )
 })
 
 test('un worker renvoyé appliquer des correctifs amène la branche de travail ; les critères de la tâche de jugement sont une liste sous un titre stable', () => {
   has(
     section(11),
-    'Un message qui renvoie un worker appliquer des correctifs après un commit du manager sur la branche de travail lui dit d\'amener cette branche dans celle du groupe avant son geste de fin (le « Geste de fin » de `procedure-groupe-fin.md`, dont la règle d\'avance rapide reste)',
+    'Un message qui renvoie un worker appliquer des correctifs après un commit du manager sur la branche de travail lui dit l\'ordre : commiter d\'abord ses changements dans la branche du groupe, puis amener la branche de travail dans celle du groupe par son geste de fin (le « Geste de fin » de `procedure-groupe-fin.md`, avec ses règles : délai long, rebase d\'une branche réécrite, avance rapide)',
+    'avec des changements non commités, le worker ne doit ni les remettre à `HEAD` (il les perdrait) ni les mettre de côté',
+    'Message type : « Commite d\'abord tes changements dans la branche du groupe, puis fais ton geste de fin : il amène la branche de travail dans la tienne. »',
     'est sous « Critères de la tâche de jugement », à la fin de cette section',
     '\n### Critères de la tâche de jugement\n',
     '- **Jugement sur un existant** :\n',

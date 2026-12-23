@@ -10,7 +10,7 @@
 
 import type { Run } from '../types'
 import { hasBeenAuto } from './basics.ts'
-import { isOrdinaryCard, type LaunchCard } from './launch.ts'
+import { isManualOnly, isOrdinaryCard, type LaunchCard } from './launch.ts'
 
 /** Les deux modes qu'un clic peut garder. */
 export type DefaultMode = 'auto' | 'manual'
@@ -86,14 +86,14 @@ export type DefaultModeState = 'never' | DefaultMode | 'unread-form' | 'unread-r
 export const defaultModeStateOf = (r: DefaultModeRead): DefaultModeState => (r.state === 'read' ? r.mode : r.state === 'unread' ? (r.why === 'form' ? 'unread-form' : 'unread-read') : r.state)
 
 /**
- * Le mode mis en tête d'une carte de lancement prête, d'après l'état du réglage, dans cet ordre : une carte en xhigh,
+ * Le mode mis en tête d'une carte de lancement prête, d'après l'état du réglage, dans cet ordre : une carte du COO en xhigh,
  * manuel (son seul bouton) ; un réglage illisible, manuel ; pas encore choisi ou sans endroit, le mode gardé de la carte ;
  * une carte du COO gardée en manuel (sa raison l'emporte), manuel ; toute autre carte (carte du COO gardée en auto, carte
  * de rétro, carte « Pistes de rétro »), le réglage. Un relevé sans l'état (`undefined`, les lignes pures d'un test) rend
  * le mode gardé, comme avant le réglage. Ne change que l'ordre et la couleur des boutons : le clic garde le mode du bouton.
  */
 export const leadModeOf = (state: DefaultModeState | undefined, card: Pick<LaunchCard, 'id' | 'start' | 'folder' | 'of' | 'mode' | 'effort'>): DefaultMode => {
-  if (card.effort === 'xhigh') return 'manual'
+  if (isManualOnly(card)) return 'manual'
   if (state === 'unread-form' || state === 'unread-read') return 'manual'
   if (state === undefined || state === 'never' || state === 'nowhere') return card.mode
   if (isOrdinaryCard(card) && card.mode === 'manual') return 'manual'

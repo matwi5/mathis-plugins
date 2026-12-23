@@ -521,5 +521,44 @@ class StatusVocabularyTest(TicketRepo):
             check.staged()
 
 
+# L'exemple de ticket sensible de flow-board, que la consigne du découpage nomme : le ticket de son bloc de code.
+EXAMPLE = Path(__file__).resolve().parents[2] / "plugins/flow-board/reference/exemple-ticket-sensible.md"
+
+
+def example_ticket():
+    """Le ticket que montre l'exemple : le texte de son bloc « ```markdown », sans ses clôtures."""
+    m = re.search(r"^```markdown\n(.*?)^```$", EXAMPLE.read_text(encoding="utf-8"), re.M | re.S)
+    return m.group(1)
+
+
+class ExampleTicketTest(TicketRepo):
+    """L'exemple de ticket sensible sort des contrôles de tickets du pre-commit et de `renvois.py` sans refus :
+    sa forme est celle qu'ils lisent, ligne par ligne."""
+
+    def test_l_exemple_passe_les_controles_de_tickets_comme_ticket_neuf(self):
+        ticket = example_ticket()
+        # Les lignes que montre l'exemple, dans leur forme exacte, en tête de ligne.
+        for head in ("Pistes : ", "Zone sensible : oui", "Logique : ", "Jugement : ", "Design : ", "**Invariant :** « ",
+                     "Invariant relu : ", "Recherche : `", "Tests qui lisent la fonction : `", "**Status:** ready-for-agent"):
+            self.assertTrue(any(line.startswith(head) for line in ticket.split("\n")), head)
+        self.assertEqual(len(re.findall(r"^- \[ \] ", ticket, re.M)), 2)
+        self.stage(NEW, ticket)
+        with contextlib.redirect_stdout(io.StringIO()):
+            check.check_tickets([NEW])
+        self.assertEqual(check.WARNINGS, [])
+        # Très sensible : sans sa ligne « Invariant relu : », le même ticket serait refusé.
+        self.stage(NEW, re.sub(r"^Invariant relu : .*\n", "", ticket, flags=re.M))
+        self.assertEqual(len(check.new_very_sensitive_without_reread([NEW])), 1)
+
+    def test_l_exemple_et_son_ticket_passent_renvois_py(self):
+        import renvois
+        self.write("exemple.md", example_ticket())
+        for path in (EXAMPLE, self.repo / "exemple.md"):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = renvois.main([str(path)])
+            self.assertEqual(code, 0, out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

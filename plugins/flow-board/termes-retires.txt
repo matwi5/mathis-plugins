@@ -23,7 +23,7 @@
 0.78.0	session autonome
 0.78.0	linked session
 0.78.0	main discussion
-# La règle « Vérifier avant d'écrire » demande aussi les chemins qui lisent la donnée pour décider :
+# Le découpage d'un ticket sensible demande aussi les chemins qui lisent la donnée pour décider :
 0.81.0	write, merge or erase its data
 0.81.0	écrivent, fusionnent ou effacent ses données
 # La fin de mission : la livraison n'archive plus, la rétro ou « ✓ Archiver » au choix (mission « Fin de mission et livraison ») :
@@ -172,3 +172,61 @@
 0.93.0	Consulter l'advisor
 0.93.0	`auto` d'ordinaire
 0.93.0	"auto" by default
+0.94.0	timeout Bash à 600000
+0.94.0	de l'outil Bash, 600000
+0.94.0	de l'outil Bash à 600000
+# Revue de sécurité désactivée, un défaut dans une zone de sa liste se corrige aussi : les listes d’exceptions d’avant.
+0.94.0	hors régressions et critères manqués sans signal
+0.94.0	sauf une régression ou un critère manqué sans signal
+0.94.0	fail without a signal, which gets fixed
+# Le cadrage et le COO suivent le réglage de leur rôle, plus une valeur du code :
+0.94.0	Cadrage sur Fable 5.2
+0.94.0	cadrage sur Fable 5.2
+0.94.0	high et low ramenés à medium
+# Le repli de Fable suit le défaut du rôle, plus Opus écrit dans le code :
+0.94.0	retour sur Opus jusqu’à la fin de la session
+0.94.0	retour sur Opus jusqu'à la fin de la session
+0.94.0	reprends sur Opus là où tu t’es arrêté
+0.94.0	reprends sur Opus là où tu t'es arrêté
+# Un groupe sans logique part au réglage de son rôle, plus sur Sonnet écrit dans le code :
+0.94.0	part en worker Sonnet high
+0.94.0	Sonnet high, sans logique
+0.94.0	Un groupe annoncé « Sonnet high » part sur Sonnet
+0.94.0	l’effort calculé sur la ligne de son groupe
+0.94.0	l’effort calculé sur la ligne du groupe
+# Un choix de conception restant se dit par `--conception`, sans valeur : la fiche de lancement porte l'effort.
+0.94.0	seul `--effort high` s'ajoute à la commande
+0.94.0	--effort high s'il reste au groupe un choix de conception
+0.94.0	passe en high un groupe à qui il reste un choix de conception
+# Un worker lancé hors fiche (diagnostic d'un bug, pistes d'une rétro) part au modèle et à l'effort de son rôle, par un nom court :
+0.94.0	claude-opus-5-5
+0.94.0	OPUS_APP_ID
+0.94.0	OPUS_CLI_ALIAS
+0.94.0	high pour une première tentative ; xhigh pour une deuxième
+0.94.0	Opus high, puis xhigh
+0.94.0	Opus high, then xhigh
+# Une consigne de revue nomme son rôle ou en lit la valeur, jamais un modèle ni un effort écrits d'avance :
+0.94.0	critère d'effort de la passe « bogues »
+0.94.0	bug pass effort criterion
+0.94.0	its bug pass runs in xhigh
+0.94.0	modèle opus passé explicitement
+0.94.0	toutes les revues restent sur Opus
+0.94.0	10 constats en high et 15 en xhigh
+0.94.0	10 findings in high and 15 in xhigh
+# Les règles d'une mission nomment le rôle d'une revue, d'un ticket ou d'une relance, plus un modèle ni un effort :
+0.94.0	relecteur Opus
+0.94.0	spécialiste Opus en lecture seule
+0.94.0	une seule passe high
+0.94.0	cette passe high
+0.94.0	sa propre passe high
+0.94.0	la passe high d'après les correctifs
+0.94.0	passe « bogues » en xhigh
+0.94.0	passe la session en Opus xhigh
+0.94.0	ne part jamais sur Sonnet
+0.94.0	xhigh se prend par la ligne « Jugement »
+0.94.0	Revues dans un spécialiste Opus, effort selon l'enjeu
+0.94.0	Bug qu'Opus n'a pas résolu
+0.94.0	bug qu'Opus n'a pas résolu
+0.94.0	bug qu’Opus n’a pas résolu
+0.94.0	a bug Opus did not solve
+0.94.0	seul spécialiste que Claude lance de lui-même sur Fable

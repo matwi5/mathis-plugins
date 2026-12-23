@@ -212,7 +212,8 @@ class StagedSuiteTest(unittest.TestCase):
 
     def test_decoupage_seul_ne_lance_que_test_check_tickets(self):
         # Attendu changé par le ticket 16 : decoupage.ts, seul déclencheur indexé, ne fait plus lancer la
-        # suite entière, mais le seul test qui le lit.
+        # suite entière, mais le seul test qui le lit. Attendu changé par le passage à la suite Python ciblée :
+        # le fichier part dans la liste des fichiers choisis, sous la ligne des tests ciblés.
         write(self.repo, f"scripts/tests/{check.TICKETS_TEST}", GREEN)
         git(self.repo, "add", ".")
         git(self.repo, "commit", "-q", "-m", "test des tickets")
@@ -222,11 +223,13 @@ class StagedSuiteTest(unittest.TestCase):
         with patch:
             out = self.staged()
         self.assertEqual(len(runs), 1)
-        self.assertEqual(self.only, [check.TICKETS_TEST])
-        self.assertIn(f"{check.TICKETS_TEST} seul", out)
+        self.assertEqual(self.only, [[check.TICKETS_TEST]])
+        self.assertIn(f"→ suite Python : tests ciblés face à l'index : {check.TICKETS_TEST}", out)
         self.assertIn("Ran 1 test", out)
 
-    def test_decoupage_et_un_script_lancent_toute_la_suite(self):
+    def test_decoupage_et_un_script_lancent_leurs_seuls_tests(self):
+        # Attendu changé par le passage à la suite Python ciblée : plus la suite entière, mais le test des
+        # tickets et celui du script, en un seul lancement.
         write(self.repo, f"scripts/tests/{check.TICKETS_TEST}", GREEN)
         git(self.repo, "add", ".")
         git(self.repo, "commit", "-q", "-m", "test des tickets")
@@ -235,27 +238,31 @@ class StagedSuiteTest(unittest.TestCase):
         git(self.repo, "add", "plugins/flow-board/hooks/decoupage.ts", "scripts/valeur.py")
         runs, patch = self.counted_suites()
         with patch:
-            self.staged()
+            out = self.staged()
         self.assertEqual(len(runs), 1)
-        self.assertEqual(self.only, [None])
+        self.assertEqual(self.only, [[check.TICKETS_TEST, "test_valeur.py"]])
+        self.assertIn("Ran 2 tests", out)
 
-    def test_decoupage_seul_sans_le_test_des_tickets_lance_toute_la_suite(self):
-        # Jamais une passe vide : sans le fichier dans la copie, la suite entière.
+    def test_decoupage_seul_sans_le_test_des_tickets_passe_sans_lancement(self):
+        # Attendu changé par le passage à la suite Python ciblée : sans le fichier dans la copie, la liste est
+        # vide, le commit passe sans lancement et le dit (plus de repli sur la suite entière).
         write(self.repo, "plugins/flow-board/hooks/decoupage.ts", "export const register = 2\n")
         git(self.repo, "add", "plugins/flow-board/hooks/decoupage.ts")
         runs, patch = self.counted_suites()
         with patch:
             out = self.staged()
-        self.assertEqual(self.only, [None])
-        self.assertIn("Ran 3 tests", out)
+        self.assertEqual(runs, [])
+        self.assertIn("→ suite Python : aucun test ciblé face à l'index", out)
 
-    def test_une_documentation_de_scripts_seule_lance_la_suite(self):
+    def test_une_documentation_de_scripts_seule_qu_aucun_test_ne_nomme_ne_lance_rien(self):
+        # Attendu changé par le passage à la suite Python ciblée : aucun fichier de test ne porte ce nom.
         write(self.repo, "scripts/LISEZ-MOI.md", "# Scripts\n")
         git(self.repo, "add", "scripts/LISEZ-MOI.md")
         runs, patch = self.counted_suites()
         with patch:
-            self.staged()
-        self.assertEqual(len(runs), 1)
+            out = self.staged()
+        self.assertEqual(runs, [])
+        self.assertIn("→ suite Python : aucun test ciblé face à l'index", out)
 
     def test_sans_script_ni_register_pas_de_suite(self):
         write(self.repo, "README.md", "# Essai relu\n")

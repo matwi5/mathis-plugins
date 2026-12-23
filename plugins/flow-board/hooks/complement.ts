@@ -71,10 +71,25 @@ const HEAD = /^([A-Z][0-9]{1,4}):/
  * lu n'est que comparé aux ids du fichier ; le reste du texte n'est jamais lu.
  */
 export const copyStatusFor = (text: string, entries: readonly RoadmapEntry[] | null): string => {
+  const target = complementTarget(text, entries)
+  return target?.kind === 'open' ? `${COMPLEMENT_PREFIX}${target.id}` : 'à décider'
+}
+
+/**
+ * L'entrée que vise une déclaration à tête « R49: », lue comme `copyStatusFor` la lira à la recopie : `open`, elle
+ * recevra le complément ; `closed`, elle existe mais ne le peut pas (faite, écartée, lancée, elle-même un complément) ;
+ * `absent`, aucun id du fichier ; `unread`, la feuille de route n'est pas lue (`null`). `null` sans tête en forme.
+ */
+export const complementTarget = (
+  text: string,
+  entries: readonly RoadmapEntry[] | null,
+): { id: string; kind: 'open'; of: RoadmapEntry } | { id: string; kind: 'closed'; of: RoadmapEntry } | { id: string; kind: 'absent' } | { id: string; kind: 'unread' } | null => {
   const id = HEAD.exec(text)?.[1]
-  if (id === undefined || entries === null) return 'à décider'
+  if (id === undefined) return null
+  if (entries === null) return { id, kind: 'unread' }
   const of = entries.find(x => x.id === id)
-  return of && !isComplement(of) && takesComplement(of) ? `${COMPLEMENT_PREFIX}${id}` : 'à décider'
+  if (!of) return { id, kind: 'absent' }
+  return !isComplement(of) && takesComplement(of) ? { id, kind: 'open', of } : { id, kind: 'closed', of }
 }
 
 /** Les compléments rangés avec une entrée, dans l'ordre du fichier. */

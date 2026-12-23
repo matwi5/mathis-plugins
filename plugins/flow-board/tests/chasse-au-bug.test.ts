@@ -57,6 +57,8 @@ test('le Diagnostic écrit le correctif comme un ticket, qui passe en Implément
   world(on)
   const note = await $.skill.prompt({ skill: 'mattpocock-skills:diagnosing-bugs', text: 'b' })
   expect(note.text).toMatch(AS_TICKET)
+  // Le ticket de correctif très sensible porte la ligne « Invariant relu : » que le pre-commit exige, dans les mots du découpage.
+  expect(note.text).toContain('an invariant when it touches a sensitive area; a very sensitive ticket says on a line of its own, starting with « Invariant relu : », against which series of recommendations already taken and which criteria its invariant was reread, and when)')
   expect(note.text).toMatch(/cleanup \(phase 6: only remove the \[DEBUG-…\] markers and the throwaway prototypes/)
   expect(note.text).not.toMatch(OLD_FIX)
   // L'appel que dicte l'étape, rejoué tel quel : ses deux drapeaux sont lus, aucune clé n'est ignorée.

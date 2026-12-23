@@ -76,6 +76,29 @@ test('chez le manager : un choix « validation sautée » qui dit « bouton » n
   expect(experienceChoiceNotice([...skipped, ...reco], false)).toContain('"Le bouton « Lancer » passe à gauche" reads')
 })
 
+// L'indice avait sonné à faux quatre fois dans une même mission : un invariant déclaré par réglage qui parlait d'un
+// texte montré, et deux choix de worker sur la documentation.
+test('l’indice « choix d’expérience » : jamais sur un invariant déclaré par réglage, ni sur un mot d’interface dans une proposition qui nomme un document ou un brief', () => {
+  const hint = (what: string) => experienceChoiceNotice([{ what, origin: 'recommendation' }], false)
+  // Le choix des pistes qui était juste reste compté.
+  expect(hint('le bouton d’avis envoie un texte fixe')).toContain('reads like an experience choice')
+  // Un invariant déclaré par la case « Invariant d'un ticket », seul ou derrière « Zone sensible : ».
+  for (const what of [
+    'Réglage : Invariant d\'un ticket : le texte montré ne perd jamais une ligne',
+    'Zone sensible : Réglage : Invariant d\'un ticket : le texte montré ne perd jamais une ligne',
+    'Zone sensible : Réglage : Invariant d’un ticket : le bouton ne supprime jamais rien',
+  ])
+    expect([what, hint(what)]).toEqual([what, ''])
+  // Une autre case garde l'indice comme avant.
+  expect(hint('Réglage : Décision déjà prise contredite : le bouton passe à gauche')).toContain('reads like an experience choice')
+  // Un mot d'interface dans une proposition qui nomme un fichier de documentation ou un brief ne compte plus.
+  for (const what of ['l’index des boutons du README', 'le brief dit quand le bouton paraît', 'la liste des boutons de docs/vue.md', 'les libellés du CHANGELOG'])
+    expect([what, hint(what)]).toEqual([what, ''])
+  // Il compte toujours dans une autre proposition du même texte.
+  expect(hint('le README est à jour ; le bouton passe à gauche')).toContain('reads like an experience choice')
+  expect(hint('le bouton passe à gauche, comme le dit le README')).toContain('reads like an experience choice')
+})
+
 test('dans un worker : même tri par origine', () => {
   expect(experienceChoiceNotice([{ what: 'Découpage validé sans bouton', origin: 'skipped-validation' }], true)).toBe('')
   expect(experienceChoiceNotice([{ what: 'Un bouton de plus sur la carte', origin: 'recommendation' }], true)).toContain('send it to your manager by SendMessage')

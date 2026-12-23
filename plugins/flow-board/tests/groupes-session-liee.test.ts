@@ -157,18 +157,18 @@ test('« ↗ Worker » : l’effort calculé, sans question d’effort ; xhigh v
   await ui.press({ key: 'launch-linked-B' })
   const text = filled.at(-1)!
   // medium et high : l'effort calculé par le mod, sur la ligne du groupe.
-  expect(text).toContain('Effort de la session (<effort>) : l’effort calculé sur la ligne du groupe')
+  expect(text).toContain('Effort de la session (<effort>) : l’effort calculé, celui de la ligne du groupe')
   expect(text).toContain("Dis-moi en une ligne l'effort pris et, s'il s'écarte du calcul, pourquoi.")
   // La tâche de jugement et la tâche d'exécution : leurs critères sont à la section 11 de la procédure (son
   // annexe pour le manager), que la demande fait lire avant de lancer ; le xhigh d'un ticket « Jugement : oui »
   // vient du mod de la session, le temps du ticket.
-  expect(text).toContain("Critères du calcul, de la tâche de jugement et de la tâche d'exécution")
+  expect(text).toContain('Critères : section 11 de ')
   expect(text).toMatch(/section 11 de \S*reference\/effort-workers\.md, à lire avant de lancer/)
-  expect(text).toContain('pendant un ticket « Jugement : oui », en xhigh : ne relève pas son effort pour ces tickets')
+  expect(text).toContain('Pendant un ticket sensible, « Jugement : oui » ou « Design : oui », le mod de la session relève lui-même son effort')
   // Plus aucune question d'effort ; Fable, du seul bouton.
   expect(text).toContain("Ne me pose aucune question sur l'effort.")
   expect(text).not.toContain('(Recommandé)')
-  expect(text).toContain('Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable » le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »).')
+  expect(text).toContain('Tu ne prends jamais Fable seul : seul mon bouton « ↗ Fable », ou un rôle que j’ai réglé sur Fable, le donne, et tu ne le suggères que pour relancer un ticket qui bute après trois approches (section 11, « Ticket qui bute »).')
   expect(text).not.toContain('"model": "fable"')
   expect(text).not.toContain('Si je réponds')
   // Sans ticket de jugement dans le groupe, pas de worker autonome, ni de plafond de l'app à lever.
@@ -223,8 +223,8 @@ test('« ↗ xhigh » suit « ↗ Worker » sur chaque groupe prêt, jamais sur 
     for (const id of ['A', 'B']) expect(await ui.find({ key: `next-xhigh-${id}` })).toBeUndefined()
     for (const id of ['A', 'B']) expect(await ui.find({ key: `next-fable-${id}` })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /« ↗ xhigh » : la même session, lancée en xhigh/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /« ↗ Fable » : un worker Fable, sur Fable 5\.2 high, sans question : le seul chemin vers Fable/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /son mod la passe en xhigh le temps d'un ticket « Jugement : oui »/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /« ↗ Fable » : un worker Fable, à l'effort de son rôle, sans question\.$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /son mod monte l'effort le temps d'un ticket de jugement ou de design/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /pour un jugement de code|pour un groupe qui demande du jugement/ })).toBeUndefined()
     await ui.unmount()
   }
@@ -261,7 +261,7 @@ test('« Prochaine étape » : « ↗ xhigh » suit le worker du groupe proposé
   const again = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
   await again.press({ key: 'group-linked-cancel-A' })
   await again.press({ key: 'next-fable-A' })
-  expect(filled.at(-1)).toContain('Effort de la session (<effort>) : high, pour le worker Fable (Fable 5.2 high, choisi par moi au tableau de bord')
+  expect(filled.at(-1)).toContain('Effort de la session (<effort>) : high, pour le worker Fable (Fable high, choisi par moi au tableau de bord')
   await again.unmount()
 })
 
@@ -291,11 +291,11 @@ test('l’appui sur « ↗ Fable » (ligne du groupe et carte « Prochaine étap
   const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
   await ui.press({ key: 'launch-fable-B' })
   const text = filled.at(-1)!
-  expect(text).toMatch(/^Confie ce groupe à un worker, pour la mission « Lot » : Groupe B \(App\) : 1\) b1 — Deux — Fable 5\.2 high, imposé\./)
-  expect(text).toContain("Effort de la session (<effort>) : high, pour le worker Fable (Fable 5.2 high, choisi par moi au tableau de bord ; ne me pose aucune question sur l'effort).")
+  expect(text).toMatch(/^Confie ce groupe à un worker, pour la mission « Lot » : Groupe B \(App\) : 1\) b1 — Deux — Fable high, imposé\./)
+  expect(text).toContain("Effort de la session (<effort>) : high, pour le worker Fable (Fable high, choisi par moi au tableau de bord ; ne me pose aucune question sur l'effort).")
   expect(text).not.toContain('start_session ne donne jamais à une session un effort plus haut')
   // Le chemin Fable n'a pas d'arrêt pour monter l'effort de cette discussion : le toast ne le demande pas.
-  expect(toasts.at(-1)).toBe('Worker pour B sur Fable 5.2 high : la demande est dans le prompt, Entrée pour la lancer')
+  expect(toasts.at(-1)).toBe('Worker pour B sur Fable high : la demande est dans le prompt, Entrée pour la lancer')
   await ui.unmount()
 })
 

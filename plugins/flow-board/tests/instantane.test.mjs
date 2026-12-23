@@ -1024,6 +1024,9 @@ test('--clean refuse tant que le ticket n’est pas commité, ou commité sans s
     let out = snap(dir, '--clean', 'T23')
     assert.equal(out.status, 1)
     assert.match(out.stderr, /ÉCHEC : l'index ou l'arbre de travail portent encore un changement de a\.txt, b\.txt face à HEAD/)
+    // Le remède d'un correctif pas encore commité : reposer l'instantané, puis une passe de plus, jamais la référence
+    // retirée à la main (le hook du dépôt mathis-plugins porte la même phrase).
+    assert.ok(out.stderr.includes("reposer l'instantané sur la version à commiter (snapshot.mjs <ticket> <fichiers>), puis une passe de plus, au niveau de la passe « bogues », sur ce qui a changé depuis le premier instantané, avant le commit et snapshot.mjs --clean"), out.stderr)
     assert.ok(hasRef(dir, T('T23')))
     // Un seul des deux fichiers commité : refusé, et seul l'autre est nommé.
     git(dir, 'commit', '-q', '-m', 'moitié', '--', 'a.txt')

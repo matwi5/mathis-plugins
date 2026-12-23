@@ -18,7 +18,7 @@ Aide-mémoire du noyau `procedure-groupe.md` (dans le dossier de ce fichier), à
 
 ## Redéposer ou relire
 
-- Un rapport de relecteur reçu ou attendu avant la compaction : `node <dossier de flow-board>/scripts/rapports-specialistes.mjs <transcript de la session> --prefixe "<nom du relecteur>"`, jamais en fouillant le transcript (tête du noyau).
+- Un rapport de relecteur reçu ou attendu avant la compaction : `node <dossier de flow-board>/scripts/rapports-specialistes.mjs <transcript de la session> --prefixe "<nom du relecteur>"`, jamais en fouillant le transcript (tête du noyau) ; celui de la revue d'un ticket ne porte que le chemin de son `constats.md` et un compte, et la commande donne ce fichier à la suite, tel que le transcript du relecteur l'a écrit.
 - Les choix déclarés et les pistes : le fichier de notes (section 1) ; un relecteur encore attendu s'attend par sa notification (section 3).
 - Le fichier de décisions, dans le clone principal, par ses titres puis par plages (tête du noyau, section 2, point 1).
 
@@ -26,5 +26,6 @@ Aide-mémoire du noyau `procedure-groupe.md` (dans le dossier de ce fichier), à
 
 - Le ticket en cours : la section 2, dans `procedure-groupe-ticket.md`.
 - Les règles de travail : la section 3, dans le noyau.
+- Les règles d'une mission : `regles-mission.md` (tête du noyau).
 - Le dernier ticket commité et relu : `procedure-groupe-fin.md` (sections 4 à 6).
 - Un cas nommé (ticket qui bute, essai, poste sans Node, preuve du rouge) : `procedure-groupe-cas.md`.

@@ -47,14 +47,13 @@ const decision = (board: Board, group = 'E', over: { card?: (text: string) => st
   const run = runOf(board)
   const name = briefFileName(run.id, group, over.at ?? BRIEF_AT)!
   const brief = `${TMP}/${name}`
-  const own = launchCard(run, group, { model: 'opus', effort: 'medium' }, true)
+  const own = launchCard(run, group, { model: 'opus', effort: 'medium', conception: 'high' }, true)
   const text = own ? launchCardText(own) : '{}'
   const asked: string[] = []
   const reader: ApprovalReader = {
     here: 's',
     stored: board,
     tempDir: TMP,
-    isRepo: true,
     now: 10_000,
     card: async path => {
       asked.push(path)
@@ -63,6 +62,8 @@ const decision = (board: Board, group = 'E', over: { card?: (text: string) => st
     scriptReal: SCRIPT,
     folders: ['/proj'],
     isScriptIntact: true,
+    // Le texte que le mod a gardé en écrivant la fiche, sous la clé de cet envoi seulement.
+    written: async send => (send === `${run.id}/${group}/3000/1` ? text : null),
     ...over.reader,
   }
   const e = (command: string, more: Record<string, unknown> = {}) => ({ tool: 'Bash', input: { command }, ...more })
@@ -87,7 +88,7 @@ test('décision : brief d’une autre mission, d’un groupe inconnu du plan, d�
   const run = { ...newRun('implement', 1_000, 'Boutique'), owner: 's' }
   const onlyE = startLinkedGroups(applyReport({ ...emptyBoard('', 'p'), session: 's', deleted: [], runs: [run], activeId: run.id }, LOT, 2_000).board, ['E'], 3_000)!.board
   const never = decision(onlyE, 'A')
-  expect(await launchApproval(never.e(never.command), onlyE, SCRIPT, { ...never.reader, card: async () => launchCardText({ mission: never.run.id, group: 'A', at: 3_000, seq: 1, title: 'Boutique · Groupe A · Code', worktree: 'groupe-boutique-A', model: 'opus', effort: 'medium' }) })).toBeNull()
+  expect(await launchApproval(never.e(never.command), onlyE, SCRIPT, { ...never.reader, card: async () => launchCardText({ mission: never.run.id, group: 'A', at: 3_000, seq: 1, title: 'Boutique · Groupe A · Code', worktree: 'groupe-boutique-A', model: 'opus', effort: 'medium', conception: 'high' }) })).toBeNull()
   const paths = [
     `${TMP}/${briefFileName('autre-mission', 'E', BRIEF_AT)}`,
     `${TMP}/${briefFileName(`${id}-x`, 'E', BRIEF_AT)}`,
@@ -128,11 +129,11 @@ test('décision : le brief d’un envoi précédent (son heure est antérieure �
   expect(await launchApproval(odd.e(odd.command), board, SCRIPT, odd.reader)).toBeNull()
 })
 
-test('décision : fiche absente, illisible, hors forme, ou dont une valeur n’est pas celle que le tableau de bord garde ou recompose pour cet envoi : rien, un cas par valeur', async () => {
+test('décision : fiche absente, illisible, hors forme, ou dont une valeur n’est pas celle du texte gardé pour cet envoi : rien, un cas par valeur', async () => {
   const board = sentBoard()
   const base = decision(board)
   const card = JSON.parse(base.text)
-  expect(Object.keys(card)).toEqual(['mission', 'group', 'at', 'seq', 'title', 'worktree', 'model', 'effort'])
+  expect(Object.keys(card)).toEqual(['mission', 'group', 'at', 'seq', 'title', 'worktree', 'model', 'effort', 'conception'])
   const cases: [string, (text: string) => string | null][] = [
     ['absente', () => null],
     ['vide', () => ''],
@@ -147,11 +148,11 @@ test('décision : fiche absente, illisible, hors forme, ou dont une valeur n’e
     ['un titre d’option', () => launchCardText({ ...card, title: '--dangerously-skip-permissions' })],
     ['un autre worktree', () => launchCardText({ ...card, worktree: 'groupe-boutique-A' })],
     ['un worktree hors du dossier', () => launchCardText({ ...card, worktree: '../../ailleurs' })],
-    ['sans worktree dans un dépôt', () => launchCardText({ mission: card.mission, group: card.group, at: card.at, seq: card.seq, title: card.title, model: card.model, effort: card.effort })],
+    ['sans worktree dans un dépôt', () => launchCardText({ mission: card.mission, group: card.group, at: card.at, seq: card.seq, title: card.title, model: card.model, effort: card.effort, conception: card.conception })],
     ['un modèle hors liste', () => launchCardText({ ...card, model: 'fable' })],
     ['un effort hors liste', () => launchCardText({ ...card, effort: 'max' })],
     ['une clé de plus', () => launchCardText({ ...card, extra: true } as any)],
-    ['un autre ordre des clés', () => `${JSON.stringify({ group: card.group, mission: card.mission, at: card.at, seq: card.seq, title: card.title, worktree: card.worktree, model: card.model, effort: card.effort }, null, 2)}\n`],
+    ['un autre ordre des clés', () => `${JSON.stringify({ group: card.group, mission: card.mission, at: card.at, seq: card.seq, title: card.title, worktree: card.worktree, model: card.model, effort: card.effort, conception: card.conception }, null, 2)}\n`],
     ['une autre mise en forme', text => JSON.stringify(JSON.parse(text))],
     ['du texte après', text => `${text}{"model":"sonnet"}`],
   ]
@@ -159,17 +160,38 @@ test('décision : fiche absente, illisible, hors forme, ou dont une valeur n’e
     const d = decision(board, 'E', { card: change })
     expect([name, await launchApproval(d.e(d.command), board, SCRIPT, d.reader)]).toEqual([name, null])
   }
-  // Seuls le modèle et l'effort se lisent dans la fiche, dans leurs listes fermées.
-  for (const [model, effort] of [['sonnet', 'high'], ['opus', 'xhigh'], ['opus', 'high']] as const) {
+  // Une fiche réécrite avec un autre modèle ou un autre effort, même des listes : ce n'est plus le texte écrit.
+  for (const [model, effort] of [['sonnet', 'medium'], ['sonnet', 'high'], ['opus', 'xhigh'], ['opus', 'high']] as const) {
     const d = decision(board, 'E', { card: () => launchCardText({ ...card, model, effort }) })
-    expect([model, effort, await launchApproval(d.e(d.command), board, SCRIPT, d.reader)]).toEqual([model, effort, `${d.run.id}/E/3000/1`])
+    expect([model, effort, await launchApproval(d.e(d.command), board, SCRIPT, d.reader)]).toEqual([model, effort, null])
   }
-  // Le worktree se compare selon le dossier : sans git, une fiche avec worktree ne nomme pas l'envoi.
-  const noGit = decision(board, 'E', { reader: { isRepo: false } })
-  expect(await launchApproval(noGit.e(noGit.command), board, SCRIPT, noGit.reader)).toBeNull()
-  // Le titre de la mission changé depuis l'envoi : le titre recomposé n'est plus celui de la fiche.
-  const renamed: Board = { ...board, runs: board.runs.map(r => ({ ...r, title: 'Boutique en ligne' })) }
-  expect(await launchApproval(base.e(base.command), renamed, SCRIPT, base.reader)).toBeNull()
+  // Témoin : la fiche telle qu'écrite.
+  expect(await launchApproval(base.e(base.command), board, SCRIPT, base.reader)).toBe(`${base.run.id}/E/3000/1`)
+})
+
+test('décision : la fiche se compare au texte gardé pour cet envoi, lui seul : absent, illisible ou d’un autre envoi, rien ; ce que la mission dit depuis n’y change rien', async () => {
+  const board = sentBoard()
+  const d = decision(board)
+  const key = `${d.run.id}/E/3000/1`
+  const verdict = (written: ApprovalReader['written'], now: Board = board) => launchApproval(d.e(d.command), now, SCRIPT, { ...d.reader, stored: now, written })
+  // Une session relancée depuis l'envoi, ou un envoi d'avant la mise à jour : aucun texte gardé.
+  expect(await verdict(async () => null)).toBeNull()
+  for (const odd of [undefined, '', 42, {}, [d.text]]) expect([odd, await verdict(async () => odd as unknown as string)]).toEqual([odd, null])
+  // La clé demandée est celle de l'envoi qui attend, entière.
+  const asked: string[] = []
+  expect(await verdict(async send => (asked.push(send), d.text))).toBe(key)
+  expect(asked).toEqual([key])
+  // Un second envoi du même groupe : sa clé n'a pas l'ancien texte.
+  const again: Board = { ...board, runs: board.runs.map(r => ({ ...r, groups: r.groups!.map(g => (g.id === 'E' ? { ...g, linked: { ...g.linked!, at: 3_200 } } : g)) })) }
+  expect(await verdict(d.reader.written, again)).toBeNull()
+  // Le numéro court noté, ou la mission renommée, depuis l'envoi : c'est le texte écrit qui compte ; une fiche au titre neuf n'est pas ce texte.
+  for (const over of [{ shortNumber: { n: 51, at: 5_000 } }, { title: 'Boutique en ligne' }]) {
+    const changed: Board = { ...board, runs: board.runs.map(r => ({ ...r, ...over }) as Run) }
+    expect([over, await verdict(d.reader.written, changed)]).toEqual([over, key])
+    const retitled = d.text.replace('"Boutique · Groupe E · Icône"', '"M51 · Groupe E · Icône"')
+    expect(retitled).not.toBe(d.text)
+    expect(await launchApproval(d.e(d.command), changed, SCRIPT, { ...d.reader, stored: changed, card: async () => retitled })).toBeNull()
+  }
 })
 
 test('décision : le chemin du script ou du brief sous une autre forme du même chemin, un chemin de script non posé ou hors de sa garde : rien, un cas par forme', async () => {
@@ -239,18 +261,18 @@ test('décision : une commande composée, même si elle contient la commande du 
     `${one}\n`,
     `\n${one}`,
     `${one}\r`,
-    `${one}\t--effort high`,
+    `${one}\t--conception`,
     `${one} `,
     ` ${one}`,
-    `${one}  --effort high`,
+    `${one}  --conception`,
     `node  ${SCRIPT} ${d.brief}`,
     `${one} # commentaire`,
-    `${one} \\\n--effort high`,
+    `${one} \\\n--conception`,
     `${one} --ajout ${TMP}/a.md;id`,
     `${one} --ajout ${TMP}/*.md`,
     `${one} --ajout ${TMP}/{a,b}.md`,
-    `${one}${ch(0x2028)}--effort high`,
-    `${one}${ch(0xa0)}--effort high`,
+    `${one}${ch(0x2028)}--conception`,
+    `${one}${ch(0xa0)}--conception`,
   ]
   for (const command of composed) expect([command, await launchApproval(d.e(command), board, SCRIPT, d.reader)]).toEqual([command, null])
   expect(composed.every(command => launchWords(command, SCRIPT) === null)).toBe(true)
@@ -258,7 +280,7 @@ test('décision : une commande composée, même si elle contient la commande du 
   expect(launchWords(`${one} --ajout ${TMP}/${'a'.repeat(2000)}`, SCRIPT)).toBeNull()
 })
 
-test('décision : argument inconnu, donné deux fois, sans valeur, --effort autre que high, --ajout hors du dossier du brief ou d’un nom hors forme, --permission-mode bypassPermissions ou inconnu : rien, un cas par forme', async () => {
+test('décision : argument inconnu, donné deux fois, sans valeur, --effort quelle que soit sa valeur, --conception suivi d’une valeur, --ajout hors du dossier du brief ou d’un nom hors forme, --permission-mode bypassPermissions ou inconnu : rien, un cas par forme', async () => {
   const board = sentBoard()
   const d = decision(board)
   const one = d.command
@@ -269,6 +291,16 @@ test('décision : argument inconnu, donné deux fois, sans valeur, --effort autr
     `${one} autre.md`,
     `${one} ${d.brief}`,
     `${one} --effort`,
+    `${one} --effort high`,
+    `${one} --conception high`,
+    `${one} --conception --conception`,
+    `${one} --conception=high`,
+    `${one} --Conception`,
+    `${one} --conception --effort high`,
+    `${one} --conception --ajout`,
+    `${one} --ajout --conception`,
+    `${one} --permission-mode --conception`,
+    `${one} --conception ${TMP}/a.md`,
     `${one} --effort medium`,
     `${one} --effort xhigh`,
     `${one} --effort max`,
@@ -294,10 +326,10 @@ test('décision : argument inconnu, donné deux fois, sans valeur, --effort autr
   ]
   for (const command of bad) expect([command, await launchApproval(d.e(command), board, SCRIPT, d.reader)]).toEqual([command, null])
   // Témoins : les formes que le script accepte.
-  for (const good of [`${one} --effort high`, `${one} --ajout ${TMP}/ajout_E-2.md`, `${one} --permission-mode plan --effort high --ajout ${TMP}/a.md`]) {
+  for (const good of [`${one} --conception`, `${one} --conception --permission-mode auto`, `${one} --ajout ${TMP}/ajout_E-2.md`, `${one} --permission-mode plan --conception --ajout ${TMP}/a.md`]) {
     expect([good, await launchApproval(d.e(good), board, SCRIPT, d.reader)]).toEqual([good, `${d.run.id}/E/3000/1`])
   }
-  expect(launchWords(`${one} --permission-mode plan --effort high --ajout ${TMP}/a.md`, SCRIPT)).toEqual({ brief: d.brief, mode: 'plan', effort: 'high', addition: `${TMP}/a.md` })
+  expect(launchWords(`${one} --permission-mode plan --conception --ajout ${TMP}/a.md`, SCRIPT)).toEqual({ brief: d.brief, mode: 'plan', isDesign: true, addition: `${TMP}/a.md` })
 })
 
 test('décision : un spécialiste, un autre outil, une entrée hors forme, une discussion qui travaille pour une autre, une mission tenue ailleurs, archivée, en pause, sans mission active, une session déjà notée ou en conflit : rien', async () => {
@@ -426,7 +458,7 @@ test('décision : le hook entier, sur un faux moteur : approuvé une fois par en
     if (path === cardPath) return { kind: 'file', size, mtimeMs: 0, isLink: false, realPath: cardPath }
     throw new Error(`ENOENT ${path}`)
   }
-  const broke = { env: false, stat: false, read: false, repo: false, clock: false }
+  const broke = { env: false, stat: false, read: false, repo: false, clock: false, state: false }
   const engine: any = {
     env: { get: async (name: string) => { if (broke.env) throw new Error('environnement illisible'); return name === 'TMPDIR' ? TMP : undefined } },
     fs: {
@@ -442,6 +474,9 @@ test('décision : le hook entier, sur un faux moteur : approuvé une fois par en
     session: { repo: async () => { if (broke.repo) throw new Error('dépôt illisible'); return { root: '/proj' } } },
     clock: { now: async () => { if (broke.clock) throw new Error('horloge illisible'); return 10_000 } },
   }
+  /** Les textes de fiche gardés à l'écriture, dans l'état de la session. */
+  const kept: Record<string, string> = { [`${d.run.id}/E/3000/1`]: d.text }
+  engine.state = { get: async () => { if (broke.state) throw new Error('état illisible'); return { value: kept, version: 1 } } }
   const deps = { board: async () => board, stored: async () => board, here: async () => 's' }
   const never = { board: async () => { throw new Error('ne doit pas être lu') }, stored: async () => { throw new Error('ne doit pas être lu') }, here: async () => { throw new Error('ne doit pas être lu') } }
   const posed = launchScript.path
@@ -466,12 +501,12 @@ test('décision : le hook entier, sur un faux moteur : approuvé une fois par en
     texts.imported = '// fermeture'
     calls = 1
     // Chaque lecture qui lève, une à une : le verdict du moteur, `next` lu une fois par vérification.
-    for (const part of ['env', 'stat', 'read', 'repo', 'clock'] as const) {
+    for (const part of ['env', 'stat', 'read', 'repo', 'clock', 'state'] as const) {
       broke[part] = true
       expect([part, await approveLaunch(engine, d.e(d.command, { tool_use_id: `toolu_${part}` }), next, deps)]).toEqual([part, ASK])
       broke[part] = false
     }
-    expect(calls).toBe(6)
+    expect(calls).toBe(7)
     expect(await approveLaunch(engine, d.e(d.command, { tool_use_id: 'toolu_lu' }), next, never as any)).toEqual(ASK)
     // L'appel ou la question d'un autre plugin, sans `agentId` lui non plus, et un `next` sans origine : le verdict
     // du moteur, sans une lecture, et l'envoi n'est pas pris.
@@ -485,11 +520,12 @@ test('décision : le hook entier, sur un faux moteur : approuvé une fois par en
     expect(await approveLaunch(engine, d.e(d.command, { tool_use_id: 'toolu_un' }), next, deps)).toEqual({ decision: 'allow', reason: expect.stringContaining('flow-board') })
     expect(await approveLaunch(engine, d.e(d.command, { tool_use_id: 'toolu_un' }), next, deps)).toEqual({ decision: 'allow', reason: expect.stringContaining('flow-board') })
     expect(await approveLaunch(engine, d.e(d.command, { tool_use_id: 'toolu_deux' }), next, deps)).toEqual(ASK)
-    expect(await approveLaunch(engine, d.e(`${d.command} --effort high`, { tool_use_id: 'toolu_trois' }), next, deps)).toEqual(ASK)
+    expect(await approveLaunch(engine, d.e(`${d.command} --conception`, { tool_use_id: 'toolu_trois' }), next, deps)).toEqual(ASK)
     expect(await approveLaunch(engine, d.e(d.command), next, deps)).toEqual(ASK)
     // L'autre groupe, un autre envoi : approuvé à son tour.
     const a = decision(board, 'A')
     const cardA = a.brief.replace(/\.md$/, '.json')
+    kept[`${a.run.id}/A/3000/1`] = a.text
     const engineA = { ...engine, fs: { stat: statOf(cardA, a.text.length), read: async (path: string) => (path === SCRIPT ? texts.script : path.endsWith('/fermeture.mjs') ? texts.imported : a.text) } }
     expect((await approveLaunch(engineA, a.e(a.command, { tool_use_id: 'toolu_quatre' }), next, deps)).decision).toBe('allow')
     // Un verdict qui n'est pas un « ask » nu : rendu tel quel, sans une lecture.
@@ -503,6 +539,7 @@ test('décision : le hook entier, sur un faux moteur : approuvé une fois par en
     const deps2 = { board: async () => board2, stored: async () => board2, here: async () => 's' }
     const b = decision(board2, 'A')
     const cardB = b.brief.replace(/\.md$/, '.json')
+    kept[`${b.run.id}/A/3000/1`] = b.text
     const engineB = { ...engine, fs: { stat: statOf(cardB, b.text.length), read: async (path: string) => (path === SCRIPT ? texts.script : path.endsWith('/fermeture.mjs') ? texts.imported : b.text) } }
     const folder = (kind: string) => async (path: string) => (path === '/opt/poste' || path === '/perdu' ? { kind, size: 0, mtimeMs: 0, isLink: false, realPath: path } : statOf(cardB, b.text.length)(path))
     const inRepo = { ...engineB, session: { repo: async () => ({ root: '/opt/poste' }) }, fs: { ...engineB.fs, stat: folder('dir') } }

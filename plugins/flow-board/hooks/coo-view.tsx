@@ -10,16 +10,18 @@
 
 import { shownGroupId } from './basics.ts'
 import { C, SKILLS } from './catalog.ts'
-import { COO_EFFORT, leadEffortPill } from './effort.ts'
+import { DEFAULT_ROLES, cooSetting, leadEffortPill, type LeadEffort } from './effort.ts'
 import { neutralLine } from './closing.ts'
 import { WAITS_FR, cardTag, cooAgentRows, runTag, cooPoint, roadmapNow, waveText, type CooCard, type CooMission, REPORT_CHANGED, REPORT_PAUSED, type CooDelivery, type CooReport, type CooRetroPicks, type CooRoadmap, type CooAutonomy, type CooStatement, type CooStation, type CooWait } from './coo.ts'
-import { cardEntriesFr, isOrdinaryCard, retroAdviceOf, type LaunchMode, type LaunchStart } from './launch.ts'
+import { cardEntriesFr, isManualOnly, isOrdinaryCard, retroAdviceOf, type LaunchMode, type LaunchStart } from './launch.ts'
 import { roadmapTextPrint, type RoadmapEntry } from './roadmap.ts'
 import { titleOf, type RoadmapTitles } from './titles.ts'
 import { complementsOf } from './complement.ts'
 import { SECURITY_UNREAD_FR, securityToggleLabel, securityToggleTarget, type SecurityReview } from './security-setting.ts'
 import { AUTONOMY_CASES, type AutonomyCaseId } from './autonomy-setting.ts'
+import { rolesRows, type RolesDo } from './roles-view.tsx'
 import { leadModeOf, type DefaultModeState } from './default-mode-setting.ts'
+import type { NoRemoteState } from './no-remote-setting.ts'
 
 /**
  * Un morceau de texte d'une ligne, avec son style. `mark` : un signe vivant à la place du texte, qui en est le texte de
@@ -90,6 +92,9 @@ export type CooDo =
   | { kind: 'autonomy-cancel' }
   | { kind: 'default-mode-auto' }
   | { kind: 'default-mode-manual' }
+  | { kind: 'no-remote-on' }
+  | { kind: 'no-remote-off' }
+  | { kind: 'roles'; do: RolesDo }
   | { kind: 'cut-auto'; mission: string }
   | { kind: 'auto-ask'; mission: string }
   | { kind: 'auto-confirm'; mission: string }
@@ -129,7 +134,7 @@ export type CooShow = { kind: 'show' } & Omit<CooShown, 'open'> & { open?: strin
 export type CooPill = { key: string; page: CooPage; name: string; count?: number | null; isCurrent: boolean; isAmber: boolean }
 /**
  * Un bouton d'une ligne : sa clé, son libellé, son geste (un geste du COO, ou un geste d'affichage). Encadré par défaut ;
- * `isPrimary` : celui qu'on attend de la personne, coloré (un au plus par élément) ; `isPlain` : une case à cocher ou une
+ * `isPrimary` : celui qu'on attend de la personne, coloré (un au plus par élément), ou la valeur en place d'un réglage (une par choix) ; `isPlain` : une case à cocher ou une
  * flèche de dépliage, en texte simple.
  */
 export type CooAction = { key: string; label: string; act: CooDo | CooShow; isPrimary?: true; isPlain?: true }
@@ -154,6 +159,12 @@ export type CooRow = {
   tiles?: CooTile[]
   /** La frise des stations d'une mission, dans son couloir (`kind: 'road'`). */
   road?: CooRoad
+  /**
+   * Une disposition à part. `columns` : le libellé, les morceaux d'`aside`, puis les boutons, côte à côte (sur deux rangées
+   * dans un panneau étroit) ; `choice` : le libellé suivi de ses boutons, en retrait ; `title` : un sous-titre dans un
+   * rectangle, une ligne vide avant lui. Absente : les boutons sous le texte.
+   */
+  layout?: 'columns' | 'choice' | 'title'
   /** Des morceaux posés à droite de la ligne (le nombre de missions en cours, à droite de la pastille du point). */
   aside?: CooPart[]
   isPart?: true
@@ -617,7 +628,7 @@ const pageRows = (s: CooStatement, page: CooPage, shown: CooShown, security: Sec
     case 'pistes':
       return [...retroPickRows(s), ...pistesWaitingRows(s)]
     case 'settings':
-      return [...roadmapPlaceRows(s.roadmap, s.whereAsk === true), ...securitySettingRows(security), ...defaultModeRows(s.defaultMode), ...autonomyRows(s.autonomy)]
+      return [...roadmapPlaceRows(s.roadmap, s.whereAsk === true), ...securitySettingRows(security), ...defaultModeRows(s.defaultMode), ...noRemoteRows(s.noRemote), ...autonomyRows(s.autonomy), ...rolesRows(s.roles)]
   }
 }
 
@@ -791,6 +802,27 @@ const defaultModeRows = (state: DefaultModeState | undefined): CooRow[] => {
 }
 
 /**
+ * La déclaration « Livrer sans dépôt distant », sur la page « Réglages » (textes validés par la personne) : le titre, la
+ * case, la phrase grise, puis la ligne ambre d'un réglage illisible (le rectangle aussi). Seul l'état lu « cochée » coche la
+ * case ; un clic écrit sans confirmation, et dit toujours l'état visé, jamais « inverser ». Rien sans l'état : la vue du COO
+ * ne le pose que dans un projet dont la mesure a dit « sans distant ».
+ */
+const noRemoteRows = (state: NoRemoteState | undefined): CooRow[] => {
+  if (state === undefined) return []
+  const isUnread = state === 'unread-form' || state === 'unread-read'
+  const isOn = state === 'on'
+  return framed(
+    [
+      { key: 'coo-no-remote', kind: 'heading', parts: [{ text: 'Livraison', bold: true }] },
+      { key: 'coo-no-remote-line', kind: 'line', parts: [{ text: 'Livrer sans dépôt distant' }], actions: [{ key: 'coo-no-remote-tick', label: isOn ? '☑' : '☐', act: { kind: isOn ? 'no-remote-off' : 'no-remote-on' }, isPlain: true }] },
+      { key: 'coo-no-remote-why', kind: 'line', parts: [{ text: "Cochée : « ▶ Livrer » suit le déroulé que donne le CLAUDE.md du projet. Le dossier de travail n'est jamais relié ni poussé d'office.", dim: true }] },
+      ...(isUnread ? [{ key: 'coo-no-remote-unread', kind: 'line' as const, parts: [{ text: '⚠', color: C.amber, bold: true }, { text: 'Réglage illisible : livraison sans dépôt distant décochée.', color: C.amber }] }] : []),
+    ],
+    isUnread ? { id: 'no-remote', color: C.amber } : settingFrame('no-remote'),
+  )
+}
+
+/**
  * La bascule de la revue de sécurité du projet, dans la vue du COO : son état relu à l'instant (une lecture
  * ratée se montre « activée », avec une ligne ambre) ; un clic pose l'état inverse de celui qu'elle montre. Dans un
  * rectangle gris, ambre quand l'état ne se lit pas.
@@ -865,13 +897,16 @@ const quotedTitles = (titles: readonly string[]): string => titles.map(t => `« 
 
 /**
  * La carte de livraison : avant le clic, ce qui partira (commits par mission, « hors mission » sinon) et les
- * missions à attendre ; puis les étapes et leur état, avec le seul bouton que l'état permet.
+ * missions à attendre ; puis les étapes et leur état, avec le seul bouton que l'état permet. Quand « ▶ Livrer » ne pourrait
+ * que refuser (`by-hand`, `no-git`), ce qu'il y a à faire à la place, sans bouton, commits ni avertissement.
  */
 const deliveryRows = (d: CooDelivery): CooRow[] => {
   const head: CooPart[] = [{ text: '⬆', color: C.sky, bold: true }, { text: `Livraison de ${d.missions.map(m => `« ${neutralLine(m)} »`).join(', ')}` }]
   if (d.state === 'unread') return [{ key: 'coo-delivery', kind: 'line', parts: [{ text: '⚠', color: C.amber, bold: true }, { text: 'L’état de la livraison ne se lit pas : rien ne part.' }] }]
   if (d.state === 'ready') {
     const rows: CooRow[] = [{ key: 'coo-delivery', kind: 'line', parts: [...head, { text: 'prête', dim: true }], actions: [{ key: 'coo-deliver', label: `▶${NB}Livrer`, act: { kind: 'deliver', key: d.key ?? '' }, isPrimary: true }] }]
+    // Le texte est celui que la personne a validé.
+    if (d.since !== undefined) rows.push({ key: 'coo-delivery-since', kind: 'line', parts: [{ text: '·', dim: true }, { text: `Commits depuis le début de « ${neutralLine(d.since)} » : pas de dépôt distant auquel comparer.`, dim: true }], isPart: true })
     for (const [i, c] of d.commits.entries())
       rows.push({ key: `coo-delivery-commits-${i}`, kind: 'line', parts: [{ text: '·', dim: true }, { text: `${c.mission === null ? 'hors mission' : `« ${neutralLine(c.mission)} »`} : ${c.lines.length} commit${c.lines.length > 1 ? 's' : ''}`, dim: true }, { text: c.lines.slice(0, 3).map(l => neutralLine(l)).join(' · '), dim: true }], isPart: true })
     if (d.more !== undefined && d.more > 0) rows.push({ key: 'coo-delivery-more', kind: 'line', parts: [{ text: '·', dim: true }, { text: `et ${d.more} commit${d.more > 1 ? 's' : ''} de plus`, dim: true }], isPart: true })
@@ -883,6 +918,15 @@ const deliveryRows = (d: CooDelivery): CooRow[] => {
       rows.push({ key: 'coo-delivery-wait', kind: 'line', parts: [{ text: '⚠', color: C.amber, bold: true }, { text: `Mieux vaut attendre : ${waits.join(' ; ')}.`, color: C.amber }], isPart: true })
     return rows
   }
+  // Les textes sont ceux que la personne a validés.
+  const said = (key: string, text: string): CooRow => ({ key, kind: 'line', parts: [{ text: '·', dim: true }, { text }], isPart: true })
+  if (d.state === 'by-hand')
+    return [
+      { key: 'coo-delivery', kind: 'line', parts: [...head, { text: 'à faire à la main', dim: true }] },
+      said('coo-delivery-by-hand', 'Pas de dépôt distant ici : tape /project:version, puis /project:push, dans la discussion de la mission.'),
+      said('coo-delivery-declare', 'Ce projet livre autrement ? Coche « Livrer sans dépôt distant » dans « Réglages ».'),
+    ]
+  if (d.state === 'no-git') return [{ key: 'coo-delivery', kind: 'line', parts: head }, said('coo-delivery-no-git', 'Ce projet n’est pas un dépôt git : /project:version et /project:push n’y marchent pas.')]
   const GLYPH = { todo: '○', running: '◷', done: '✓', failed: '✗' } as const
   // Le rangement : « ✕ Finir sans ranger » toujours, « ▶ Reprendre à rangement » quand il n'est pas armé ici, jamais « ↻ Demander l’issue ».
   const finish: CooAction = { key: 'coo-deliver-finish', label: `✕${NB}Finir${NB}sans${NB}ranger`, act: { kind: 'deliver-finish' } }
@@ -899,9 +943,12 @@ const deliveryRows = (d: CooDelivery): CooRow[] => {
         : d.state === 'running'
           ? [{ key: 'coo-deliver-check', label: `↻${NB}Demander${NB}l’issue`, act: { kind: 'deliver-step', gesture: 'check' } }]
           : []
-  const state = d.state === 'failed' ? `arrêtée à ${d.step ?? '?'}` : d.state === 'running' ? `${d.step ?? ''} en cours` : d.isArmed ? `${d.step ?? ''} part ensuite` : `à reprendre à ${d.step ?? '?'}`
+  // Une entrée par état d'une livraison ouverte : un état ajouté sans la sienne ne compile pas.
+  const state = { failed: `arrêtée à ${d.step ?? '?'}`, running: `${d.step ?? ''} en cours`, paused: d.isArmed ? `${d.step ?? ''} part ensuite` : `à reprendre à ${d.step ?? '?'}` }[d.state]
   return [
     { key: 'coo-delivery', kind: 'line', parts: [...head, { text: state, color: d.state === 'failed' ? C.amber : C.sky, bold: true }], ...(action.length > 0 ? { actions: action } : {}) },
+    // Le texte est celui que la personne a validé.
+    ...(d.isOriginBack ? [{ key: 'coo-delivery-origin', kind: 'line' as const, parts: [{ text: '⚠', color: C.amber, bold: true }, { text: 'Un dépôt distant « origin » est apparu dans le dossier de travail : rien d’autre ne part.', color: C.amber }], isPart: true as const }] : []),
     ...(d.steps ?? []).map((s, i) => ({ key: `coo-delivery-step-${i}`, kind: 'line' as const, parts: [{ text: GLYPH[s.status], ...(s.status === 'failed' ? { color: C.amber } : {}) }, { text: s.label }, ...(s.detail ? [{ text: neutralLine(s.detail), dim: true }] : [])], isPart: true as const })),
   ]
 }
@@ -963,13 +1010,13 @@ const planRows = (s: CooStatement): CooRow[] => {
 
 /**
  * Les deux lancements d'une carte : en tête et coloré, le mode que donne le mode par défaut du projet (`leadModeOf`) ;
- * jamais en auto une carte en xhigh. Chaque bouton lance dans son propre mode : le réglage ne change que l'ordre et la
+ * jamais en auto une carte de Claude en xhigh. Chaque bouton lance dans son propre mode : le réglage ne change que l'ordre et la
  * couleur, jamais le mode gardé de la carte ni ce que fait un clic.
  */
 const launchButtons = (c: CooCard, state?: DefaultModeState): CooAction[] => {
   const lead = leadModeOf(state, c)
   const button = (mode: LaunchMode): CooAction => ({ key: `coo-card-${mode}-${c.id}`, label: `▶${NB}Lancer${NB}en${NB}${MODE_FR[mode]}`, act: { kind: 'launch', card: c.id, mode, at: c.at }, ...(mode === lead ? { isPrimary: true as const } : {}) })
-  const modes: LaunchMode[] = c.effort === 'xhigh' ? ['manual'] : lead === 'auto' ? ['auto', 'manual'] : ['manual', 'auto']
+  const modes: LaunchMode[] = isManualOnly(c) ? ['manual'] : lead === 'auto' ? ['auto', 'manual'] : ['manual', 'auto']
   return modes.map(button)
 }
 
@@ -1619,12 +1666,12 @@ const roadmapPendingRows = (r: CooRoadmap, shown: CooShown): CooRow[] => {
 
 /**
  * Le bandeau du COO : « ◆ COO · N missions · N t’attend », puis l'effort que le mod impose à ses
- * requêtes (`COO_EFFORT`), quand il change l'effort relevé de la discussion sur sa propre piste du
- * registre (`effort` : absent sur un effort inconnu, medium, xhigh ou max).
+ * requêtes (`rule`, celui de son rôle ; `leadEffortPill`) : toujours quand il change leur modèle, sinon seulement quand il
+ * change l'effort relevé de la discussion sur sa propre piste du registre (`effort`).
  */
-export const cooBandParts = (s: CooStatement, effort: string | undefined): CooPart[] => {
+export const cooBandParts = (s: CooStatement, effort: string | undefined, rule: LeadEffort | null = cooSetting(DEFAULT_ROLES).rule): CooPart[] => {
   const open = s.missions.filter(m => m.status !== 'done').length
-  const pill = leadEffortPill(COO_EFFORT, effort)
+  const pill = rule && leadEffortPill(rule, effort)
   // Les retenues « à forcer » comptent, comme dans le point ; les grises, non.
   const waiting = s.waits.length + s.waiting.length + toForceCount(s)
   return [

@@ -13,7 +13,11 @@
 // définition du spécialiste ou du poste), s'il a fini, sous une ligne « === <nom> » (les rapports ont
 // leurs propres titres « ## »), puis son rapport final : le message de sa dernière remise de fin, sinon
 // son dernier texte ; un spécialiste dont la dernière ligne est une erreur de Claude Code le dit (« fin
-// sur une erreur »). `--prefixe` ne garde que les noms qui commencent ainsi (« Spec · », « Sécurité · »).
+// sur une erreur »), et celui qui a écrit ses constats dans un fichier `constats.md` (le relecteur d'un ticket,
+// dont le rapport n'en porte que le chemin et le compte) a ce texte à la suite, pris dans son dernier appel
+// Write vers un tel fichier, les Edit du même fichier qui le suivent rejoués dessus, jamais dans le fichier,
+// que la fermeture du groupe a pu effacer.
+// `--prefixe` ne garde que les noms qui commencent ainsi (« Spec · », « Sécurité · »).
 // Les chemins lus viennent seulement de l'argument et du listage de ces dossiers, jamais d'une valeur lue
 // dans un transcript ; un `meta.json`, une ligne ou un dossier `workflows/<run>/` illisible se signale
 // sur la sortie d'erreur et se saute ; un transcript absent, ou un dossier `subagents/` qui ne se lit
@@ -26,6 +30,8 @@ import { join } from 'node:path'
 
 /** Un fichier de transcript d'un spécialiste, nommé par le listage : `agent-<id>.jsonl`. */
 const AGENT_FILE = /^agent-([A-Za-z0-9_-]+)\.jsonl$/
+/** Le nom du fichier où le relecteur d'un ticket écrit ses constats (gabarit `prompt-relecteur.md`), en fin de chemin. */
+const FINDINGS_FILE = /(?:^|[\\/])constats\.md$/
 
 const fail = message => {
   console.error(`ÉCHEC : ${message}`)
@@ -70,15 +76,29 @@ const readMeta = (dir, id, rel) => {
 const str = v => (typeof v === 'string' && v !== '' ? v : null)
 
 /**
+ * Un texte après un appel Edit, comme l'outil : inchangé quand l'ancien texte n'y est pas, ou y est plusieurs
+ * fois sans `replace_all` (l'outil a alors refusé l'appel).
+ */
+const edited = (text, input) => {
+  const from = str(input?.old_string)
+  if (from === null || typeof input.new_string !== 'string') return text
+  const parts = text.split(from)
+  return parts.length === 2 || input.replace_all === true ? parts.join(input.new_string) : text
+}
+
+/**
  * Ce que dit le transcript d'un spécialiste : sa première date, le dernier modèle vu, et son rapport final
- * (la dernière remise de fin, sinon le dernier bloc de texte d'une ligne de l'assistant), et l'erreur de
- * Claude Code sur laquelle il a fini, quand sa dernière ligne de l'assistant en est une.
+ * (la dernière remise de fin, sinon le dernier bloc de texte d'une ligne de l'assistant), le contenu de son
+ * dernier Write vers un `constats.md` avec les Edit qui le suivent (`edited`), et l'erreur de Claude Code sur
+ * laquelle il a fini, quand sa dernière ligne de l'assistant en est une.
  */
 const readTranscript = (dir, file, rel) => {
   let first = null
   let model = null
   let handback = null
   let lastText = null
+  let findings = null
+  let findingsPath = null
   let error = null
   readFileSync(join(dir, file), 'utf8').split('\n').forEach((raw, n) => {
     if (raw.trim() === '') return
@@ -105,10 +125,14 @@ const readTranscript = (dir, file, rel) => {
     for (const block of content) {
       if (block === null || typeof block !== 'object') continue
       if (block.type === 'tool_use' && block.name === 'SubagentHandback') handback = str(block.input?.message) ?? handback
+      else if (block.type === 'tool_use' && block.name === 'Write' && FINDINGS_FILE.test(str(block.input?.file_path) ?? '') && str(block.input.content) !== null) {
+        findings = block.input.content
+        findingsPath = block.input.file_path
+      } else if (block.type === 'tool_use' && block.name === 'Edit' && findings !== null && block.input?.file_path === findingsPath) findings = edited(findings, block.input)
       else if (block.type === 'text') lastText = str(block.text) ?? lastText
     }
   })
-  return { first, model, handback, lastText, error }
+  return { first, model, handback, lastText, findings, error }
 }
 
 const yesNo = v => (v === true ? 'oui' : v === false ? 'non' : 'inconnu')
@@ -199,7 +223,8 @@ const main = () => {
       `rapport : ${source}`,
     ].join(' · ')
     const error = a.error === null ? '' : `fin sur une erreur : ${a.error}\n`
-    return `=== ${a.name}\n${fields}\n${error}fichier : ${a.shown}\n\n${a.handback ?? a.lastText ?? '(aucun texte)'}\n`
+    const findings = a.findings === null ? '' : `\nconstats.md (dernier Write du transcript) :\n\n${a.findings.trimEnd()}\n`
+    return `=== ${a.name}\n${fields}\n${error}fichier : ${a.shown}\n\n${a.handback ?? a.lastText ?? '(aucun texte)'}\n${findings}`
   })
   console.log(blocks.join('\n'))
 }

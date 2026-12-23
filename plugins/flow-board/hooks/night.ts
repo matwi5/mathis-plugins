@@ -146,6 +146,9 @@ export const isPersonOrigin = (origin: unknown): boolean => {
   return o.kind !== 'peer' && o.kind !== 'peer-send-message' && o.kind !== 'task-notification'
 }
 
+/** Un tour envoyé par un mod en son nom : une origine `plugin` sans `asUser` ; jamais une origine absente ou inconnue. */
+export const isModOrigin = (origin: unknown): boolean => origin !== null && typeof origin === 'object' && (origin as { kind?: unknown }).kind === 'plugin' && !isPersonOrigin(origin)
+
 /** Seul un message tapé allume la surveillance par `/flow-board:nuit` : `composer`, `bridge`, `sdk`, jamais un mod. */
 export const isTypedOrigin = (origin: unknown): boolean => {
   if (origin === null || typeof origin !== 'object') return false

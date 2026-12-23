@@ -56,6 +56,18 @@ class SessionCommandTest(unittest.TestCase):
         self.assertEqual(words[words.index("--session-id") + 1], NEW)
         self.assertNotIn("--continue", words)
 
+    def test_l_effort_aucun_et_les_options_passent_a_claude_code(self):
+        settings = '{"effortLevel":"high","x":"a b; $(c)"}'
+        words = claude_part(sonde.session_command(env=[], resume=False, session_id=NEW, launcher=LAUNCHER,
+                                                  options=["--setting-sources", "project,local"], **COMMON))
+        self.assertEqual(words[words.index("--effort") + 1], "low")
+        self.assertEqual(words[words.index("--setting-sources") + 1], "project,local")
+        command = sonde.session_command(env=[], resume=False, session_id=NEW, launcher=LAUNCHER,
+                                        options=["--settings", settings], **{**COMMON, "effort": "aucun"})
+        words = shlex.split(command[-1])
+        self.assertNotIn("--effort", words)
+        self.assertEqual(words[words.index("--settings") + 1], settings, "un seul mot pour le shell")
+
     def test_une_reprise_garde_la_reprise_du_moteur_sans_id_choisi(self):
         words = claude_part(sonde.session_command(env=[], resume=True, session_id=NEW, launcher=LAUNCHER, **COMMON))
         self.assertIn("--continue", words)
@@ -126,6 +138,7 @@ class LauncherTest(unittest.TestCase):
             self.assertIsNone(sonde.resume_refusal(folder, None, config))
             self.assertIsNone(sonde.resume_refusal(folder, NEW, config))
 
+    @unittest.skipIf(os.name == "nt", "chemins de plus de 260 signes : refusés par Windows sans LongPathsEnabled")
     def test_une_reprise_dans_un_dossier_au_nom_encode_coupe_est_refusee(self):
         # Au-delà de 200 signes, Claude Code coupe le nom encodé et lui ajoute « -<empreinte> » : le
         # transcript du lanceur s'y cherche par ce début (violation trouvée par la passe d'après les correctifs).
@@ -234,7 +247,9 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("--reprise", text)
         # Lancée depuis une session dont l'id ne se lit pas : --continue pourrait la reprendre sans qu'on le sache.
         with tempfile.TemporaryDirectory() as d:
-            text = self.run_refused(["sonde.py", "--dir", d, "--reprise"], {"PATH": "/bin", "CLAUDECODE": "1"})
+            # Sous Windows, `Path.home()` se lit dans USERPROFILE.
+            home = {k: v for k, v in os.environ.items() if k == "USERPROFILE"}
+            text = self.run_refused(["sonde.py", "--dir", d, "--reprise"], {"PATH": "/bin", "CLAUDECODE": "1", **home})
         self.assertIn("ne se lit pas", text)
 
 

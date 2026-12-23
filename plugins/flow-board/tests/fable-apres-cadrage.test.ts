@@ -9,8 +9,8 @@ import { settle } from './horloge.ts'
 
 // Mission « Fable resté après le cadrage » : un manager dont la session elle-même
 // est sur Fable (bascule de l'app, `/model fable`, Fable par défaut du poste) gardait Fable après la fin du
-// découpage ; seul le rappel « tape /model opus » le signalait. Décision de Mathis du 14/11/2026 : hors du cadrage, chaque requête du fil principal partie sur Fable revient sur Opus, même après un
-// `/model` tapé, à l'effort de sa règle (manager, COO ; les workers : effort-worker.test.ts).
+// découpage ; seul le rappel « tape /model opus » le signalait. Décision de Mathis du 14/11/2026 : chaque requête du fil principal partie sur Fable sans que
+// son rôle le veuille revient sur le modèle de ce rôle (Opus par défaut, seul cas de ce fichier), même après un `/model` tapé, à l'effort de sa règle (manager, COO ; les workers : effort-worker.test.ts).
 
 const NOW = 300_000_000
 /** Une heure plausible : le relevé du registre (`cleanSent`) refuse une heure d'avant 2020. */
@@ -88,7 +88,7 @@ const bandTexts = async ($: any): Promise<string[][]> => {
 
 const onFable = (m: string): 'Fable' | 'hors Fable' => (isFableModelId(m) || m === 'fable' ? 'Fable' : 'hors Fable')
 
-test('session sur Fable : le découpage fini, chaque requête du fil principal part hors de Fable', { timeoutMs: 20000 }, async ($, on) => {
+test('session sur Fable : chaque requête du fil principal part hors de Fable', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
   const w = world(on)
   await start($)
@@ -96,10 +96,10 @@ test('session sur Fable : le découpage fini, chaque requête du fil principal p
   await playStep($, { model: FABLE_ID, effort: 'medium' })
   await $.skill.prompt({ skill: 'mattpocock-skills:implement', text: 'x' })
   await playStep($, { model: FABLE_ID, effort: 'medium' })
-  expect(w.models.slice(1).map(onFable)).toEqual(['hors Fable', 'hors Fable'])
+  expect(w.models.map(onFable)).toEqual(['hors Fable', 'hors Fable', 'hors Fable'])
 })
 
-test('le découpage reste sur Fable ; ensuite Opus (alias opus), à l’effort de la règle : medium au suivi des groupes (xhigh laissé), high au compte rendu', { timeoutMs: 20000 }, async ($, on) => {
+test('du découpage au compte rendu, la requête part sur Opus (nom court), à l’effort de son rôle : high au découpage, medium au suivi des groupes (xhigh laissé), high au compte rendu', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
   const w = world(on)
   await start($)
@@ -108,11 +108,11 @@ test('le découpage reste sur Fable ; ensuite Opus (alias opus), à l’effort d
   await playStep($, { model: FABLE_ID, effort: 'xhigh' })
   await $.skill.prompt({ skill: 'flow-board:compte-rendu', text: 'x' })
   await playStep($, { model: FABLE_ID, effort: 'medium' })
-  expect(w.models).toEqual(['fable', 'opus', 'opus', 'opus'])
-  expect(w.efforts).toEqual(['medium', 'medium', 'xhigh', 'high'])
+  expect(w.models).toEqual(['opus', 'opus', 'opus', 'opus'])
+  expect(w.efforts).toEqual(['high', 'medium', 'xhigh', 'high'])
 })
 
-test('un /model fable tapé n’arrête pas le retour sur Opus hors du cadrage', { timeoutMs: 20000 }, async ($, on) => {
+test('un /model fable tapé n’arrête pas le retour sur Opus', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
   const w = world(on)
   await start($)
@@ -131,7 +131,7 @@ test('gardes : un spécialiste, une requête repliée hors de Fable et une discu
   await cut($)
   await playStep($, { model: FABLE_ID, effort: 'high', agentId: 'a1' })
   await playStep($, { model: 'claude-opus-4-8', effort: 'medium' })
-  expect(w.models).toEqual([FABLE_ID, 'fable', FABLE_ID, 'claude-opus-4-8'])
+  expect(w.models).toEqual([FABLE_ID, 'opus', FABLE_ID, 'claude-opus-4-8'])
 })
 
 test('la discussion du COO sur Fable : ses requêtes partent sur Opus en medium', { timeoutMs: 20000 }, async ($, on) => {
@@ -147,18 +147,18 @@ test('la discussion du COO sur Fable : ses requêtes partent sur Opus en medium'
   expect(w.efforts).toEqual(['medium'])
 })
 
-test('ce que voient Mathis et Claude : le bandeau nomme Opus 5.5 et garde « tape /model opus », la note à Claude dit Opus 5.5', { timeoutMs: 20000 }, async ($, on) => {
+test('ce que voient Mathis et Claude : le bandeau nomme Opus et garde « tape /model opus », la note à Claude dit Opus', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
   const w = world(on)
   await start($)
   await cut($)
   await playStep($, { model: FABLE_ID, effort: 'high' })
   for (const texts of await bandTexts($)) {
-    expect(texts).toContain('modèle : Opus 5.5 medium, suivi des groupes')
+    expect(texts).toContain('modèle : Opus medium, suivi des groupes')
     expect(texts).toContain('tape /model opus')
   }
   await $.prompt.submit({ text: 'Quel modèle utilises-tu ?', origin: { kind: 'composer' } } as any)
-  expect((w.prompts.at(-1)?.context ?? []).join('\n')).toContain('tes requêtes partent sur Opus 5.5 en medium (suivi des groupes)')
+  expect((w.prompts.at(-1)?.context ?? []).join('\n')).toContain('tes requêtes partent sur Opus en medium (suivi des groupes)')
 })
 
 test('le registre relève la requête ramenée sur Opus, sous le réglage Fable de la session', { timeoutMs: 20000 }, async ($, on) => {

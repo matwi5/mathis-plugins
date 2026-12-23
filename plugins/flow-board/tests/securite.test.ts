@@ -44,7 +44,7 @@ test('revue de sécurité : l’avis de Claude après la revue du groupe, le bou
   const coaching = await groupedCoaching($)
   // Claude sait dès l'implémentation qu'il donnera son avis, puis lancera lui-même le spécialiste relecteur, jamais /security-review.
   expect(coaching).toContain('"advised": true|false')
-  expect(coaching).toContain('launch it yourself: a reviewer subagent (Agent tool, general-purpose, model opus, effort high, in a single pass: it searches and verifies by itself, launching no agent), read-only, limited to git diff <group base>..<launch>')
+  expect(coaching).toContain('launch it yourself: a reviewer subagent (Agent tool, general-purpose, description "Sécurité · groupe <letter>" ("Sécurité · lot" without groups), model opus, effort high, in a single pass: it searches and verifies by itself, launching no agent), read-only, limited to git diff <group base>..<launch>')
   // Le périmètre est figé au commit du lancement, pour que les correctifs de la revue du groupe se commitent pendant qu'elle tourne.
   expect(coaching).toContain('<launch>: the hash of HEAD when you launch it, written out in its instructions file')
   // La méthode fixe, citée par son chemin (tiré de la racine du mod), sans être recopiée.
@@ -87,7 +87,7 @@ test('revue de sécurité : l’avis de Claude après la revue du groupe, le bou
   await ui.press({ key: 'security-group-A' })
   await ui.unmount()
   // Le bouton demande à Claude le spécialiste relecteur, limité au diff du groupe : plus de /security-review.
-  expect(filled.at(-1)).toMatch(/^Lance la revue de sécurité du groupe A \(Worker\) : confie-la à un spécialiste relecteur/)
+  expect(filled.at(-1)).toMatch(/^Lance la revue de sécurité du groupe A \(Worker\) : confie-la à un spécialiste relecteur \(outil Agent, type general-purpose, description « Sécurité · groupe A », modèle opus/)
   expect(filled.at(-1)).toContain("git diff <base>..<lancement> (<base> : le commit d'avant le premier ticket du groupe A ; <lancement> : le hash de HEAD au lancement, écrit en clair dans ses consignes")
   expect(filled.at(-1)).toContain('je décide de leur correction')
   expect(filled.at(-1)).toContain('effort high, en une seule passe : il cherche et vérifie lui-même, sans lancer d\'agent)')

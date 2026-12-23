@@ -22,7 +22,9 @@ En fin de session, dans la même session que les modifications : ajouter en têt
 
 Chaque discussion qui lance une exécution longue a son propre fichier de suivi `travail/tasks/AAAA-MM-JJ_<sujet>.md` : objectif, critère de fin, cas où s'arrêter pour demander, puis trois parties (Fait, En cours, À faire). Il est créé au début et mis à jour à mesure du travail ; Asana reste la référence du travail restant du projet. En fin de discussion, le fait part dans le journal de `ETAT_DU_PROJET.md` et le reste à faire dans Asana ; le fichier reste dans `travail/tasks/` comme trace de la discussion.
 
-À la fin de chaque exécution longue (plusieurs fichiers, ou plus de 30 minutes de travail), terminer par un compte rendu en chat en trois rubriques, en plus du journal :
-- **Bloqué par moi** : décisions, accès ou actions qui attendent le porteur, chacune aussi présente dans Asana comme tâche assignée au porteur ;
+À la fin de chaque exécution longue (plusieurs fichiers, ou plus de 30 minutes de travail), terminer par un compte rendu en chat, en plus du journal, dans cet ordre (rubriques vides omises, sauf « À faire par toi ») :
+- **Résultat** : objectif atteint, partiel ou non ; commits faits ; ce qui n'a pas été fait, et pourquoi ;
+- **À faire par toi** : décisions, accès ou actions qui attendent le porteur, chacune aussi présente dans Asana comme tâche assignée au porteur ; « Rien » quand rien n'attend ;
+- **Décidé sans toi** : choix faits sans demande ni validation du porteur, chacun avec sa raison ;
 - **Modifié** : fichiers et comportements changés, avec la vérification faite (commande et résultat) ;
 - **Trouvé** : anomalies, « à confirmer » et pistes hors périmètre, ajoutées aussi dans Asana.

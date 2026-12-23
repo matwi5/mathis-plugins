@@ -160,12 +160,12 @@ export const managerReportSessions = (run: Run): string[] => {
   return out
 }
 
-/** La borne du rapport d'une mission, en lignes (`reportLineCount`), que dit aussi le skill `compte-rendu`. */
+/** La borne du rapport d'une mission, en lignes (`reportLineCount`), que dit aussi le skill `compte-rendu` et que recopie `scripts/rapport-lignes.mjs`. */
 export const REPORT_LINES_MAX = 60
 
 /**
  * Les sections du rapport dont les lignes ne comptent pas dans sa borne : une ligne par entrée triée, et le bloc du
- * récap recopié entier. Le refus, le skill `compte-rendu` et le README les nomment d'ici (`rapport-borne.test.ts` les compare).
+ * récap recopié entier. Le refus, le skill `compte-rendu` et le README les nomment d'ici (`rapport-borne.test.ts` les compare) ; `scripts/rapport-lignes.mjs` recopie la liste (`rapport-lignes.test.mjs` la compare).
  */
 export const UNCOUNTED_SECTIONS = ['Entrées triées', 'Contexte et coût'] as const
 
@@ -174,7 +174,8 @@ const UNCOUNTED_SECTION = new RegExp(`^(?:${UNCOUNTED_SECTIONS.join('|')})(?=$|[
 /**
  * Les lignes du rapport d'une mission qui comptent dans sa borne : ses lignes non vides, titres compris, hors des
  * sections « Entrées triées » et « Contexte et coût », de leur titre (compris) au titre suivant de même niveau ou d'un
- * niveau plus haut. Un titre se lit hors d'un bloc de code (```). La règle est écrite ici une fois ; le skill la redit.
+ * niveau plus haut. Un titre se lit hors d'un bloc de code (```). La règle est écrite ici ; le skill la redit, et
+ * `scripts/rapport-lignes.mjs`, qui n'importe rien de `hooks/`, la recopie : les changer ensemble (`rapport-lignes.test.mjs` les compare).
  */
 export const reportLineCount = (text: string): number => {
   let count = 0

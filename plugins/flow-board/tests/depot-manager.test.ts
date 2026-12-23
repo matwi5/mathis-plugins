@@ -141,6 +141,47 @@ test('un groupe dont le worker a déposé son compte rendu : refusé, rien de re
   nothingDeposited(w)
 })
 
+// Un même compte rendu de worker avait été recopié six fois dans les réponses de l'outil d'une mission.
+test('un compte rendu du relais n’est cité en entier qu’une fois par version dans la discussion, reprise comprise ; ensuite son fichier de relais', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = engine(on)
+  const run = mission(w)
+  const slug = run.id.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+  const put = (relay: unknown) => {
+    w.mem[`relay:${run.id}`] = relay
+    w.files[`flow-board/relais/${slug}.json`] = JSON.stringify(relay)
+  }
+  const started = applyRelay(undefined, run.id, 'abcd1234-ffff', { kind: 'start', group: 'A' }, T0 - 6000)!
+  const relay = applyRelay(started, run.id, 'abcd1234-ffff', { kind: 'report', text: 'Le sien' }, T0 - 5000)!
+  put(relay)
+  await start($)
+  const call = async (input: Record<string, unknown>): Promise<string> => {
+    const out = (await $.tool.call({ tool: TOOL, ...input } as any)) as { result: string }
+    await settle(clock, 4)
+    return out.result
+  }
+  // Jamais donné : en entier.
+  expect(await call({ note: 'point' })).toContain('⟦Le sien⟧')
+  // Déjà donné : la ligne courte, qui renvoie au relais, aux appels suivants comme à la reprise de la mission ici.
+  for (const input of [{ note: 'encore' }, { resume: run.id }, { note: 'après la reprise' }]) {
+    const text = await call(input)
+    expect([input, text.includes('⟦Le sien⟧')]).toEqual([input, false])
+    expect(text).toContain('Not returned yet, final report already given above: group A')
+    // Le fichier de relais où il reste : l'entrée de la session (le compte rendu n'est pas gardé dans un fichier à lui),
+    // nommée par son vrai nom quand le dossier de Claude est connu.
+    expect(text).toContain(`/${slug}.<session>.entry.json`)
+    // Ce fichier peut manquer (ici, seul l'ancien fichier commun est écrit) : les deux autres sources sont dites.
+    if (isFileMode) expect(text).toMatch(new RegExp(`group A \\([^)]*UTC\\) in \\S*/flow-board/relais/${slug}\\.abcd1234-ffff\\.entry\\.json \\(if that file is absent: that session's store, or the mission's ${slug}\\.json\\)`))
+  }
+  // Une autre discussion dans ce processus (un /clear) : elle n'a rien vu, le compte rendu s'y cite de nouveau en entier.
+  await $.session.end({ reason: 'clear' } as any)
+  expect(await call({ note: 'après /clear' })).toContain('⟦Le sien⟧')
+  // Une nouvelle version (sa date a changé) : en entier une fois, puis la ligne courte.
+  put(applyRelay(relay, run.id, 'abcd1234-ffff', { kind: 'report', text: 'Le sien, corrigé' }, T0 + 60_000)!)
+  expect(await call({ note: 'nouvelle version' })).toContain('⟦Le sien, corrigé⟧')
+  expect(await call({ note: 'encore' })).not.toContain('⟦Le sien, corrigé⟧')
+})
+
 test('un chemin hors du worktree noté du groupe : refusé, la raison dite', async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const w = engine(on)

@@ -25,6 +25,10 @@ les contrôles statiques de --quick, tous passés avant un seul verdict).
     scripts/check.sh --quick <plugin>...   pré-contrôle rapide : contrôles statiques (tous passés avant un seul verdict qui
                                            nomme chaque échec), tsc, tests Node et fichiers de test touchés face à HEAD
     scripts/check.sh --tsc <plugin>...     le seul `tsc` des plugins (types du moteur copiés dans un worktree)
+    scripts/check.sh --resume [--quick|--test …] <plugin>...  les mêmes contrôles, sortie courte : le verdict, la ligne
+                                           « ÉCHEC : … » (tests en échec, journal gardé), les avertissements et le relevé
+                                           « à relire avant commit » ; même code de sortie (au lieu d'un tube, que le hook refuse) ;
+                                           les lignes de la file d'attente des suites complètes s'impriment quand même tout de suite
 
 Les contrôles d'un plugin, chacun seulement s'il s'applique :
 1. pas de renvoi aux tickets ni aux dossiers de travail (`travail/`, absent de la version publique) ;
@@ -47,7 +51,9 @@ Les contrôles d'un plugin, chacun seulement s'il s'applique :
    sans objet sans ce script ;
    le code (hors `tests/`) n'étale pas une liste dans `Math.min` ou `Math.max` (au-delà de 100 000
    éléments, l'étalement lève une erreur) et n'a pas de bloc `/** */` suivi directement d'un autre
-   (le premier ne documente plus rien ; `--fix` le retire et garde le second) ; aucune source `.ts`, `.tsx` ou `.mjs` (tests compris) n'a de
+   (le premier ne documente plus rien ; `--fix` le retire et garde le second) ; une ligne `//` d'un `.ts` ou
+   `.tsx` (tests compris) absente de `HEAD` ne porte pas de « \\n » littéral suivi d'un blanc et d'un autre
+   signe (un texte passé à `patch.py` en argument) ; aucune source `.ts`, `.tsx` ou `.mjs` (tests compris) n'a de
    caractère invisible ou séparateur brut (U+0085, U+2028, U+2029, U+200B à U+200F, U+202A à U+202E,
    U+2060 à U+2069, U+FEFF) : seulement son échappement ; les hooks de flow-board n'insèrent pas
    dans un texte une valeur relue du parcours brute (`${run.title}`, `${run.id}`, `${g.id}`,
@@ -81,8 +87,13 @@ Les contrôles d'un plugin, chacun seulement s'il s'applique :
    tourne d'abord dans le mode de stockage de flow-board de l'usage réel, le fichier commun des
    missions (en place dans un worktree, sinon sur une copie posée sous un dossier `.claude/`), puis
    relance en `$.store`, sur une copie posée hors de `.claude/`, les fichiers de test qui portent
-   « Stockage : les deux modes » (`other_storage_tests`) ;
-6. `claude plugin validate` du plugin, puis du dépôt ;
+   « Stockage : les deux modes » (`other_storage_tests`) ; la suite complète prend d'abord le tour de
+   la file d'attente du poste (`take_turn` : une seule suite complète à la fois, tous clones et
+   worktrees confondus, 60 minutes d'attente au plus, docs/check-sh.md), que les tests ciblés et la
+   suite Python ne prennent pas ; à son délai comme à un signal d'arrêt (SIGINT, SIGTERM, SIGHUP, sur POSIX),
+   une commande `claude plugin test` reçoit SIGTERM, puis SIGKILL si elle vit encore 10 s après ; après un signal d'arrêt,
+   plus rien n'est lancé (« check.py : arrêt demandé (<signal>) ; … », code 128 + le numéro du signal) ;
+6.`claude plugin validate` du plugin, puis du dépôt ;
 7. les versions des plugins contrôlés citées dans la liste « État » d'ETAT_DU_PROJET.md (fichier
    personnel, lu seulement ; contrôle sans objet sans lui) égales à celles de leur `plugin.json` ;
 8. les règles du dépôt, que --quick relit aussi : pas de prénom (« Mathis » seul) dans `config/rules/*.md` ni
@@ -139,13 +150,16 @@ pour un commit de documentation seule ; puis rien de
 plus pour un commit de documentation seule ; sinon, sur une copie de l'index (`git checkout-index`, le
 contenu qui part, pas l'arbre de travail), `validate` du dépôt, puis `validate`, `tsc` (pour un plugin qui a un `tsconfig.json`), tests Node
 (`node --test` des `*.test.mjs` de `skills/` et `tests/`, qui relisent les sources) et tests du moteur
-(terminal seulement) des plugins touchés : 39 erreurs de types étaient passées inaperçues sur trois
+(terminal seulement) des plugins touchés, hors d'une fusion les seuls fichiers de test choisis face à
+l'index (`staged_targets`, aucun quand rien n'est choisi), à une fusion la suite entière : 39 erreurs de types étaient passées inaperçues sur trois
 groupes quand le hook ne lançait que `validate` et les tests ; un plugin dont le commit ne change que
 des commentaires de `hooks/` (`staged_comment_only`) ne lance de ses tests du moteur que ceux qui
 épinglent un texte retiré (ses tests Node tournent tous). Enfin, quand un fichier indexé est sous
 `scripts/` (documentation comprise) ou est `plugins/flow-board/hooks/decoupage.ts`, et seulement alors,
-la suite Python du dépôt (`scripts/tests` ; `decoupage.ts` seul déclencheur, `test_check_tickets.py`
-seul) tourne sur la copie de l'index, devenue un dépôt git jetable
+la suite Python du dépôt tourne sur la copie de l'index : hors d'une fusion, ses seuls fichiers de test
+indexés et ceux du fichier changé (`python_targets`), en un lancement, aucun quand rien n'est choisi ; à
+une fusion, `scripts/tests` entier (`decoupage.ts` seul déclencheur, `test_check_tickets.py` seul) ; la
+copie est devenue un dépôt git jetable
 commité tel quel, sans les variables `GIT_*` du hook ; un test en échec refuse le commit et se nomme ; elle se
 saute quand l'index porte exactement les déclencheurs et le contexte d'un passage vert (`check.sh scripts`
 ou `--all`, qui tourne sur une copie de l'arbre commitée de même ; empreinte `check-ok/suite-python` :
@@ -168,19 +182,32 @@ Sans dépendance hors de la bibliothèque standard ; Python 3.9 ou plus récent.
 
 import argparse
 import ast
+import contextlib
 import difflib
+import errno
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
+import unicodedata
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 
 # Le marqueur « 0.xx.0 » d'une version pas encore connue dans un README, et les lignes dont
 # `scripts/bump-version.py` le remplace : une seule règle pour les deux scripts.
@@ -195,6 +222,7 @@ import renvois
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
 except Exception:
     pass
 
@@ -257,6 +285,21 @@ DEFERRED = []
 # Les avertissements, qui n'échouent jamais : imprimés en lignes « AVERTISSEMENT : … » après le verdict
 # (avant la ligne « ÉCHEC : … » sur un échec), le code de sortie inchangé (`warn`).
 WARNINGS = []
+# `--resume` : `log` n'imprime rien tant que la fin n'est pas atteinte (`FINAL`, posé par `verdict`,
+# `report_failure` et la fin de `main`) ; seuls le verdict, les contrôles signalés, le détail d'un contrôle
+# statique en échec (ses lignes `fichier:ligne`, gardées par `static_checks` et `fail_deferred` dans
+# `FAILED_DETAILS`, ou, pour un contrôle lancé hors d'eux, l'étape en cours que `report_failure` reprend), les avertissements, la ligne « ÉCHEC : … » (tests en échec et journal gardé compris) et le
+# relevé « à relire avant commit » restent ; les lignes de la file d'attente des suites complètes
+# (`queue_log`) s'impriment quand même tout de suite. Une session filtrait sinon la sortie par un tube, que le
+# hook du dépôt refuse.
+RESUME = False
+FINAL = False
+# Sous `--resume`, les lignes que `log` n'a pas imprimées, et celles qu'un échec fait réimprimer à la fin.
+CAPTURED = []
+FAILED_DETAILS = []
+# Sous `--resume`, vrai quand l'échec vient d'une commande lancée par `step` : la ligne « ÉCHEC : … » porte déjà
+# ses tests en échec et son journal gardé, et son extrait ne se réimprime pas.
+STEP_FAILED = False
 # Le plafond du moteur : il ne lit pas un module de hooks de plus de 1 048 576 octets (« is over 1048576
 # bytes and was not read ») et le mod ne se charge plus ; sous 65 536 octets de marge, un avertissement,
 # assez tôt pour qu'un découpage du module ait le temps de s'organiser.
@@ -382,10 +425,11 @@ RETIRED_LIST_FILE = re.compile(r"plugins/([\w-]+)/" + re.escape(RETIRED_FILE))
 # n'était lancée par rien, et une régression d'un script du dépôt passait inaperçue.
 SCRIPTS = "scripts"
 SCRIPTS_TIMEOUT = 600
-# Les fichiers indexés qui font lancer la suite au pre-commit : tout fichier sous `scripts/` (la suite
-# entière), et `decoupage.ts` de flow-board (`test_check_tickets.py` relit la ligne « Recherche » de la
-# consigne du cadrage, sortie de `register.tsx`) : déclencheur seul, il ne fait lancer que ce test
-# (`TICKETS_TEST`). D'autres tests lisent d'autres fichiers du dépôt (`.claude/settings.json`, `.gitignore`, des
+# Les fichiers indexés qui font lancer la suite au pre-commit : tout fichier sous `scripts/` (hors d'une
+# fusion, ses seuls tests, `python_targets` ; à une fusion, la suite entière), et `decoupage.ts` de
+# flow-board (`test_check_tickets.py` relit la ligne « Recherche » de la consigne du cadrage, sortie de
+# `register.tsx`) : il fait lancer ce test (`TICKETS_TEST`), seul à une fusion quand il est le seul
+# déclencheur. D'autres tests lisent d'autres fichiers du dépôt (`.claude/settings.json`, `.gitignore`, des
 # références de flow-board, tous les plugins pour les termes de l'export) sans les faire lancer : la
 # suite ne tourne pas à chaque commit ; un tel changement se vérifie par `check.sh scripts`.
 SCRIPTS_TRIGGERS = ("scripts/", "plugins/flow-board/hooks/decoupage.ts")
@@ -403,7 +447,18 @@ class DeferredFailed(Failed):
 
 
 def log(msg=""):
+    """Imprime une ligne, sauf sous `--resume` avant la fin (`FINAL`), où elle est gardée dans `CAPTURED`."""
+    if RESUME and not FINAL:
+        CAPTURED.append(msg)
+        return
     print(msg, flush=True)
+
+
+def verdict(msg):
+    """Imprime le verdict d'une réussite : la fin de la sortie, que `--resume` garde (`FINAL`)."""
+    global FINAL
+    FINAL = True
+    log(msg)
 
 
 def warn(msg):
@@ -423,16 +478,185 @@ def report_warnings():
 
 TIMED_OUT = 124  # le code que `run` rend pour une commande qui n'a pas fini dans son délai
 
+# L'arrêt sur un signal : sur POSIX, SIGINT, SIGTERM et SIGHUP (une interruption, une fin demandée, un terminal
+# fermé) deviennent `Stopped` (`install_stop`, posé au lancement du script, bloc `__main__`), qui remonte jusqu'à `main` ; la commande en
+# cours est arrêtée en route (`run`, `launched`) et plus rien n'est lancé ensuite. Une commande
+# `claude plugin test` reçoit d'abord SIGTERM, qui arrête aussi ses processus de test, et SIGKILL seulement
+# après `STOP_WAIT` secondes sans effet (`stop_command`), de même au dépassement de son délai ; tuée net, elle
+# laisserait ses processus de test tourner à côté de la suite suivante. Aucun signal ne part ailleurs qu'au
+# processus que `check.py` a lancé lui-même. Sous Windows, aucun gestionnaire : l'interruption clavier reste
+# `KeyboardInterrupt`, qui tue la commande lancée, comme avant.
+STOP_SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP")
+STOP_WAIT = 10  # secondes laissées à une commande `claude plugin test` après SIGTERM, avant SIGKILL
+STOP = None  # le nom du signal d'arrêt reçu : plus rien ne se lance
+# Vrai pendant le lancement d'une commande `claude plugin test` (`Popen`) : un signal reçu là ne lève rien
+# (le numéro du processus serait perdu, la commande tournerait seule) ; `gentle_run` le lève juste après.
+LAUNCHING = False
+
+
+class Stopped(BaseException):
+    """Un signal d'arrêt reçu ; `command` dit qu'une commande lancée a été arrêtée en route (posé par
+    `launched` et `gentle_run`). Hors d'`Exception`, pour qu'aucun `except Exception` ni `except OSError`
+    ne l'arrête en route."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.name, self.command = name, False
+
+
+def on_stop(signum, _frame):
+    """Le gestionnaire des signaux d'arrêt : le premier lève `Stopped`, sauf pendant le lancement d'une
+    commande (`LAUNCHING`) ; les suivants ne lèvent plus rien, pour qu'aucun ne coupe l'arrêt en cours
+    (l'attente bornée de `stop_command` comprise)."""
+    global STOP
+    if STOP is not None:
+        return
+    STOP = signal.Signals(signum).name
+    if not LAUNCHING:
+        raise Stopped(STOP)
+
+
+def install_stop():
+    """Pose `on_stop` sur les signaux d'arrêt, sur POSIX seulement ; un signal reçu ignoré (SIGHUP sous
+    `nohup`) le reste."""
+    if os.name != "posix":
+        return
+    for name in STOP_SIGNALS:
+        sig = getattr(signal, name, None)
+        if sig is not None and signal.getsignal(sig) is not signal.SIG_IGN:
+            signal.signal(sig, on_stop)
+
+
+def report_stop(stop):
+    """La ligne d'un arrêt, imprimée tout de suite (même sous `--resume`) ; rend le code de sortie, 128 + le
+    numéro du signal."""
+    what = "commande en cours arrêtée, rien d'autre lancé" if stop.command else "rien d'autre lancé"
+    print(f"check.py : arrêt demandé ({stop.name}) ; {what}", flush=True)
+    return 128 + getattr(signal, stop.name)
+
+
+def launched(*args, **kwargs):
+    """`subprocess.run`, jamais lancé après un signal d'arrêt ; sur `Stopped`, `subprocess.run` tue la
+    commande et l'attend, comme sur une interruption clavier, et l'arrêt le dit."""
+    if STOP is not None:
+        raise Stopped(STOP)
+    try:
+        return subprocess.run(*args, **kwargs)
+    except Stopped as stop:
+        stop.command = True
+        raise
+
+
+def stop_command(proc):
+    """Arrête une commande `claude plugin test` lancée par `gentle_run` : SIGTERM, puis SIGKILL si elle vit
+    encore après `STOP_WAIT` secondes. `Popen` ne signale jamais un processus déjà attendu (son numéro a pu
+    être repris) ; une commande déjà finie n'est plus attendue. Un signal d'arrêt reçu pendant l'attente
+    n'arrête pas celle-ci : elle va jusqu'au bout (le signal suivant ne lève plus rien), puis `Stopped`
+    remonte, la commande arrêtée."""
+    if proc.poll() is not None:
+        return
+    received = None
+    proc.terminate()
+    deadline = time.monotonic() + STOP_WAIT
+    ended = False
+    while True:
+        try:
+            proc.communicate(timeout=max(0.0, deadline - time.monotonic()))
+            ended = True
+            break
+        except Stopped as stop:
+            received = stop
+        except (subprocess.TimeoutExpired, OSError):
+            # Le délai passé, ou les tubes illisibles : la fin se force.
+            break
+    if not ended:
+        # Encore vivante (ou finie, mais un de ses processus de test tient les tubes) : SIGKILL, que `Popen`
+        # n'envoie pas à un processus déjà attendu, puis la fin attendue sans plus lire les tubes, qu'un
+        # processus de test orphelin peut tenir ouverts sans fin.
+        proc.kill()
+        while True:
+            try:
+                proc.wait()
+                break
+            except Stopped as stop:
+                received = stop
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe:
+                pipe.close()
+    if received is not None:
+        received.command = True
+        raise received
+
+
+def gentle_run(argv, timeout, cwd, env):
+    """Une commande `claude plugin test`, lancée comme par `subprocess.run` (mêmes tubes, même groupe de
+    processus, même entrée standard), mais arrêtée par `stop_command` à son délai comme à un signal d'arrêt
+    ou à une interruption clavier (sans gestionnaire, sous Windows : `terminate` y tue aussitôt)."""
+    global LAUNCHING
+    if STOP is not None:
+        raise Stopped(STOP)
+    LAUNCHING = True
+    try:
+        proc = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                encoding="utf-8", errors="replace", env=env)
+    except OSError as err:
+        LAUNCHING = False
+        # Un signal reçu pendant ce lancement raté n'est pas perdu.
+        if STOP is not None:
+            raise Stopped(STOP)
+        return 127, str(err)
+    except BaseException:
+        LAUNCHING = False
+        if STOP is not None:
+            raise Stopped(STOP)
+        raise
+    try:
+        LAUNCHING = False
+        # Un signal reçu pendant le lancement : la commande lancée s'arrête aussitôt.
+        if STOP is not None:
+            raise Stopped(STOP)
+        try:
+            out, errs = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop_command(proc)
+            return TIMED_OUT, f"pas fini en {timeout} s"
+    except BaseException as err:
+        # Pendant la commande, ou pendant l'arrêt d'un dépassement de délai : `STOP` posé, aucun second signal
+        # ne coupe celui-ci.
+        stop_command(proc)
+        if isinstance(err, Stopped):
+            err.command = True
+            raise
+        if STOP is not None:
+            stop = Stopped(STOP)
+            stop.command = True
+            raise stop from err
+        # Une erreur de lecture des tubes : un échec ordinaire (127), comme avec `subprocess.run`.
+        if isinstance(err, OSError):
+            return 127, str(err)
+        raise
+    return proc.returncode, (out or "") + (errs or "")
+
+
+def is_plugin_test(argv):
+    """Vrai pour une commande `claude plugin test` (le Claude Code du terminal ou de l'app)."""
+    return argv[1:3] == ["plugin", "test"]
+
 
 def run(args, timeout, cwd=REPO, env=None, *, base=None):
     """Lance une commande, rend (code, sortie) ; une commande qui ne finit pas compte comme un échec.
     `env` s'ajoute à l'environnement de la session, ou à `base` quand il est donné (un environnement de
-    remplacement : `without_git_env()` pour un lanceur de tests au pre-commit)."""
+    remplacement : `without_git_env()` pour un lanceur de tests au pre-commit). Une commande
+    `claude plugin test` s'arrête par SIGTERM puis SIGKILL, à son délai comme à un signal d'arrêt
+    (`gentle_run`) ; les autres, comme avant. Rien ne se lance après un signal d'arrêt."""
     start = os.environ if base is None else base
+    argv = [str(a) for a in args]
+    full = {**start, **(env or {})} if env or base is not None else None
+    if is_plugin_test(argv):
+        return gentle_run(argv, timeout, str(cwd), full)
     try:
-        res = subprocess.run([str(a) for a in args], cwd=str(cwd), capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=timeout,
-                             env={**start, **(env or {})} if env or base is not None else None)
+        res = launched(argv, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=timeout, env=full)
     except subprocess.TimeoutExpired:
         return TIMED_OUT, f"pas fini en {timeout} s"
     except OSError as err:
@@ -549,6 +773,8 @@ def step(title, args, timeout, summary=None, base=None, explain=None):
     log(f"→ {title}")
     code, out, retried = retried_once(lambda: run(args, timeout) if base is None else run(args, timeout, base=base))
     if code != 0:
+        global STEP_FAILED
+        STEP_FAILED = True
         log(failure_excerpt(out))
         path = keep_log(title, out)
         if path:
@@ -1207,7 +1433,8 @@ def detached_doc_blocks(lines):
 
 
 def code_rules(plugin):
-    """Hors tests : pas de liste étalée dans Math.min/max, pas de bloc /** */ suivi directement d'un autre."""
+    """Hors tests : pas de liste étalée dans Math.min/max, pas de bloc /** */ suivi directement d'un autre ; tests
+    compris, pas de « \\n » littéral dans une ligne `//` ajoutée (`literal_newlines`)."""
     problems = []
     for path, rel in code_files(plugin):
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -1219,6 +1446,35 @@ def code_rules(plugin):
                    f"bloc /** */ suivi directement d'un autre (ligne {end}) : le premier ne documente rien (scripts/check.sh --fix le retire)")
                   for start, end, nxt in blocks]
         problems += [f"{plugin.name}/{rel}:{n} : {what}" for n, what in sorted(found)]
+    return problems + literal_newlines(plugin)
+
+
+# Un « \n » littéral (barre oblique inverse, puis `n`) suivi d'un blanc et d'un autre signe : dans une ligne `//`,
+# la trace d'un texte passé à `patch.py` en argument, dont la ligne suivante est restée dans le commentaire (une
+# assertion de test commentée ainsi n'avait été vue qu'à la relecture).
+LITERAL_NEWLINE = re.compile(r"\\n[ \t]+\S")
+
+
+def literal_newlines(plugin):
+    """Les lignes `//` (hors blancs en tête) d'un `.ts` ou `.tsx` du plugin, tests compris, absentes de `HEAD`
+    (ajoutées ou changées), qui portent un « \n » littéral suivi d'un blanc et d'un autre signe ; une ligne déjà
+    à `HEAD`, et un « \n » hors d'un commentaire `//` (chaîne, expression régulière), passent."""
+    problems = []
+    for path, rel in files_of(plugin):
+        if path.suffix not in {".ts", ".tsx"}:
+            continue
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        candidates = [(n, line) for n, line in enumerate(lines, 1)
+                      if line.lstrip().startswith("//") and LITERAL_NEWLINE.search(line)]
+        if not candidates:
+            continue
+        # `HEAD` ne se lit que pour un fichier qui a une ligne candidate : lu pour chaque fichier, il coûtait 4 s
+        # à chaque contrôle statique de flow-board.
+        head = git_show(REPO, f"HEAD:{shown_dir(plugin)}/{rel}")
+        before = set(head.split("\n")) if head is not None else set()
+        problems += [f"{plugin.name}/{rel}:{n} : « \\n » littéral suivi d'un blanc dans un commentaire // : le texte a "
+                     f"sans doute été passé à patch.py en argument (l'écrire par --lot ou l'outil Edit)"
+                     for n, line in candidates if line not in before]
     return problems
 
 
@@ -1509,9 +1765,13 @@ def static_checks(plugin, every=False):
     failures = []
 
     def checked(control):
+        start = len(CAPTURED)
         try:
             control()
         except Failed as err:
+            # Sous `--resume`, le détail du contrôle en échec (son titre et ses lignes `fichier:ligne`) se
+            # réimprime avant la ligne « ÉCHEC : … » (`report_failure`).
+            FAILED_DETAILS.extend(CAPTURED[start:])
             if not every:
                 raise
             failures.append(str(err))
@@ -1545,7 +1805,7 @@ def static_checks(plugin, every=False):
         retired = retired_terms(plugin)
         log("→ renvois de section vers les règles et les références communes")
         sections = section_refs(plugin)
-        log("→ règles du code (Math.min/max étalé, doc détachée, caractères invisibles bruts, valeurs relues brutes, exports morts)")
+        log("→ règles du code (Math.min/max étalé, doc détachée, « \\n » littéral dans un commentaire, caractères invisibles bruts, valeurs relues brutes, exports morts)")
         rules = retired + sections + code_rules(plugin) + invisible_chars(plugin) + raw_interpolations(plugin) + dead_exports(plugin)
         if rules:
             log("\n".join(f"  {p}" for p in rules))
@@ -1607,8 +1867,10 @@ def deferred_message(deferred):
 def fail_deferred(deferred):
     """L'échec, en fin de contrôles, des défauts signalés sans couper la suite."""
     if deferred:
+        start = len(CAPTURED)
         log("\nSignalés plus haut, sans arrêter les contrôles :")
         log("\n".join(f"  {p}" for p in deferred))
+        FAILED_DETAILS.extend(CAPTURED[start:])
         raise DeferredFailed(deferred_message(deferred))
 
 
@@ -1771,13 +2033,15 @@ def has_paths(text):
 
 def gitignore_drops(text):
     """Les fichiers gardés du dépôt que ce `.gitignore` ferait ignorer, d'après git lui-même
-    (`git check-ignore`, dans un dépôt jetable, sans le fichier d'exclusions global) : une exception
-    retirée, mal placée, ou un dossier `.claude/` ignoré en entier. Chacun avec l'exception qui le garde."""
-    with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["git", "init", "-q", tmp], capture_output=True, timeout=30, check=True)
+    (`git check-ignore`, dans un dépôt jetable, sans le fichier d'exclusions global ni les variables `GIT_*` du
+    hook, qui feraient viser le dépôt du commit) : une exception retirée, mal placée, ou un dossier `.claude/`
+    ignoré en entier. Chacun avec l'exception qui le garde."""
+    env = without_git_env()
+    with temp_dir("check-gitignore-") as tmp:
+        launched(["git", "init", "-q", tmp], env=env, capture_output=True, timeout=30, check=True)
         (Path(tmp) / GITIGNORE_FILE).write_text(text or "", encoding="utf-8")
-        res = subprocess.run(["git", "-c", f"core.excludesFile={os.devnull}", "check-ignore", "--no-index", *GITIGNORE_KEPT],
-                             cwd=tmp, capture_output=True, text=True, timeout=30)
+        res = launched(["git", "-c", f"core.excludesFile={os.devnull}", "check-ignore", "--no-index", *GITIGNORE_KEPT],
+                       cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
     if res.returncode not in (0, 1):
         raise Failed(f"git check-ignore : {res.stderr.strip()}")
     ignored = set(res.stdout.split())
@@ -1958,7 +2222,7 @@ def engine_declarations(binary):
     at = data.find(ZSTD_MAGIC)
     while at >= 0:
         try:
-            res = subprocess.run([zstd, "-dc", "-q"], input=data[at:at + 8_000_000], capture_output=True, timeout=60)
+            res = launched([zstd, "-dc", "-q"], input=data[at:at + 8_000_000], capture_output=True, timeout=60)
         except (OSError, subprocess.TimeoutExpired):
             res = None
         if res is not None and marker in res.stdout:
@@ -2092,26 +2356,144 @@ def node_tests(plugin):
              [tool("node"), "--test", *tests], 600, r"pass \d+", base=without_git_env())
 
 
+# La file d'attente des suites complètes : une seule suite du moteur (`plugin_tests`) à la fois sur le
+# poste, tous clones et worktrees confondus. Le tour est un verrou du système sur ce fichier (`flock`,
+# `msvcrt.locking` sous Windows), sur le modèle de `take_lock` (`scripts/decision.py`), pris une fois par
+# processus et tenu par lui seul (le fichier s'ouvre non héritable : aucune commande lancée n'en hérite),
+# que le système relâche à sa mort. Le fichier n'est jamais supprimé ; son chemin ne se règle ni par une
+# variable d'environnement ni par une option (les tests remplacent la constante).
+QUEUE_LOCK = Path.home() / ".claude" / "check-suites.lock"
+QUEUE_WAIT = 3600  # l'attente du tour, au plus, en secondes, puis l'échec sans suite lancée
+QUEUE_REPORT = 300  # une ligne d'attente à la première attente, puis toutes les 5 minutes
+QUEUE_POLL = 1.0  # l'intervalle entre deux essais du verrou
+# L'octet verrouillé sous Windows (`msvcrt.locking` verrouille une plage d'octets, de façon impérative) :
+# loin après la ligne du tenant, qui se lit donc encore quand un autre tient le tour.
+QUEUE_OFFSET = 4096
+QUEUE_SHOWN = 200  # la ligne du tenant affichée, au plus, une fois nettoyée
+QUEUE_TITLE = "file d'attente des suites complètes"
+# La ligne du tenant : « <pid> <HH:MM> <racine du worktree> », chiffres ASCII seulement.
+HOLDER_LINE = re.compile(r"([0-9]{1,10}) ([0-9]{2}:[0-9]{2}) (.+)")
+QUEUE_HANDLE = None  # le fichier du tour, une fois pris, gardé ouvert jusqu'à la fin du processus
+
+
+def queue_unusable(err):
+    return Failed(f"{QUEUE_TITLE} : fichier de verrou inutilisable ({err}) ; aucune suite lancée")
+
+
+def try_turn(handle):
+    """Un essai du verrou du tour, sans attendre ; lève `OSError` quand il n'est pas pris."""
+    if fcntl:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        handle.seek(QUEUE_OFFSET)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+
+def turn_busy(err):
+    """Vrai quand l'essai a échoué parce qu'un autre processus tient le tour ; toute autre erreur rend le
+    fichier inutilisable."""
+    if fcntl:
+        return isinstance(err, BlockingIOError)
+    return err.errno in (errno.EACCES, 36)  # 36 : EDEADLOCK de la bibliothèque C de Windows
+
+
+def read_holder(handle):
+    """La ligne du tenant, pour l'affichage seulement (jamais pour décider du tour ni pour construire un
+    chemin ou une commande) : sa première ligne, lue dans les `QUEUE_OFFSET` premiers octets (jamais
+    l'octet verrouillé sous Windows : le fichier est ouvert sans tampon), décodée en UTF-8 avec
+    remplacement, sans caractère de contrôle ni séparateur de ligne, bornée à `QUEUE_SHOWN` signes,
+    rendue en (pid, HH:MM, dossier) ; None quand elle est illisible, vide ou hors forme."""
+    try:
+        handle.seek(0)
+        text = handle.read(QUEUE_OFFSET).decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return None
+    line = "".join(c for c in text.split("\n", 1)[0]
+                   if not unicodedata.category(c).startswith("C") and unicodedata.category(c) not in ("Zl", "Zp"))
+    found = HOLDER_LINE.fullmatch(line[:QUEUE_SHOWN])
+    return found.groups() if found else None
+
+
+def minutes(seconds):
+    return int(seconds // 60)
+
+
+def queue_log(msg):
+    """Une ligne de la file d'attente, imprimée tout de suite, même sous `--resume` (qui garde les autres
+    lignes jusqu'à la fin) : qui attend son tour le voit pendant l'attente."""
+    print(msg, flush=True)
+
+
+def take_turn():
+    """Prend le tour de la file d'attente des suites complètes, une fois par processus (un second appel ne
+    fait rien), et le garde jusqu'à la fin du processus. Attend sans ordre d'arrivée, en le disant à la
+    première attente puis toutes les `QUEUE_REPORT` secondes ; lève `Failed` sans rien lancer au-delà de
+    `QUEUE_WAIT` secondes, ou quand le fichier ne s'ouvre pas ou ne se verrouille pas (son dossier n'est
+    jamais créé). Le tour pris, écrit la ligne du tenant ; une écriture ratée laisse le tour pris."""
+    global QUEUE_HANDLE
+    if QUEUE_HANDLE is not None:
+        return
+    try:
+        handle = open(QUEUE_LOCK, "a+b", buffering=0)
+    except OSError as err:
+        raise queue_unusable(err)
+    start = time.monotonic()
+    reported = None
+    while True:
+        try:
+            try_turn(handle)
+            break
+        except OSError as err:
+            if not turn_busy(err):
+                handle.close()
+                raise queue_unusable(err)
+        waited = time.monotonic() - start
+        if waited >= QUEUE_WAIT:
+            holder = read_holder(handle)
+            handle.close()
+            held = f"tenue par le processus {holder[0]}, {holder[2]}, depuis {holder[1]}" if holder else "tenue par inconnu"
+            raise Failed(f"{QUEUE_TITLE} : pas de tour en {minutes(QUEUE_WAIT)} min ({held}) ; aucune suite lancée, "
+                         "relancer plus tard")
+        if reported is None or waited - reported >= QUEUE_REPORT:
+            reported = 0.0 if reported is None else reported + QUEUE_REPORT
+            holder = read_holder(handle)
+            held = f"le processus {holder[0]} ({holder[2]}) depuis {holder[1]}" if holder else "inconnu"
+            queue_log(f"→ {QUEUE_TITLE} : tenue par {held} ; en attente depuis {minutes(waited)} min")
+        # Un signal d'arrêt finit l'attente (`on_stop` lève `Stopped`) ; ce test-ci couvre une levée perdue en route.
+        if STOP is not None:
+            raise Stopped(STOP)
+        time.sleep(QUEUE_POLL)
+    if reported is not None:
+        queue_log(f"→ {QUEUE_TITLE} : tour pris après {minutes(time.monotonic() - start)} min")
+    # Réécrite en place (jamais un fichier neuf renommé : un autre inode ouvrirait une seconde file).
+    try:
+        handle.seek(0)
+        handle.truncate()
+        handle.write(f"{os.getpid()} {time.strftime('%H:%M')} {REPO}\n".encode("utf-8", "replace"))
+    except (OSError, ValueError):
+        pass  # la ligne n'est qu'une information : le tour reste pris
+    QUEUE_HANDLE = handle
+
+
 def plugin_tests(plugin, claude, label):
     """Les tests du moteur d'un plugin, d'abord en mode fichier (`FIRST_STORAGE`) : en place quand son
     dossier y est déjà (un worktree, sous `.claude/`), sinon sur une copie posée sous un dossier
     `.claude/` (le clone principal, la copie de l'index du pre-commit) ; puis la relance en `$.store`
-    des fichiers marqués `BOTH_STORAGES`."""
+    des fichiers marqués `BOTH_STORAGES`. Une suite complète : elle prend d'abord le tour de la file
+    d'attente (`take_turn`), quel que soit son appelant."""
     if not (plugin / "tests").is_dir():
         return
+    take_turn()
     if storage_mode(plugin) == FIRST_STORAGE:
         step(f"claude plugin test {shown_dir(plugin)} ({label}, stockage {FIRST_STORAGE})",
              [claude, "plugin", "test", plugin], 900, r"\d+ pass")
         other_storage_tests(plugin, plugin, claude, label, None)
         return
-    tmp = Path(tempfile.mkdtemp(prefix="check-fichier-"))
-    try:
+    with temp_dir("check-fichier-") as tmp:
         copy = mode_copy(plugin, tmp, FIRST_STORAGE, None)
         step(f"claude plugin test {shown_dir(plugin)} ({label}, stockage {FIRST_STORAGE})",
              [claude, "plugin", "test", copy], 900, r"\d+ pass")
         other_storage_tests(plugin, copy, claude, label, None)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 # Un fichier de test qui porte cette ligne dépend du mode de stockage de flow-board, que le mod tire de
@@ -2175,14 +2557,11 @@ def mode_copy(plugin, tmp, want, keep, hooks_at=None, given=None):
 def invisibles_at(plugin, sha):
     """La règle des caractères invisibles sur `hooks/` du plugin au commit `sha` (`--contre`), relu dans
     une copie temporaire par `hooks_from`, les messages nommant `<plugin>/hooks/…@<commit court>`."""
-    tmp = Path(tempfile.mkdtemp(prefix="check-invisibles-"))
-    try:
+    with temp_dir("check-invisibles-") as tmp:
         hooks_from(plugin, tmp, sha)
         hooks = tmp / "hooks"
         return [p for path in sorted(hooks.rglob("*")) if path.is_file() and path.suffix in INVISIBLE_SUFFIXES
                 for p in invisible_in(path, f"{plugin.name}/hooks/{path.relative_to(hooks).as_posix()}@{sha[:8]}")]
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def resolve_ref(ref):
@@ -2215,7 +2594,7 @@ def hooks_from(plugin, copy, sha):
         rel = path[len(prefix):] if path.startswith(prefix) else None
         if kind != "blob" or mode == "120000" or not rel or any(part in ("", ".", "..") for part in rel.split("/")):
             continue
-        res = subprocess.run(["git", "cat-file", "blob", blob], cwd=str(REPO), capture_output=True, timeout=60)
+        res = launched(["git", "cat-file", "blob", blob], cwd=str(REPO), capture_output=True, timeout=60)
         if res.returncode != 0:
             raise Failed(f"--contre : git cat-file {blob} : {res.stderr.decode('utf-8', 'replace').strip()}")
         target = copy / "hooks" / rel
@@ -2381,16 +2760,13 @@ def other_storage_tests(plugin, ran_at, claude, label, targets, hooks_at=None, o
     if not marked and not extra:
         return
     want = "$.store" if storage_mode(ran_at) == "fichier" else "fichier"
-    tmp = Path(tempfile.mkdtemp(prefix="check-stockage-"))
-    try:
+    with temp_dir("check-stockage-") as tmp:
         copy = mode_copy(plugin, tmp, want, set(marked), hooks_at, given)
         place_outside(copy, extra)
         rel = " ".join([f"{shown_dir(plugin)}/{t.as_posix()}" for t in marked]
                        + [p.relative_to(REPO.resolve()).as_posix() for p in extra])
         step(f"claude plugin test {rel} ({label}, stockage {want})", [claude, "plugin", "test", copy], 900, r"\d+ pass",
              explain=not_loaded_hint(hooks_at) if hooks_at else None)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_file(plugin, name):
@@ -2494,15 +2870,12 @@ def engine_subset(plugin, targets, claude, label, sha=None, outside=(), given=No
     `given` (un `HooksDir`), celui du dossier de `--hooks-de` (`write_hooks`)."""
     rel = " ".join([f"{shown_dir(plugin)}/{t.as_posix()}" for t in sorted(targets)]
                    + [p.relative_to(REPO.resolve()).as_posix() for p in outside])
-    tmp = Path(tempfile.mkdtemp(prefix="check-test-"))
-    try:
+    with temp_dir("check-test-") as tmp:
         copy = mode_copy(plugin, tmp, FIRST_STORAGE, targets, sha, given)
         place_outside(copy, outside)
         step(f"claude plugin test {rel} ({label}, stockage {FIRST_STORAGE})", [claude, "plugin", "test", copy], 900, r"\d+ pass",
              explain=not_loaded_hint(sha) if sha else None)
         other_storage_tests(plugin, copy, claude, label, targets, sha, outside, given)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def place_outside(copy, outside):
@@ -2522,26 +2895,40 @@ def split_tests(tests, plugins, known):
     return tests, plugins
 
 
-def touched_tests(plugin):
+def plugin_root(plugin):
+    """Le dossier qui porte `plugin` sous son chemin `shown_dir` : le dépôt, ou la copie de l'index du
+    hook (`export_index`), où les sources se lisent dans leur version indexée."""
+    return plugin.parents[len(Path(shown_dir(plugin)).parts) - 1]
+
+
+# Les chemins que rend git à la sélection des tests, écrits tels quels : sans cela, un nom accentué
+# sort entre guillemets et en octal (`core.quotePath`), et ne se lit plus comme un chemin du plugin.
+RAW_PATHS = ["-c", "core.quotePath=false"]
+
+
+def touched_tests(plugin, cached=False):
     """Les fichiers de test du plugin modifiés face à `HEAD` (arbre de travail ou index) ou nouveaux
-    (non suivis, fichiers ignorés exclus), en chemins depuis le plugin, triés."""
-    rel = plugin.relative_to(REPO).as_posix()
+    (non suivis, fichiers ignorés exclus), en chemins depuis le plugin, triés. Avec `cached`, l'index
+    seul (`git diff --cached`), sans les fichiers non suivis : `plugin` est alors sa copie de l'index."""
+    rel = shown_dir(plugin)
     found = set()
-    for args in (["diff", "--name-only", "--diff-filter=d", "HEAD", "--", rel],
-                 ["ls-files", "--others", "--exclude-standard", "--", rel]):
-        out = git(args, 60)
+    commands = [["diff", *(["--cached"] if cached else []), "--name-only", "--diff-filter=d", "HEAD", "--", rel]]
+    if not cached:
+        commands.append(["ls-files", "--others", "--exclude-standard", "--", rel])
+    for args in commands:
+        out = git([*RAW_PATHS, *args], 60)
         if out is None:
             raise Failed(f"git {' '.join(args[:2])} : échec")
         found |= {p for p in out.splitlines() if ".test." in Path(p).name}
     return sorted(Path(p).relative_to(rel).as_posix() for p in found)
 
 
-def diff_hunks(rel, created=None):
-    """Les blocs de `git diff -U0 HEAD -- <rel>` (arbre de travail ou index), côté nouveau :
-    {chemin depuis le dépôt : [(première ligne, dernière)]}, un bloc qui ne fait que retirer valant sa
-    seule ligne de début ; None quand git échoue. Avec `created` (un ensemble), y ajoute les fichiers
-    que `HEAD` n'a pas (« --- /dev/null » : nouveaux et déjà indexés)."""
-    out = git(["diff", "-U0", "--no-color", "--no-ext-diff", "HEAD", "--", rel], 60)
+def diff_hunks(rel, created=None, cached=False):
+    """Les blocs de `git diff -U0 HEAD -- <rel>` (arbre de travail ou index ; avec `cached`, l'index
+    seul), côté nouveau : {chemin depuis le dépôt : [(première ligne, dernière)]}, un bloc qui ne fait
+    que retirer valant sa seule ligne de début ; None quand git échoue. Avec `created` (un ensemble), y
+    ajoute les fichiers que `HEAD` n'a pas (« --- /dev/null » : nouveaux et déjà indexés)."""
+    out = git([*RAW_PATHS, "diff", *(["--cached"] if cached else []), "-U0", "--no-color", "--no-ext-diff", "HEAD", "--", rel], 60)
     if out is None:
         return None
     hunks = {}
@@ -2562,30 +2949,33 @@ def diff_hunks(rel, created=None):
     return hunks
 
 
-def changed_declarations(plugin):
-    """Les déclarations de premier niveau (motif `TOP_LEVEL`, exportées ou non) des modules
-    `.ts`/`.tsx` de `hooks/` dont la plage (de sa ligne de début à la déclaration de premier niveau
-    suivante, de toute sorte, dans la version de l'arbre) croise un bloc de `git diff -U0 HEAD` côté
-    nouveau ; un module nouveau (non suivi, ou indexé sans être dans `HEAD`) les compte toutes. Une
-    liste de (chemin depuis le dépôt, lignes du module, ligne de début, ligne de début de la suivante,
-    blocs du module, module nouveau) ; None quand git échoue. Lue par `changed_exports` (les tests à
-    lancer) et `reread_list` (le relevé à relire)."""
+def changed_declarations(plugin, cached=False):
+    """Les déclarations de premier niveau (motif `TOP_LEVEL`, exportées ou non) des modules de `hooks/`
+    (`MODULE_SUFFIXES` : `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs`) dont la plage (de sa ligne de début à la déclaration de premier niveau
+    suivante, de toute sorte, dans la version lue) croise un bloc de `git diff -U0 HEAD` côté
+    nouveau ; un module nouveau (non suivi, ou indexé sans être dans `HEAD`) les compte toutes. Avec
+    `cached`, l'index seul, sans les fichiers non suivis, les sources lues dans la copie de l'index
+    qu'est `plugin` (`plugin_root`) ; sinon l'arbre de travail. Une liste de (chemin depuis le dépôt,
+    lignes du module, ligne de début, ligne de début de la suivante, blocs du module, module nouveau) ;
+    None quand git échoue. Lue par `changed_exports` (les tests à lancer) et `reread_list` (le relevé à
+    relire)."""
     hooks = plugin / "hooks"
     if not hooks.is_dir():
         return []
-    rel = hooks.relative_to(REPO).as_posix()
+    rel = f"{shown_dir(plugin)}/hooks"
     created = set()
-    hunks = diff_hunks(rel, created)
-    untracked = git(["ls-files", "--others", "--exclude-standard", "--", rel], 60)
+    hunks = diff_hunks(rel, created, cached)
+    untracked = "" if cached else git([*RAW_PATHS, "ls-files", "--others", "--exclude-standard", "--", rel], 60)
     if hunks is None or untracked is None:
         return None
     news = set(untracked.splitlines()) | created
     for path in news:
         hunks[path] = [(1, float("inf"))]
     found = []
+    root = plugin_root(plugin)
     for path, ranges in hunks.items():
-        source = REPO / path
-        if source.suffix not in {".ts", ".tsx"} or ".test." in source.name or not source.is_file():
+        source = root / path
+        if source.suffix not in MODULE_SUFFIXES or ".test." in source.name or not source.is_file():
             continue
         lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
         starts = [n for n, text in enumerate(lines, 1) if TOP_LEVEL.match(text)] + [len(lines) + 1]
@@ -2595,17 +2985,54 @@ def changed_declarations(plugin):
     return found
 
 
-def changed_exports(plugin):
-    """Les noms des valeurs exportées de premier niveau des modules `.ts`/`.tsx` de `hooks/` (motif
-    `EXPORTED_VALUE`) dont le corps a changé face à `HEAD` (arbre de travail ou index) : un bloc de
-    `git diff -U0 HEAD` compte pour chaque déclaration dont la plage (de sa ligne de début à la
-    déclaration de premier niveau suivante, de toute sorte, exportée ou non, dans la version de l'arbre)
-    croise la sienne côté nouveau, un bloc qui ne fait que retirer valant sa seule ligne de début ; un
-    module non suivi compte toutes ses valeurs exportées (`changed_declarations`)."""
-    found = changed_declarations(plugin)
+def changed_exports(plugin, cached=False):
+    """Les noms des valeurs exportées de premier niveau des modules de `hooks/` (`MODULE_SUFFIXES`) (motif
+    `EXPORTED_VALUE`) dont le corps a changé face à `HEAD` (arbre de travail ou index ; avec `cached`,
+    l'index seul, lu dans sa copie) : un bloc de `git diff -U0 HEAD` compte pour chaque déclaration dont
+    la plage (de sa ligne de début à la déclaration de premier niveau suivante, de toute sorte, exportée
+    ou non, dans la version lue) croise la sienne côté nouveau, un bloc qui ne fait que retirer valant sa
+    seule ligne de début ; un module nouveau compte toutes ses valeurs exportées (`changed_declarations`).
+    Une déclaration non exportée qui a changé compte pour les valeurs exportées du même module qui la
+    nomment, de proche en proche dans ce module (`exports_reaching`) : sans cela, un changement interne ne
+    choisissait aucun test, ce que la suite entière du commit rattrapait."""
+    found = changed_declarations(plugin, cached)
     if found is None:
-        raise Failed(f"git diff ou git ls-files de {(plugin / 'hooks').relative_to(REPO).as_posix()} : échec")
-    return {m[1] for _, lines, begin, _, _, _ in found if (m := EXPORTED_VALUE.match(lines[begin - 1]))}
+        raise Failed(f"git diff ou git ls-files de {shown_dir(plugin)}/hooks : échec")
+    names = {m[1] for _, lines, begin, _, _, _ in found if (m := EXPORTED_VALUE.match(lines[begin - 1]))}
+    privates = {}
+    for path, lines, begin, _, _, _ in found:
+        if not lines[begin - 1].startswith("export") and (m := DECLARED_NAME.match(lines[begin - 1])):
+            privates.setdefault(path, (lines, set()))[1].add(m[1])
+    for lines, changed in privates.values():
+        names |= exports_reaching(lines, changed)
+    return names
+
+
+def exports_reaching(lines, changed):
+    """Les valeurs exportées (motif `EXPORTED_VALUE`) d'un module, lu en `lines`, dont la plage (de leur
+    ligne de début à la déclaration de premier niveau suivante, comme `changed_declarations`) nomme, mot
+    entier, une déclaration non exportée de `changed`, ou une déclaration qui en nomme une sans être une
+    valeur exportée (une non exportée, ou un type, une interface, un espace de noms exportés), de proche en
+    proche ; le parcours ne sort pas du module et ne passe pas par une valeur exportée. Une
+    mention dans un commentaire ou une chaîne compte aussi : dans le doute, un test de plus."""
+    starts = [n for n, text in enumerate(lines, 1) if TOP_LEVEL.match(text)] + [len(lines) + 1]
+    decls = []
+    for begin, end in zip(starts, starts[1:]):
+        if m := DECLARED_NAME.match(lines[begin - 1]):
+            decls.append((m[1], bool(EXPORTED_VALUE.match(lines[begin - 1])), "\n".join(lines[begin - 1:end - 1])))
+    reached, seen, todo = set(), set(changed), sorted(changed)
+    while todo:
+        name = todo.pop()
+        word = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
+        for other, exported, text in decls:
+            if other == name or not word.search(text):
+                continue
+            if exported:
+                reached.add(other)
+            elif other not in seen:
+                seen.add(other)
+                todo.append(other)
+    return reached
 
 
 def head_comment(lines, begin):
@@ -2680,12 +3107,13 @@ def reread_list(plugin):
     return items
 
 
-def named_tests(plugin):
+def named_tests(plugin, cached=False):
     """Les fichiers de test du moteur du plugin (`tests/**/*.test.ts`, `*.test.tsx`) qui nomment, mot
-    entier, une valeur de `changed_exports` : {chemin depuis le plugin : noms triés}. Le pré-contrôle ne
-    lançait que les fichiers de test modifiés, et quatre fichiers qui appelaient une fonction changée
-    n'avaient cassé qu'à la suite complète, trois fois."""
-    names = sorted(changed_exports(plugin))
+    entier, une valeur de `changed_exports` : {chemin depuis le plugin : noms triés} ; avec `cached`, les
+    changements de l'index seul, `plugin` étant sa copie (fichiers de test lus dans leur version indexée).
+    Le pré-contrôle ne lançait que les fichiers de test modifiés, et quatre fichiers qui appelaient une
+    fonction changée n'avaient cassé qu'à la suite complète, trois fois."""
+    names = sorted(changed_exports(plugin, cached))
     if not names:
         return {}
     words = {name: re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])") for name in names}
@@ -2752,13 +3180,136 @@ def pinned_tests(plugin, cached=False):
     return found
 
 
+# Un import d'un chemin relatif écrit en chaîne, dans un fichier de `tests/` : `import … from '…'`,
+# `export … from '…'`, `import '…'` en tête de ligne, `import('…')`.
+IMPORT_SPEC = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s*)(['"])(\.{1,2}/[^'"\n]*)\1""", re.M)
+# Les fichiers de `tests/` dont les imports se lisent, et les suffixes qu'un import sans extension peut viser.
+IMPORT_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".jsx")
+
+
+def import_candidates(source, spec):
+    """Les chemins (depuis le plugin) que peut viser l'import `spec` du fichier `source` (lui aussi depuis le
+    plugin) : le chemin tel quel, avec chaque suffixe de `IMPORT_SUFFIXES`, son `index`, et pour un `.js`
+    (ou `.mjs`, `.cjs`, `.jsx`) les `.ts` qu'il désigne en TypeScript."""
+    base = posixpath.normpath(posixpath.join(posixpath.dirname(source), spec))
+    stem, ext = posixpath.splitext(base)
+    found = {base, *(base + s for s in IMPORT_SUFFIXES), *(posixpath.join(base, "index" + s) for s in IMPORT_SUFFIXES)}
+    if ext in (".js", ".mjs", ".cjs", ".jsx"):
+        found |= {stem + s for s in (".ts", ".tsx", ".mts", ".cts")}
+    return found
+
+
+def changed_helpers(plugin, cached=False):
+    """Les aides de `tests/` du plugin (fichiers sans `.test.` dans leur nom) changées face à `HEAD`,
+    retirées comprises (arbre de travail ou index ; avec `cached`, l'index seul) ou nouvelles (non suivies,
+    sans `cached`), en chemins depuis le plugin, triés."""
+    rel = shown_dir(plugin)
+    commands = [["diff", *(["--cached"] if cached else []), "--name-only", "--no-renames", "HEAD", "--", f"{rel}/tests"]]
+    if not cached:
+        commands.append(["ls-files", "--others", "--exclude-standard", "--", f"{rel}/tests"])
+    found = set()
+    for args in commands:
+        out = git([*RAW_PATHS, *args], 60)
+        if out is None:
+            raise Failed(f"git {' '.join(args[:2])} : échec")
+        # Un avertissement de git (dossier absent) peut se mêler à la sortie : seuls les chemins sous `tests/` comptent.
+        found |= {p for p in out.splitlines() if p.startswith(f"{rel}/tests/") and ".test." not in Path(p).name}
+    return sorted(Path(p).relative_to(rel).as_posix() for p in found)
+
+
+def imported_tests(plugin, cached=False):
+    """Les fichiers de test du moteur du plugin (`tests/**/*.test.ts`, `*.test.tsx`) qui importent, par un
+    chemin relatif écrit en chaîne (`IMPORT_SPEC`), une aide de `changed_helpers`, directement ou par d'autres
+    aides, de proche en proche : {chemin depuis le plugin : aides changées, triées}. Les imports se lisent
+    dans la version lue (`plugin`, la copie de l'index avec `cached`) : une aide retirée choisit les tests
+    qui l'importent encore. Les `.test.mjs` n'y sont jamais (ils tournent tous à part, `node_tests`), et un
+    fichier lu sur le disque autrement que par un import ne choisit rien."""
+    helpers = changed_helpers(plugin, cached)
+    tests = plugin / "tests"
+    if not helpers or not tests.is_dir():
+        return {}
+    imports = {}
+    for path in sorted(tests.rglob("*")):
+        if path.is_file() and path.suffix in IMPORT_SUFFIXES:
+            rel = path.relative_to(plugin).as_posix()
+            text = path.read_text(encoding="utf-8", errors="replace")
+            imports[rel] = [import_candidates(rel, m[2]) for m in IMPORT_SPEC.finditer(text)]
+    carried = {h: {h} for h in helpers}
+    todo = list(helpers)
+    found = {}
+    while todo:
+        target = todo.pop()
+        for rel, specs in imports.items():
+            if rel == target or not any(target in candidates for candidates in specs):
+                continue
+            name = Path(rel).name
+            if name.endswith((".test.ts", ".test.tsx")):
+                found.setdefault(rel, set()).update(carried[target])
+            elif ".test." not in name and not carried[target] <= carried.setdefault(rel, set()):
+                carried[rel] |= carried[target]
+                todo.append(rel)
+    return {rel: sorted(found[rel]) for rel in sorted(found)}
+
+
+class Selection(NamedTuple):
+    """Les fichiers de test du moteur choisis pour un changement (chemins depuis le plugin), chacun sous
+    une seule raison, la première qui le choisit : `touched`, ceux qui ont eux-mêmes changé (liste triée) ;
+    `named`, ceux qui nomment une valeur exportée de `hooks/` changée ({fichier : noms}) ; `imported`, ceux
+    qui importent une aide de `tests/` changée ({fichier : aides}) ; `pinned`, ceux qui épinglent un texte
+    retiré de `hooks/` ({fichier : fragment})."""
+    touched: list
+    named: dict
+    imported: dict
+    pinned: dict
+
+    def files(self):
+        """Tous les fichiers choisis, triés."""
+        return sorted([*self.touched, *self.named, *self.imported, *self.pinned])
+
+
+def select_tests(plugin, cached=False):
+    """Le choix des tests du moteur d'un plugin, en un seul code, celui de `--quick` (`quick_check`) et du
+    hook hors d'une fusion (`staged_targets`) : face à l'arbre de travail (`plugin` dans le dépôt, fichiers non suivis compris), ou,
+    avec `cached`, face à l'index (`plugin` dans la copie de l'index, `export_index`, où les sources se
+    lisent dans leur version indexée ; un changement resté hors de l'index ne choisit rien). Les tests
+    Node (`*.test.mjs`) n'y sont jamais : ils tournent tous à part (`node_tests`)."""
+    # Sans `cached`, les appels gardent leur forme d'avant (`f(plugin)`) : des tests remplacent ces
+    # fonctions par des faux à un seul paramètre.
+    read = {"cached": True} if cached else {}
+    touched = [t for t in touched_tests(plugin, **read) if not t.endswith(".test.mjs")]
+    named = {t: names for t, names in named_tests(plugin, **read).items() if t not in touched}
+    imported = {t: helpers for t, helpers in imported_tests(plugin, **read).items() if t not in touched and t not in named}
+    pinned = {t: piece for t, piece in pinned_tests(plugin, **read).items()
+              if t not in touched and t not in named and t not in imported}
+    return Selection(touched, named, imported, pinned)
+
+
+def log_reasons(chosen, touched=False):
+    """Une ligne par raison qui a choisi au moins un fichier de la sélection `chosen` (`select_tests`),
+    dans la forme commune à `--quick` et au hook ; la ligne des fichiers de test eux-mêmes changés, avec
+    `touched` seulement (le hook : `--quick` ne l'a jamais affichée)."""
+    if touched and chosen.touched:
+        log("→ tests modifiés dans l'index : " + ", ".join(Path(t).name for t in chosen.touched))
+    if chosen.named:
+        log("→ tests qui nomment une fonction modifiée : "
+            + ", ".join(f"{Path(t).name} ({', '.join(names)})" for t, names in chosen.named.items()))
+    if chosen.imported:
+        log("→ tests qui importent une aide modifiée : "
+            + ", ".join(f"{Path(t).name} ({', '.join(Path(h).name for h in helpers)})" for t, helpers in chosen.imported.items()))
+    if chosen.pinned:
+        log("→ tests qui épinglent un texte retiré : "
+            + ", ".join(f"{Path(t).name} (« {piece[:60]} »)" for t, piece in chosen.pinned.items()))
+
+
 def quick_check(plugin):
     """Le pré-contrôle rapide d'un plugin : ses contrôles statiques, tous passés avant un seul verdict
     (`static_checks` en mode `every` ; l'arbre « Architecture » seul en défaut signalé dans `DEFERRED`,
     en échec à la fin, ou nommé dans ce verdict quand un autre contrôle statique échoue), `tsc`, tous ses tests Node (`*.test.mjs`, qui relisent les
-    sources), puis, en un seul lancement (terminal), ses fichiers de test du moteur touchés, ceux qui
-    nomment une valeur exportée de `hooks/` changée (`named_tests`) et ceux qui épinglent un texte
-    retiré de `hooks/` (`pinned_tests`), annoncés à part, sans plafond, puis le relevé « à relire
+    sources), puis, en un seul lancement (terminal), les fichiers de test du moteur que choisit
+    `select_tests` face à l'arbre de travail : touchés, qui nomment une valeur exportée de `hooks/` changée
+    ou qu'atteint une déclaration non exportée changée (`named_tests`), qui importent une aide de `tests/`
+    changée (`imported_tests`) et qui épinglent un texte retiré de `hooks/` (`pinned_tests`), annoncés à
+    part, sans plafond, puis le relevé « à relire
     avant commit » (`note_reread`), gardé pour être imprimé après le verdict, qui ne fait jamais échouer. Un module hors de la
     marketplace (la sonde) passe par ses propres contrôles statiques, les termes de l'export public.
     Plus de 20 suites complètes avaient échoué sur un contrôle statique que ce pré-contrôle ne voyait pas."""
@@ -2769,17 +3320,9 @@ def quick_check(plugin):
         DEFERRED.extend(static_checks(plugin, every=True))
     typecheck(plugin)
     node_tests(plugin)
-    tests = [t for t in touched_tests(plugin) if not t.endswith(".test.mjs")]
-    chosen = {t: names for t, names in named_tests(plugin).items() if t not in tests}
-    if chosen:
-        log("→ tests qui nomment une fonction modifiée : "
-            + ", ".join(f"{Path(t).name} ({', '.join(names)})" for t, names in chosen.items()))
-        tests = sorted([*tests, *chosen])
-    pinned = {t: piece for t, piece in pinned_tests(plugin).items() if t not in tests}
-    if pinned:
-        log("→ tests qui épinglent un texte retiré : "
-            + ", ".join(f"{Path(t).name} (« {piece[:60]} »)" for t, piece in pinned.items()))
-        tests = sorted([*tests, *pinned])
+    chosen = select_tests(plugin)
+    log_reasons(chosen)
+    tests = chosen.files()
     try:
         if tests:
             single_test(plugin, tests)
@@ -2797,7 +3340,10 @@ REREAD = []
 
 def note_reread(plugin):
     """Garde le relevé de `reread_list` du plugin pour `log_reread`, quand il a quelque chose à dire,
-    `REREAD_MAX` éléments au plus ; jamais dans `DEFERRED`, jamais en échec."""
+    `REREAD_MAX` éléments au plus ; jamais dans `DEFERRED`, jamais en échec. Rien après un signal d'arrêt
+    (appelé dans le `finally` de `quick_check`, il lancerait des commandes git)."""
+    if STOP is not None:
+        return
     items = reread_list(plugin)
     if not items:
         return
@@ -2896,25 +3442,34 @@ def without_git_env():
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
-def python_tests(root, only=None):
+def python_tests(root, names=None, only=None):
     """La suite Python d'un dépôt ou d'une copie de son index (`<root>/scripts/tests`), par l'interprète
-    qui lance ce script, depuis `root`, sans les variables `GIT_*` de la session (avec `only`, le nom
-    d'un fichier de test, ce seul fichier) ; un test rouge fait échouer, et le message nomme chaque test
-    en échec (FAIL ou ERROR)."""
-    pattern = ["-p", only] if only else []
-    title = f"python -m unittest discover -s {SCRIPTS}/tests" + (f" -p {only}" if only else "")
+    qui lance ce script, depuis `root`, sans les variables `GIT_*` de la session ; avec `names` (des noms de
+    fichiers de test), ces seuls fichiers, en un seul lancement, sous le même délai et la même relance :
+    la découverte reste celle de la suite entière (même dossier de départ, mêmes noms de modules, un
+    import d'un voisin par son nom nu compris), filtrée par un motif `-k "<module>.*"` par fichier ; un
+    module de `scripts/tests` qui ne s'importe pas échoue quand même (`unittest` ne filtre pas son échec).
+    Avec `only` (un nom de fichier, à une fusion), ce seul fichier, découvert seul (`-p`), comme avant le
+    ciblage. Un test rouge fait échouer, et le message nomme chaque test en échec (FAIL ou ERROR)."""
+    if only:
+        pattern = ["-p", only]
+    else:
+        pattern = [arg for name in names for arg in ("-k", f"{Path(name).stem}.*")] if names else []
+    title = f"python -m unittest discover -s {SCRIPTS}/tests" + (f" -p {only}" if only else f" ({len(names)} fichier(s) choisi(s))" if names else "")
     log(f"→ {title}")
 
     def launch():
         try:
-            res = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(Path(root) / SCRIPTS / "tests"), *pattern],
-                                 cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                 timeout=SCRIPTS_TIMEOUT, env=without_git_env())
+            res = launched([sys.executable, "-m", "unittest", "discover", "-s", str(Path(root) / SCRIPTS / "tests"), *pattern],
+                           cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=SCRIPTS_TIMEOUT, env=without_git_env())
         except subprocess.TimeoutExpired:
             return TIMED_OUT, f"pas fini en {SCRIPTS_TIMEOUT} s"
         return res.returncode, (res.stdout or "") + (res.stderr or "")
     code, out, retried = retried_once(launch)
     if code != 0:
+        global STEP_FAILED
+        STEP_FAILED = True
         log(failure_excerpt(out))
         path = keep_log(title, out)
         if path:
@@ -2924,10 +3479,12 @@ def python_tests(root, only=None):
     log(f"  ok{' (' + found[-1] + ')' if found else ''}")
 
 
-def index_suite(tree, only=None):
+def index_suite(tree, names=None, only=None):
     """La suite Python sur une copie : celle de l'index au pre-commit (le contenu qui part, pas l'arbre de
     travail), ou celle de l'arbre de travail figé pour `check.sh scripts` (`suite_and_remember`) ; avec
-    `only`, ce seul fichier de test quand la copie l'a (sinon la suite entière, jamais une passe vide). La copie
+    `names`, ces seuls fichiers de test (`python_tests`) ; avec `only` (à une fusion, `decoupage.ts` seul
+    déclencheur), ce seul fichier, découvert seul comme avant le ciblage, quand la copie l'a (sinon la
+    suite entière, jamais une passe vide à une fusion) ; sinon la suite entière. La copie
     devient d'abord un dépôt git jetable, commité tel quel (des tests archivent `HEAD` ou lisent ce
     qu'ignore `.gitignore`), par des appels git bornés à elle (`GIT_DIR` et `GIT_WORK_TREE` fixés, sans
     hook ni fsmonitor ni signature), puis la suite tourne sur ses propres `scripts/`. Une copie sans
@@ -2940,13 +3497,51 @@ def index_suite(tree, only=None):
                 "-c", "commit.gpgsign=false", "-c", "user.name=pre-commit", "-c", "user.email=pre-commit@localhost"]
     for args in (["init", "-q"], ["add", "-A", "-f"], ["commit", "-q", "--allow-empty", "-m", "index"]):
         try:
-            res = subprocess.run(["git", *settings, *args], cwd=str(tree), capture_output=True, text=True,
-                                 encoding="utf-8", errors="replace", timeout=300, env=env)
+            res = launched(["git", *settings, *args], cwd=str(tree), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=300, env=env)
         except subprocess.TimeoutExpired:
             raise Failed(f"git {args[0]} dans la copie pour la suite Python : pas fini en 300 s")
         if res.returncode != 0:
             raise Failed(f"git {args[0]} dans la copie pour la suite Python : {(res.stdout + res.stderr).strip()}")
-    python_tests(tree, only if only and (tree / SCRIPTS / "tests" / only).is_file() else None)
+    if only is not None:
+        python_tests(tree, only=only if (tree / SCRIPTS / "tests" / only).is_file() else None)
+    else:
+        python_tests(tree, names)
+
+
+def python_targets(tree, paths):
+    """Les fichiers de la suite Python qu'un commit hors fusion relance, choisis dans la copie de l'index
+    `tree` d'après ses chemins indexés `paths` : les fichiers de test indexés (`scripts/tests/test_*.py`) ;
+    pour chaque autre fichier indexé sous `scripts/`, les fichiers de test dont le nom commence par `test_`
+    suivi du nom du fichier sans extension, tirets lus comme des soulignés, ou dont le texte porte le nom du
+    fichier, non précédé d'une lettre, d'un chiffre, d'un tiret ni d'un souligné ; `TICKETS_TEST` quand
+    `decoupage.ts` de flow-board est indexé. Un fichier absent de la copie (retiré par le commit) sort de
+    la liste ; noms triés. Limite : un fichier indexé qu'un autre importe ne choisit pas les tests de
+    celui-ci, qu'il soit un test (`test_journal_mission.py`, importé par des `test_sonde_*.py`) ou un script
+    (`placeholders.py`, `commentaires.py`, `epingles.py`, `renvois.py` importés par `check.py` ;
+    `decision.py` par `journal.py`, `decisions.py`, `tickets.py` ; `show.py` par `patch.py`)."""
+    folder = tree / SCRIPTS / "tests"
+    available = {p.name: p for p in folder.glob("test_*.py")} if folder.is_dir() else {}
+    texts = {}
+    chosen = set()
+    for path in paths:
+        if path == SCRIPTS_TRIGGERS[1]:
+            chosen.add(TICKETS_TEST)
+            continue
+        if not path.startswith(SCRIPTS_TRIGGERS[0]):
+            continue
+        name = posixpath.basename(path)
+        if posixpath.dirname(path) == f"{SCRIPTS}/tests" and name.startswith("test_") and name.endswith(".py"):
+            chosen.add(name)
+            continue
+        prefix = "test_" + posixpath.splitext(name)[0].replace("-", "_")
+        word = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(name)}")
+        for test, file in available.items():
+            if test not in texts:
+                texts[test] = file.read_text(encoding="utf-8", errors="replace")
+            if test.startswith(prefix) or word.search(texts[test]):
+                chosen.add(test)
+    return sorted(t for t in chosen if t in available)
 
 
 # --- empreinte d'un plugin contrôlé -------------------------------------------
@@ -3348,10 +3943,13 @@ def export_index():
     contrôle ce qui part, pas l'arbre de travail, où le test inachevé d'une autre discussion avait
     bloqué un commit, et où un fichier indexé cassé passait si sa version de l'arbre était bonne."""
     tmp = Path(tempfile.mkdtemp(prefix="check-staged-"))
-    code, out = run(["git", "checkout-index", "--all", f"--prefix={tmp.as_posix()}/"], 300)
-    if code != 0:
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise Failed(f"git checkout-index : {out.strip()}")
+    try:
+        code, out = run(["git", "checkout-index", "--all", f"--prefix={tmp.as_posix()}/"], 300)
+        if code != 0:
+            raise Failed(f"git checkout-index : {out.strip()}")
+    except BaseException:
+        remove_tree(tmp)
+        raise
     return tmp
 
 
@@ -3974,7 +4572,8 @@ def check_code(name, tree, ruled):
 
 
 # Un module de `hooks/` d'un plugin, `.ts` ou `.tsx` : le seul fichier dont un commit de commentaires seuls
-# fait sauter la suite du plugin au pre-commit (`staged_comment_only`).
+# ne fait lancer au pre-commit que les tests du plugin qui épinglent un texte retiré, à la place de ses
+# tests ciblés (à une fusion, de sa suite entière) (`staged_comment_only`).
 HOOK_MODULE = re.compile(r"plugins/[\w-]+/hooks/[^\0]+\.tsx?")
 DIFF_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -3985,7 +4584,8 @@ def staged_comment_only(name, code_paths):
     (`git diff --cached -U0`) ne porte aucun code et dont le code est le même jeton pour jeton
     (`commentaires.comment_only`, qui lit chaque ligne dans son contexte : un `//` dans une chaîne, un
     gabarit ou du texte JSX est du code). Faux dans le doute (git en échec, fichier ajouté ou retiré,
-    changement de mode, lecture incertaine) : la suite tourne alors comme avant."""
+    changement de mode, lecture incertaine) : les tests ciblés tournent alors (à une fusion, la suite
+    entière)."""
     mine = [p for p in code_paths if p.startswith(f"plugins/{name}/")]
     if not mine or not all(HOOK_MODULE.fullmatch(p) for p in mine):
         return False
@@ -4007,12 +4607,15 @@ def staged_comment_only(name, code_paths):
     return True
 
 
-def staged_code(code_paths, tree, ruled):
+def staged_code(code_paths, tree, ruled, merging=False):
     """Les contrôles d'un commit qui indexe autre chose que de la documentation, sur la copie de
     l'index : `validate` du dépôt, puis ceux de chaque plugin touché (hors empreinte d'un `check.sh` vert).
-    Un plugin dont le commit ne change que des commentaires de `hooks/` (`staged_comment_only`) garde ses
-    contrôles statiques, `tsc`, ses tests Node et les tests du moteur qui épinglent un texte retiré
-    (`pinned_tests`), sans sa suite. Les tests Node tournent sur la copie de l'index, avant la suite du moteur."""
+    Hors d'une fusion, les tests du moteur d'un plugin sont les seuls fichiers choisis face à l'index
+    (`staged_targets`) ; à une fusion (`merging`), sa suite entière (`plugin_tests`). Un plugin dont le
+    commit ne change que des commentaires de `hooks/` (`staged_comment_only`) garde ses contrôles
+    statiques, `tsc`, ses tests Node et les tests du moteur qui épinglent un texte retiré
+    (`pinned_tests`), sans sa suite, fusion comprise. Les tests Node tournent sur la copie de l'index,
+    avant les tests du moteur."""
     claude = tool("claude")
     log("pre-commit : contrôles du contenu indexé, sur une copie de l'index (Claude Code du terminal)")
     validate(tree, claude, ".")
@@ -4036,7 +4639,10 @@ def staged_code(code_paths, tree, ruled):
             # neuf de hooks/ n'avaient été vues qu'à la première suite complète du groupe).
             node_tests(copy)
             if not comments:
-                plugin_tests(copy, claude, "terminal")
+                if merging:
+                    plugin_tests(copy, claude, "terminal")
+                else:
+                    staged_targets(copy, claude)
                 continue
             pinned = pinned_tests(copy, cached=True)
             log(f"→ plugins/{name} : commentaires seuls dans hooks/, suite du plugin sautée"
@@ -4044,6 +4650,24 @@ def staged_code(code_paths, tree, ruled):
                    if pinned else " (aucun test n'épingle un texte retiré)"))
             if pinned:
                 engine_subset(copy, {Path(t) for t in pinned}, claude, "terminal")
+
+
+def staged_targets(copy, claude):
+    """Les tests du moteur d'un commit hors fusion : les seuls fichiers de test que choisit `select_tests`
+    face à l'index, sur la copie de l'index du plugin `copy`, par `engine_subset` (relancés en `$.store`
+    quand ils portent `BOTH_STORAGES`) ; sans fichier choisi, rien ne tourne et le hook le dit. Jamais de
+    repli sur la suite entière : elle tourne à la fin du groupe ou du lot, et avant le push hors d'une
+    mission. Les plus de 300 fichiers de test de flow-board tournaient à chaque commit qui touchait son code."""
+    name = copy.name
+    chosen = select_tests(copy, cached=True)
+    files = chosen.files()
+    if not files:
+        log(f"→ plugins/{name} : aucun test ciblé face à l'index (la suite complète tourne à la fin du groupe ou du lot ; "
+            f"hors d'une mission, scripts/check.sh {name} avant le push)")
+        return
+    log(f"→ plugins/{name} : tests ciblés face à l'index : {len(files)} fichier(s)")
+    log_reasons(chosen, touched=True)
+    engine_subset(copy, {Path(t) for t in files}, claude, "terminal")
 
 
 def staged(merging=False):
@@ -4103,9 +4727,10 @@ def staged_checks(merging):
     code_paths = [p for p in paths if not is_doc(p) and not RETIRED_LIST_FILE.fullmatch(p)]
     # Une règle ou une référence commune indexée : son titre a pu changer sous les renvois des autres plugins.
     homes_changed = any(p.startswith(home + "/") for p in paths for home in SECTION_HOMES)
-    # La suite Python du dépôt, même pour une documentation de `scripts/` seule : elle tourne en dernier.
+    # La suite Python du dépôt, même pour une documentation de `scripts/` seule : elle tourne en dernier,
+    # ciblée hors d'une fusion (`python_targets`), entière à une fusion.
     suite = any(p.startswith(SCRIPTS_TRIGGERS[0]) or p == SCRIPTS_TRIGGERS[1] for p in paths)
-    # `decoupage.ts` seul déclencheur (rien sous `scripts/`) : le seul test qui le lit.
+    # À une fusion, `decoupage.ts` seul déclencheur (rien sous `scripts/`) : le seul test qui le lit.
     only = None if any(p.startswith(SCRIPTS_TRIGGERS[0]) for p in paths) else TICKETS_TEST
     if not shaped and not code_paths and not ruled and not homes_changed and not suite:
         log("pre-commit : documentation seule, pas d'autre contrôle" if decisions or tickets or citing or repo_rules else "pre-commit : documentation seule, pas de contrôle")
@@ -4125,14 +4750,24 @@ def staged_checks(merging):
         if shaped:
             check_state(shaped, tree)
         if code_paths:
-            staged_code(code_paths, tree, ruled)
+            staged_code(code_paths, tree, ruled, merging)
         elif not suite:
             log("pre-commit : documentation seule, pas d'autre contrôle")
         if suite and suite_passed_already():
             log("pre-commit : suite Python du dépôt identique au dernier passage vert, suite sautée (empreinte de ce worktree ou d'un autre)")
+        elif suite and not merging:
+            # Hors d'une fusion, les seuls fichiers de la suite que le commit touche ; la suite entière tourne
+            # par `check.sh scripts` à la fin du groupe ou du lot (57 fichiers relancés à chaque commit).
+            chosen = python_targets(tree, paths)
+            if chosen:
+                log(f"→ suite Python : tests ciblés face à l'index : {', '.join(chosen)}")
+                index_suite(tree, chosen)
+            else:
+                log("→ suite Python : aucun test ciblé face à l'index (la suite entière tourne à la fin du groupe ou du lot ; "
+                    "hors d'une mission, scripts/check.sh scripts avant le push)")
         elif suite and only:
             log(f"pre-commit : {TICKETS_TEST} seul ({SCRIPTS_TRIGGERS[1]}, seul déclencheur indexé, sans fichier sous scripts/), sur la copie de l'index")
-            index_suite(tree, only)
+            index_suite(tree, only=only)
         elif suite:
             log("pre-commit : suite Python du dépôt (un fichier indexé sous scripts/), sur la copie de l'index")
             index_suite(tree)
@@ -4142,14 +4777,32 @@ def staged_checks(merging):
 
 def remove_tree(path):
     """Supprime un dossier temporaire, y compris ses fichiers en lecture seule (les objets du dépôt git
-    jetable de `index_suite`, que Windows refuse d'effacer tels quels) ; une erreur restante est ignorée."""
+    jetable de `index_suite`, que Windows refuse d'effacer tels quels) ; une erreur restante est ignorée.
+    Un signal d'arrêt qui tombe pendant l'effacement ne le coupe pas : l'effacement reprend (un second
+    signal ne lève plus, `on_stop`), puis l'arrêt suit son cours."""
     def writable_again(func, target, _info):
         try:
             os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
             func(target)
         except OSError:
             pass
-    shutil.rmtree(path, onerror=writable_again)
+    try:
+        shutil.rmtree(path, onerror=writable_again)
+    except Stopped:
+        shutil.rmtree(path, onerror=writable_again)
+        raise
+
+
+@contextlib.contextmanager
+def temp_dir(prefix):
+    """Un dossier temporaire, effacé en sortie par `remove_tree`, même sur un échec ou un signal d'arrêt."""
+    tmp = None
+    try:
+        tmp = Path(tempfile.mkdtemp(prefix=prefix))
+        yield tmp
+    finally:
+        if tmp is not None:
+            remove_tree(tmp)
 
 
 def main():
@@ -4166,6 +4819,10 @@ def main():
     parser.add_argument("--quick", action="store_true",
                         help="pré-contrôle rapide : contrôles statiques, tsc, tests Node et seuls fichiers de test du moteur touchés face à HEAD (terminal)")
     parser.add_argument("--tsc", action="store_true", help="le seul tsc des plugins nommés")
+    parser.add_argument("--resume", action="store_true",
+                        help="les mêmes contrôles, mais seulement le verdict, la ligne « ÉCHEC : … » (tests en échec, journal "
+                             "gardé), les avertissements et le relevé « à relire avant commit » ; même code de sortie ; les "
+                             "lignes de la file d'attente des suites complètes s'impriment quand même tout de suite")
     parser.add_argument("--contre", metavar="REF",
                         help="avec --test : lance ces tests de l'arbre de travail contre hooks/ du plugin à cette référence, "
                              "dans la copie temporaire, sans toucher à l'arbre")
@@ -4174,6 +4831,8 @@ def main():
                              "du dépôt ou CLAUDE_JOB_DIR, fichiers ordinaires seulement), dans la copie temporaire, sans "
                              "rien écrire dans l'arbre, l'index ni le dossier")
     args = parser.parse_args()
+    global RESUME
+    RESUME = args.resume
     if args.contre is not None and not args.test:
         parser.error("--contre ne va qu'avec --test (scripts/check.sh --test <fichiers> --contre <ref> <plugin>)")
     if args.hooks_de is not None and not args.test:
@@ -4207,26 +4866,27 @@ def main():
         if run_suite and not names:
             suite_and_remember()
             check_repo_rules(repo_rules_problems())
-            log("\nTous les contrôles sont passés.")
+            verdict("\nTous les contrôles sont passés.")
             return
         if args.test:
             if len(names) != 1:
                 parser.error("--test : nommer un seul plugin")
             single_test(target(names[0]), args.test, args.contre, args.hooks_de)
-            log(f"\n{'Les tests sont passés' if len(args.test) > 1 else 'Le test est passé'}.")
+            verdict(f"\n{'Les tests sont passés' if len(args.test) > 1 else 'Le test est passé'}.")
             return
         if args.tsc:
             for name in names:
                 log(f"\n=== {name} (tsc seul)")
                 typecheck(target(name))
-            log("\nLes types sont bons.")
+            verdict("\nLes types sont bons.")
             return
         if args.quick:
             for name in names:
                 quick_check(target(name))
             check_repo_rules(repo_rules_problems())
             fail_deferred(DEFERRED)
-            log(f"\nPré-contrôle passé ; la suite complète reste à lancer (scripts/check.sh {' '.join(names)}).")
+            verdict(f"\nPré-contrôle passé ; la suite complète (scripts/check.sh {' '.join(names)}) tourne à la fin du groupe "
+                    "ou du lot, ou avant le push hors d'une mission, pas avant chaque commit.")
             return
         if args.fix:
             refused = []
@@ -4240,7 +4900,7 @@ def main():
                         refused.append(name)
                     for said in fix_detached_docs(PLUGINS / name):
                         log(f"  {said}")
-            log(f"\nRelancer scripts/check.sh {' '.join(names)} pour les contrôles.")
+            verdict(f"\nRelancer scripts/check.sh {' '.join(names)} pour les contrôles.")
             if refused:
                 raise Failed(f"arbre « Architecture » non réécrit ({', '.join(refused)}) : à résoudre à la main, voir plus haut")
             return
@@ -4260,12 +4920,15 @@ def main():
         check_state(names)
         check_repo_rules(repo_rules_problems())
         fail_deferred(DEFERRED)
-        log("\nTous les contrôles sont passés.")
+        verdict("\nTous les contrôles sont passés.")
     except Failed as err:
         failed = True
         report_failure(err)
         sys.exit(1)
     finally:
+        # La fin de la sortie, que `--resume` garde aussi (une sortie par `parser.error` n'en a pas).
+        global FINAL
+        FINAL = True
         # Après le verdict de chaque chemin réussi ; sur un échec, `report_failure` les a imprimés avant « ÉCHEC : … ».
         if not failed:
             report_warnings()
@@ -4276,7 +4939,17 @@ def main():
 def report_failure(err):
     """La fin de la sortie d'un échec : les contrôles signalés sans arrêt, puis la ligne « ÉCHEC : … »,
     suivie au plus du chemin du journal gardé, puis, en `--quick`, du relevé « à relire avant commit »
-    (`log_reread`, appelé par `main`)."""
+    (`log_reread`, appelé par `main`) ; sous `--resume`, la fin de la sortie (`FINAL`)."""
+    global FINAL
+    FINAL = True
+    if FAILED_DETAILS:
+        log("\n".join(FAILED_DETAILS))
+    elif RESUME and not STEP_FAILED:
+        # Un contrôle lancé hors de `static_checks` (renvois de `--test`, termes de l'export, API du moteur,
+        # règles du dépôt) : son détail est l'étape en cours, de son titre « → … » à l'échec.
+        starts = [i for i, line in enumerate(CAPTURED) if str(line).lstrip("\n").startswith("→")]
+        if starts:
+            log("\n".join(str(line) for line in CAPTURED[starts[-1]:]))
     if DEFERRED and not isinstance(err, DeferredFailed):
         log("\nSignalés plus haut, sans arrêter les contrôles :")
         log("\n".join(f"  {p}" for p in DEFERRED))
@@ -4285,4 +4958,10 @@ def report_failure(err):
 
 
 if __name__ == "__main__":
-    main()
+    # Un signal d'arrêt, où qu'il tombe dans `main` (son `finally` passé, qui ne lance rien) : une ligne, sans
+    # trace Python, et le code 128 + le numéro du signal.
+    try:
+        install_stop()
+        main()
+    except Stopped as stop:
+        sys.exit(report_stop(stop))

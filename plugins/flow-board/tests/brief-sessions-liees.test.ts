@@ -179,16 +179,16 @@ const FUSION = {
   groups: LOT.groups,
 }
 
-test('le brief : un groupe sans logique (Sonnet), seul ou avec un autre, reste sous le plafond', async ($, on) => {
+test('le brief : un groupe sans logique, seul ou avec un autre, reste sous le plafond', async ($, on) => {
   const alone = await brief($, on, true, FUSION, 'launch-linked-E')
-  expect(alone).toContain('Sonnet high, sans logique')
+  expect(alone).toContain('Opus medium, sans logique')
   expectUnderCap(alone, 'groupe Sonnet seul')
 })
 
 test('le brief : deux groupes, l’un sur Sonnet et l’autre sur Opus, restent sous le plafond', async ($, on) => {
   const both = await brief($, on, true, FUSION, 'launch-parallel-linked')
   expect(both).toContain('Groupe A (Code)')
-  expect(both).toContain('Sonnet high, sans logique')
+  expect(both).toContain('Opus medium, sans logique')
   expectUnderCap(both, 'groupes Sonnet et Opus')
 })
 

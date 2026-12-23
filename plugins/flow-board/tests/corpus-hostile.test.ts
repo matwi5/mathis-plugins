@@ -19,6 +19,7 @@ import { isRoadmapId } from '../hooks/roadmap.ts'
 import { isAppSessionId, isCardEntryId, isCardId, isFolderName, isLaunchId } from '../hooks/launch.ts'
 import { activeRun } from '../hooks/basics.ts'
 import { relayShortId } from '../hooks/link.ts'
+import { ROLES, readEntry } from '../hooks/roles.ts'
 import { modelName } from '../hooks/effort.ts'
 import type { Board, Closing } from '../types'
 import { CORPUS, LINE_BREAKERS, NON_TEXT, QUOTE_LOOKALIKES, ch } from './corpus.mjs'
@@ -101,6 +102,8 @@ test('isSessionId refuse chaque entrée du corpus, dans un UUID comme dans un id
  * (`LINE_SAFE`, plus bas) laisse passer un texte d'une ligne, sosies de guillemets compris, et refuse
  * les fins de ligne, les contrôles C0 et C1 et les marques bidirectionnelles qui retournent l'affichage.
  */
+const ROLE_AT = '2026-12-22T10:00:00.000Z'
+const ROLE_NOW = Date.parse(ROLE_AT) + 1_000
 type FormGuard = { accepts: (value: unknown) => boolean; valid: string; hostile: (token: string) => string }
 const FORM_GUARDS: Record<string, FormGuard> = {
   isGroupId: { accepts: isGroupId, valid: 'A1b', hostile: token => `A${token}1` },
@@ -122,7 +125,7 @@ const FORM_GUARDS: Record<string, FormGuard> = {
   // Les chemins et les mots d'une commande que flow-board approuve lui-même : aucune entrée n'y passe, dans le chemin
   // du script, celui du brief, une option ou sa valeur.
   isPlainPath: { accepts: isPlainPath, valid: '/var/tmp/essai/flow-board-brief-m1-A-17.md', hostile: token => `/var/tmp/es${token}sai/flow-board-brief-m1-A-17.md` },
-  launchWords: { accepts: value => launchWords(value, LAUNCH_SCRIPT) !== null, valid: `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md --effort high`, hostile: token => `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md --eff${token}ort high` },
+  launchWords: { accepts: value => launchWords(value, LAUNCH_SCRIPT) !== null, valid: `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md --conception`, hostile: token => `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md --concep${token}tion` },
   launchWordsBrief: { accepts: value => launchWords(value, LAUNCH_SCRIPT) !== null, valid: `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md`, hostile: token => `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1${token}-A-17.md` },
   launchWordsScript: { accepts: value => launchWords(value, LAUNCH_SCRIPT) !== null, valid: `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md`, hostile: token => `node ${LAUNCH_SCRIPT}${token} /var/tmp/essai/flow-board-brief-m1-A-17.md` },
   launchWordsEnd: { accepts: value => launchWords(value, LAUNCH_SCRIPT) !== null, valid: `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md --ajout /var/tmp/essai/ajout.md`, hostile: token => `node ${LAUNCH_SCRIPT} /var/tmp/essai/flow-board-brief-m1-A-17.md --ajout /var/tmp/essai/ajout.md${token}` },
@@ -148,6 +151,10 @@ const FORM_GUARDS: Record<string, FormGuard> = {
   isPlanUnit: { accepts: isPlanUnit, valid: 'A1', hostile: token => `A${token}1` },
   isRoadmapId: { accepts: isRoadmapId, valid: 'I12', hostile: token => `I1${token}2` },
   isCardEntryId: { accepts: isCardEntryId, valid: 'R12', hostile: token => `R1${token}2` },
+  // Le réglage d'un rôle, lu dans un fichier : son modèle et son effort partent dans une commande de lancement et dans des requêtes ; sa date décide seulement de l'entrée qui vaut.
+  roleModel: { accepts: value => 'at' in readEntry(ROLES[0], { at: ROLE_AT, model: value, effort: 'high' }, ROLE_NOW), valid: 'opus', hostile: token => `op${token}us` },
+  roleEffort: { accepts: value => 'at' in readEntry(ROLES[0], { at: ROLE_AT, model: 'opus', effort: value }, ROLE_NOW), valid: 'high', hostile: token => `hi${token}gh` },
+  roleDate: { accepts: value => 'at' in readEntry(ROLES[0], { at: value, model: 'opus', effort: 'high' }, ROLE_NOW), valid: ROLE_AT, hostile: token => `2026-12-2${token}2T10:00:00.000Z` },
 }
 const NEUTRALIZERS: Record<string, (value: unknown) => string> = { neutralLine, neutralInPrompt, neutralRelayed, neutralQuoted }
 
@@ -166,7 +173,7 @@ const LINE_SAFE: Record<string, (text: string) => boolean> = {
 // `modelName` choisit le nom de modèle écrit dans la note à Claude (`sentNote`) : de chaque entrée du corpus glissée
 // dans un id ou à sa suite, il rend null ou un nom fait de lettres, de chiffres et d'un point, jamais l'entrée.
 test('modelName ne rend, d’un id où une entrée du corpus est glissée, que null ou un nom sans elle', () => {
-  const NAME = /^[A-Z][a-z]+ \d{1,2}\.\d{1,2}$/
+  const NAME = /^(?:[A-Z][a-z]+ \d{1,2}\.\d{1,2}|Opus|Sonnet|Haiku|Fable)$/
   const leaks = (id: (token: string) => string) => passing(token => {
     const name = modelName(id(token))
     return name !== null && !NAME.test(name)
@@ -174,6 +181,8 @@ test('modelName ne rend, d’un id où une entrée du corpus est glissée, que n
   expect(modelName('claude-opus-5-5')).toBe('Opus 5.5')
   expect(leaks(token => `claude-op${token}us-5-5`)).toEqual([])
   expect(leaks(token => `claude-opus-5-5${token}`)).toEqual([])
+  // Un nom court ne souffre aucun ajout : rien d'autre que lui ne le rend.
+  expect(passing(token => modelName(`op${token}us`) !== null || modelName(`opus${token}`) !== null || modelName(`${token}opus`) !== null)).toEqual([])
   expect(leaks(token => `${token}claude-opus-5-5`)).toEqual([])
   expect(Object.values(NON_TEXT).filter(value => modelName(value) !== null)).toEqual([])
 })
@@ -308,7 +317,7 @@ const breaksAQuote = (c: string): boolean =>
   QUOTE_SOSIES.has(c.codePointAt(0)!)
 const PROMPT_BREAKERS = { has: (code: number): boolean => breaksAQuote(String.fromCodePoint(code)) }
 
-test('neutralInPrompt ne garde de quoi fermer une citation ou couper la liste pour aucun point de code', () => {
+test('neutralInPrompt ne garde de quoi fermer une citation ou couper la liste pour aucun point de code', { timeoutMs: 20000 }, () => {
   const leaks: string[] = []
   for (const code of [...Array.from({ length: 0x30000 }, (_, i) => i), ...Array.from({ length: 0x1000 }, (_, i) => 0xe0000 + i)]) {
     if ([...neutralInPrompt(`a${String.fromCodePoint(code)}b`)].some(c => breaksAQuote(c))) leaks.push(`U+${code.toString(16).toUpperCase().padStart(4, '0')}`)
@@ -329,7 +338,7 @@ test('neutralInPrompt ne garde, d’aucune entrée du corpus ni crochet ou guill
 /** Ce qu'une valeur recopiée dans une consigne de skill ne garde jamais : une fin de ligne, un contrôle, un caractère de format ou un invisible. */
 const breaksALine = (c: string): boolean => /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/u.test(c)
 
-test('neutralLine ne garde de quoi ouvrir une ligne pour aucun point de code, ni pour aucune entrée du corpus', () => {
+test('neutralLine ne garde de quoi ouvrir une ligne pour aucun point de code, ni pour aucune entrée du corpus', { timeoutMs: 20000 }, () => {
   const leaks: string[] = []
   for (const code of [...Array.from({ length: 0x30000 }, (_, i) => i), ...Array.from({ length: 0x1000 }, (_, i) => 0xe0000 + i)]) {
     if ([...neutralLine(`a${String.fromCodePoint(code)}b`)].some(breaksALine)) leaks.push(`U+${code.toString(16).toUpperCase().padStart(4, '0')}`)

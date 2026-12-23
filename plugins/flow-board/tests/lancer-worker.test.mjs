@@ -179,33 +179,65 @@ test('une fiche sans worktree (un dossier sans git) : la même commande sans -w'
     assert.deepEqual(received(s), ['--bg', '-n', TITLE, '--model', 'opus', '--effort', 'medium', TEXT.replace(/\n$/, '')])
   }))
 
-test('le modèle et l’effort de la fiche passent tels quels (Sonnet high, Opus xhigh imposé)', () =>
+test('le modèle et l’effort de la fiche passent tels quels (Sonnet high, Haiku low, Opus xhigh imposé)', () =>
   within(make => {
     const sonnet = make({ ...CARD, model: 'sonnet', effort: 'high' })
     run(sonnet, [sonnet.brief])
     assert.deepEqual(received(sonnet).slice(3, 7), ['--model', 'sonnet', '--effort', 'high'])
+    const haiku = make({ ...CARD, model: 'haiku', effort: 'low' })
+    run(haiku, [haiku.brief])
+    assert.deepEqual(received(haiku).slice(3, 7), ['--model', 'haiku', '--effort', 'low'])
     const xhigh = make({ ...CARD, effort: 'xhigh' })
     run(xhigh, [xhigh.brief])
     assert.deepEqual(received(xhigh).slice(3, 7), ['--model', 'opus', '--effort', 'xhigh'])
   }))
 
-test('--effort high : l’effort de la commande est high, et un xhigh de la fiche n’est jamais baissé', () =>
+/** Ce que lance le script pour une fiche et des arguments : son modèle et son effort. */
+const launched = (make, card, args = []) => {
+  const s = make(card)
+  assert.equal(run(s, [s.brief, ...args]).status, 0)
+  return received(s).slice(3, 7)
+}
+
+test('--conception : la session part au plus haut des deux efforts de la fiche, sur le même modèle ; sans lui, à celui de la fiche', () =>
   within(make => {
-    const s = make()
-    assert.equal(run(s, [s.brief, '--effort', 'high']).status, 0)
-    assert.deepEqual(received(s).slice(5, 7), ['--effort', 'high'])
-    const xhigh = make({ ...CARD, effort: 'xhigh' })
-    assert.equal(run(xhigh, [xhigh.brief, '--effort', 'high']).status, 0)
-    assert.deepEqual(received(xhigh).slice(5, 7), ['--effort', 'xhigh'])
-    assert.equal(launchEffort('medium', undefined), 'medium')
-    assert.equal(launchEffort('high', 'high'), 'high')
+    const card = { ...CARD, model: 'sonnet', conception: 'high' }
+    assert.deepEqual(launched(make, card), ['--model', 'sonnet', '--effort', 'medium'])
+    assert.deepEqual(launched(make, card, ['--conception']), ['--model', 'sonnet', '--effort', 'high'])
+    // Un champ plus bas que l'effort de la fiche, ou égal : jamais plus bas.
+    assert.deepEqual(launched(make, { ...CARD, effort: 'high', conception: 'low' }, ['--conception']), ['--model', 'opus', '--effort', 'high'])
+    assert.deepEqual(launched(make, { ...CARD, effort: 'low', conception: 'low' }, ['--conception']), ['--model', 'opus', '--effort', 'low'])
+    // Un autre rôle de lancement : null, rien à relever.
+    assert.deepEqual(launched(make, { ...CARD, effort: 'xhigh', conception: null }, ['--conception']), ['--model', 'opus', '--effort', 'xhigh'])
+    assert.deepEqual(launched(make, { ...CARD, conception: null }, ['--conception']), ['--model', 'opus', '--effort', 'medium'])
+    // Avec les autres options, dans n'importe quel ordre.
+    assert.deepEqual(launched(make, card, ['--permission-mode', 'auto', '--conception']), ['--model', 'sonnet', '--effort', 'high'])
+    // Chaque couple d'efforts : le plus haut, dans l'ordre de la liste.
+    for (const [i, effort] of CARD_EFFORTS.entries()) for (const [k, conception] of CARD_EFFORTS.entries()) assert.equal(launchEffort({ effort, conception }, true), CARD_EFFORTS[Math.max(i, k)])
   }))
 
-test('--effort d’une autre valeur : refus', () =>
+test('une fiche sans le champ conception, écrite avant la mise à jour : refusée avec --conception, lancée à son effort sans lui', () =>
   within(make => {
-    for (const effort of ['medium', 'xhigh', 'low', 'max', 'HIGH', 'high ']) {
-      const s = make()
-      refuses(s, [s.brief, '--effort', effort], /--effort n'accepte que high/)
+    assert.equal('conception' in CARD, false)
+    assert.deepEqual(launched(make, CARD), ['--model', 'opus', '--effort', 'medium'])
+    const s = make()
+    refuses(s, [s.brief, '--conception'], /fiche d'avant la mise à jour : redemande le lancement/)
+  }))
+
+test('un champ conception hors de la liste des efforts, ou d’un autre type que null : refus, avec ou sans --conception', () =>
+  within(make => {
+    for (const conception of ['max', 'HIGH', 'high ', '', '-w', 'toString', 2, true, false, ['high'], {}])
+      for (const args of [[], ['--conception']]) {
+        const s = make({ ...CARD, conception })
+        assert.doesNotThrow(() => refuses(s, [s.brief, ...args], /l'effort d'un choix de conception de la fiche de lancement est hors de sa liste/), JSON.stringify([conception, args]))
+      }
+  }))
+
+test('--effort, quelle que soit sa valeur : refus, l’effort vient de la fiche', () =>
+  within(make => {
+    for (const effort of [['high'], ['medium'], ['xhigh'], ['low'], ['max'], []]) {
+      const s = make({ ...CARD, conception: 'high' })
+      refuses(s, [s.brief, '--effort', ...effort], /--effort ne se donne pas ici/)
     }
   }))
 
@@ -388,7 +420,11 @@ test('une fiche absente, illisible, d’une autre mission ou d’un autre groupe
       [{ ...CARD, model: 'claude-opus-5-5' }, /le modèle/],
       [{ ...CARD, model: undefined }, /le modèle/],
       [{ ...CARD, effort: 'max' }, /l'effort/],
-      [{ ...CARD, effort: 'low' }, /l'effort/],
+      [{ ...CARD, model: 'opus --dangerously-skip-permissions' }, /le modèle de la fiche de lancement est hors de sa liste \(opus, sonnet, haiku\)/],
+      [{ ...CARD, model: '--bg' }, /le modèle/],
+      [{ ...CARD, model: ['opus'] }, /le modèle/],
+      [{ ...CARD, effort: 'high ' }, /l'effort de la fiche de lancement est hors de sa liste \(low, medium, high, xhigh\)/],
+      [{ ...CARD, effort: '-w' }, /l'effort/],
       [{ ...CARD, effort: undefined }, /l'effort/],
     ]
     for (const [card, why] of cases) {
@@ -398,8 +434,8 @@ test('une fiche absente, illisible, d’une autre mission ou d’un autre groupe
     // À la limite, un titre de 200 signes part.
     const fits = make({ ...CARD, title: 'é'.repeat(TITLE_MAX) })
     assert.equal(run(fits, [fits.brief]).status, 0)
-    assert.deepEqual(CARD_MODELS, ['opus', 'sonnet'])
-    assert.deepEqual(CARD_EFFORTS, ['medium', 'high', 'xhigh'])
+    assert.deepEqual(CARD_MODELS, ['opus', 'sonnet', 'haiku'])
+    assert.deepEqual(CARD_EFFORTS, ['low', 'medium', 'high', 'xhigh'])
   }))
 
 test('un argument inconnu, donné deux fois, sans valeur, un second brief ou aucun brief : refus', () =>
@@ -410,15 +446,17 @@ test('un argument inconnu, donné deux fois, sans valeur, un second brief ou auc
       [s => [s.brief, '--dangerously-skip-permissions'], /argument inconnu/],
       [s => ['--bg', s.brief], /argument inconnu/],
       [s => [s.brief, '--effort=high'], /argument inconnu/],
-      [s => [s.brief, '--effort', 'high', '--effort', 'high'], /--effort est donné deux fois/],
+      [s => [s.brief, '--conception', '--conception'], /--conception est donné deux fois/],
+      [s => [s.brief, '--conception=high'], /argument inconnu/],
+      [s => [s.brief, '--Conception'], /argument inconnu/],
+      [s => [s.brief, '--conception', 'high'], /un seul brief par lancement/],
       [s => [s.brief, '--permission-mode', 'auto', '--permission-mode', 'plan'], /--permission-mode est donné deux fois/],
       [s => [s.brief, '--ajout', join(s.tmp, 'a.md'), '--ajout', join(s.tmp, 'a.md')], /--ajout est donné deux fois/],
-      [s => [s.brief, '--effort'], /--effort n'a pas de valeur/],
       [s => [s.brief, '--ajout'], /--ajout n'a pas de valeur/],
       [s => [s.brief, s.brief], /un seul brief par lancement/],
       [s => [s.brief, 'autre chose'], /un seul brief par lancement/],
       [() => [], /usage : node lancer-worker\.mjs <brief>/],
-      [() => ['--effort', 'high'], /usage : node lancer-worker\.mjs <brief>/],
+      [() => ['--conception'], /usage : node lancer-worker\.mjs <brief>/],
     ]
     for (const [args, why] of cases) {
       const s = make()
@@ -609,5 +647,7 @@ test('le corpus hostile : aucune entrée ne passe dans un nom de brief, et un ti
   const breaking = Object.entries(LINE_BREAKERS).flatMap(([family, codes]) => codes.filter(code => isCardTitle(`Lot${ch(code)}A`)).map(code => `${family} : U+${code.toString(16)}`))
   assert.deepEqual(breaking, [])
   assert.equal(isCardTitle(TITLE), true)
+  // Le titre d'un worker d'une mission numérotée.
+  for (const title of ['M51 · Groupe A · Code', 'M99999 · Groupe A (envoi 2) · Code']) assert.equal(isCardTitle(title), true)
   assert.equal(isCardTitle(` ${TITLE}`), false)
 })

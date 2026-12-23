@@ -3,7 +3,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { NIGHT_MS, nightValidity, parseNight, parseNightLog } from '../hooks/night.ts'
-import { PANE, PLUGIN, TOOL, openCoo, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seedBoard, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
 
 // La surveillance de nuit : allumage par « 🌙 Surveillance de nuit » puis « Confirmer », ou par
 // `/flow-board:nuit` tapé ; arrêt par « Arrêter », un message de la personne, l'heure de fin, la perte du siège,
@@ -65,7 +65,7 @@ const endTurn = ($: any, turnId = 'nuit') => $.turn.complete({ answer: 'Fait.', 
 const openSeat = async ($: any, on: any) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)
-  writeBoard(w, b => b)
+  seedBoard(w)
   await start($)
   await openCoo($, clock)
   return { clock, w }
@@ -83,7 +83,7 @@ test('« 🌙 Surveillance de nuit » puis « Confirmer » l’allume pour 12 he
   expect(read.watch).toMatchObject({ by: 'session-A', how: 'click', seatAt: stored(w).coo!.at })
   expect(read.watch.until - read.watch.at).toBe(NIGHT_MS)
   expect(journal(w)).toEqual([expect.objectContaining({ act: 'start', watch: read.watch.id })])
-  const band = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} } })
+  const band = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} } })
   expect(await texts(band)).toMatch(/🌙\sSurveillance de nuit · jusqu’à \d\d:\d\d/)
   expect(await band.find({ key: 'band-night-stop' })).toBeDefined()
   await band.unmount()

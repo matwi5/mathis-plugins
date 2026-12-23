@@ -5,6 +5,9 @@
 // Sources : les SKILL.md du plugin et la carte de routage d'ask-matt. Les libellés sont
 // pour l'interface (français) ; les `hint` sont lus par Claude (anglais, comme les skills).
 
+import { bugPassLevel, groupReviewLine, reviewAgent, reviewHandOver } from './revues-roles.ts'
+import type { RoleSettings } from './roles.ts'
+
 export const PLUGIN = 'mattpocock-skills'
 
 // Couleurs brutes (hex) mi-tons : lisibles en thème clair comme sombre, sur le terminal
@@ -37,6 +40,8 @@ export const C = {
   ink: '#17171C',
 } as const
 
+type StepHint = string | ((roles: RoleSettings) => string)
+
 export type StepDef = {
   id: string
   /** Libellé affiché. */
@@ -46,10 +51,10 @@ export type StepDef = {
    * stations sont les étapes ; `label` sinon.
    */
   shortLabel?: string
-  /** Ce que Claude comprend de l'étape (anglais). */
-  hint: string
+  /** Ce que Claude comprend de l'étape (anglais) ; une fonction du réglage des rôles quand il nomme une revue. */
+  hint: StepHint
   /** Le même hint quand le projet n'est pas un dépôt git (point fixe par copies), s'il diffère. */
-  noGitHint?: string
+  noGitHint?: StepHint
   /**
    * Le hint quand la phase de l'étape est celle de la mission et que la phase suivante enregistrée
    * de la mission est l'Implémentation, s'il diffère : une Chasse au bug y écrit son correctif comme un
@@ -137,9 +142,9 @@ export type SkillFlags = {
   /** Interview en tours de questions (`❓ **Qn**`) : l'accord final, le départ relu dans ask-matt, le bloc du cadrage en auto. */
   isGrilling: boolean
   /**
-   * Cadrage pour le modèle (`FRAMING` de `effort.ts`) : la fenêtre du cadrage sur Fable 5.2, la règle d'effort
-   * « framing ». Pas le tri, exprès : il reste sur Opus, plancher high (choix du 13/11/2026 : l'élargir à Fable
-   * serait une dépense nouvelle).
+   * Cadrage pour le modèle (`FRAMING` de `effort.ts`) : la fenêtre du cadrage, qui suit les rôles `cadrage-manuel` et
+   * `cadrage-auto`. Pas le tri, exprès : il suit `manager-autres` (choix du 13/11/2026 : l'élargir au tri serait une
+   * dépense nouvelle).
    */
   isModelFraming: boolean
   /**
@@ -177,15 +182,18 @@ const FLAG_KEYS: Record<keyof SkillFlags, true> = {
 /** Les noms des drapeaux de classement, dans l'ordre de `SkillFlags`. */
 export const SKILL_FLAGS = Object.keys(FLAG_KEYS) as readonly (keyof SkillFlags)[]
 
-const step = (id: string, label: string, hint: string, shortLabel?: string): StepDef => ({
+const step = (id: string, label: string, hint: StepHint, shortLabel?: string): StepDef => ({
   id,
   label,
   hint,
   ...(shortLabel !== undefined ? { shortLabel } : {}),
 })
 
-/** Le hint d'une étape selon que le projet est un dépôt git ou non. */
-export const hintOf = (s: StepDef, isRepo: boolean): string => (isRepo ? s.hint : (s.noGitHint ?? s.hint))
+/** Le hint d'une étape selon que le projet est un dépôt git ou non, au réglage des rôles du moment. */
+export const hintOf = (s: StepDef, isRepo: boolean, roles: RoleSettings): string => {
+  const hint = isRepo ? s.hint : (s.noGitHint ?? s.hint)
+  return typeof hint === 'string' ? hint : hint(roles)
+}
 
 /**
  * Ce qui justifie une revue de sécurité (lu par Claude) : ce qui franchit la limite du compte de la personne,
@@ -206,7 +214,7 @@ export const SECURITY_CRITERIA = `${SECURITY_AREAS}; unless the security review 
  * Mathis du 12/11/2026, option (a) de la question « p11 »). Au worker (réponse à `delegate`) et au manager.
  */
 export const SECURITY_OFF_BUGS_PASS =
-  "While it is turned off, the instructions file of the « bogues » pass of each sensitive ticket gets the zones of section 1 of revue-securite.md (copied, or that file's path and section), and its reviewer reports a defect in one of them as Important: no extra reviewer, no question."
+  "While it is turned off, the instructions file of the « bogues » pass of each sensitive ticket gets the zones of section 1 of revue-securite.md (by consignes.mjs --zones-securite), and its reviewer reports a defect in one of them as Important: no extra reviewer, no question. Only when that script cannot write the file (no git, no Node, a ticket that is not a file), fill the « Zones de sécurité » line of its template by hand from that section 1."
 
 /**
  * La phrase ajoutée à la réponse de l'appel `delegate` d'un worker quand le réglage, relu à l'appel, dit la revue de
@@ -256,6 +264,9 @@ export const SENSITIVE_AREAS = "privacy, data deletion, encryption, concurrency,
  */
 export const JUDGMENT_FIELD = 'Line « Jugement »: true for « oui »'
 
+/** La description du drapeau `design` d'un ticket dans le même schéma, courte pour la même raison : il porte sa ligne « Design ». */
+export const DESIGN_FIELD = 'Line « Design »: true for « oui »'
+
 /**
  * Les cas du cycle de vie d'un champ persisté, à poser au cadrage d'un changement sensible (lu par
  * Claude) : une mission avait posé ces questions, prévisibles, ticket par ticket pendant
@@ -286,6 +297,21 @@ export const WRITER_CALLERS =
   'the search of the paths that write names the function that writes the data and lists every one of its callers, never only the gesture that calls it; the paths that read it to make a decision include the instructions (skills/, reference/, commands/) that interpret an output of the code'
 /** Le sort d'un piège rapporté par un explorateur sur ces chemins, au cadrage d'une spec ou d'un ticket. */
 export const EXPLORER_PITFALL = 'a pitfall an explorer reports on these paths goes into the ticket or the spec, or becomes a question of the framing'
+/**
+ * Un critère qui citait une section, un index ou un paragraphe d'un document sans l'avoir trouvé dedans
+ * revenait en question pendant l'implémentation : la partie citée se trouve d'abord, pour tout ticket.
+ * Repris par `SENSITIVE_CODE_READ` (étape explore de /to-tickets) et `CODE_CHECKED_FRAMING` de decoupage.ts.
+ */
+export const DOC_PART_CHECKED =
+  'for any ticket, sensitive or not, a criterion that quotes a section, an index, a table or a paragraph of a document (a README, a procedure, a reference file) is written once that part is found in the document, by its exact title, with the search quoted (the command and its result); a part that does not exist becomes a question of the framing, or a criterion « create the section … »'
+
+/**
+ * La ligne « Invariant relu : » d'un ticket très sensible, dans les mêmes mots au découpage
+ * (`INVARIANT_REREAD`) et dans le ticket de correctif d'un diagnostic de bug (`BUG_FIX_TICKET`) : le
+ * pre-commit de ce dépôt refuse un ticket neuf très sensible sans elle.
+ */
+const INVARIANT_REREAD_LINE =
+  'a very sensitive ticket says on a line of its own, starting with « Invariant relu : », against which series of recommendations already taken and which criteria its invariant was reread, and when'
 
 /**
  * Un critère d'un ticket sensible qui contredisait son invariant (« ramenée à maintenant » contre
@@ -296,7 +322,7 @@ export const EXPLORER_PITFALL = 'a pitfall an explorer reports on these paths go
  * /to-tickets et au découpage des pistes d'une rétro, qui ne passe pas par /to-tickets.
  */
 const INVARIANT_REREAD =
-  'before the breakdown is validated (by the user, or, when that validation is skipped, before declaring it skipped), reread each done criterion of a sensitive ticket against its invariant (every sensitive ticket carries one: fixed with the user for a very sensitive ticket, written by the session that splits and shown with the breakdown for one that is only sensitive; with the user, ' + AUTONOMY_EXCEPT_EN + '): look first for an invariant that forbids what a criterion of the same ticket must read or do (« no path built from the text of an entry » against a criterion « check in the code what the entry claims »): rewrite the invariant so that it bounds what the criterion does (the path read stays under the repository root, for example) when it is the invariant of a ticket that is only sensitive, which the session that splits wrote; the invariant of a very sensitive ticket, fixed with the user, is never rewritten by you: make it a question for the user now; any other criterion that breaks the invariant of its ticket is rewritten, or becomes a question for the user now; a very sensitive ticket says on a line of its own, starting with « Invariant relu : », against which series of recommendations already taken and which criteria its invariant was reread, and when; reread also each clause of the invariant of any ticket that carries one against the current code, field by field: a clause the code already breaks by design becomes a question for the user now, and the ticket quotes the search that checked it, naming those fields and the function the ticket changes; before putting an invariant up for approval (or declaring that approval skipped), and before writing the invariant of a ticket that is only sensitive, confront it with what already holds on the same object: search the rules loaded in every session of the project (its CLAUDE.md, its rule files, the common rules) for the exceptions that touch the same object, and the decision files of the project for the invariants already written that name it; the ticket quotes that search (the command and its result), a contradiction found goes into the question to the user, with the rule or the invariant quoted, and the invariant is never put up for approval without it; a criterion about the existing tests, in any ticket, quotes the search for the tests that read the function the ticket changes: the command and its result'
+  'before the breakdown is validated (by the user, or, when that validation is skipped, before declaring it skipped), reread each done criterion of a sensitive ticket against its invariant (every sensitive ticket carries one: fixed with the user for a very sensitive ticket, written by the session that splits and shown with the breakdown for one that is only sensitive; with the user, ' + AUTONOMY_EXCEPT_EN + '; an invariant is bounded to what the ticket changes, never to a whole module): look first for an invariant that forbids what a criterion of the same ticket must read or do (« no path built from the text of an entry » against a criterion « check in the code what the entry claims »): rewrite the invariant so that it bounds what the criterion does (the path read stays under the repository root, for example) when it is the invariant of a ticket that is only sensitive, which the session that splits wrote; the invariant of a very sensitive ticket, fixed with the user, is never rewritten by you: make it a question for the user now; any other criterion that breaks the invariant of its ticket is rewritten, or becomes a question for the user now; ' + INVARIANT_REREAD_LINE + '; reread also each clause of the invariant of any ticket that carries one against the current code, field by field: a clause the code already breaks by design becomes a question for the user now, and the ticket quotes the search that checked it, naming those fields and the function the ticket changes; before putting an invariant up for approval (or declaring that approval skipped), and before writing the invariant of a ticket that is only sensitive, confront it with what already holds on the same object: search the rules loaded in every session of the project (its CLAUDE.md, its rule files, the common rules) and the mission rules of flow-board for the exceptions that touch the same object, and the decision files of the project for the invariants already written that name it; the ticket quotes that search (the command and its result), a contradiction found goes into the question to the user, with the rule or the invariant quoted, and the invariant is never put up for approval without it; a criterion about the existing tests, in any ticket, quotes the search for the tests that read the function the ticket changes: the command and its result'
 
 /**
  * Des workers avaient attendu des heures une question d'affichage que le cadrage pouvait poser (un critère
@@ -317,14 +343,18 @@ const CRITERIA_VS_SPEC =
  * un changement donnait un sens neuf (un préfixe « <id>: », un statut « écartée : corrigée par <id> »)
  * manqués jusqu'à l'implémentation ; des numéros de ligne faux dans une spec ; un numéro de série cité
  * de mémoire ; un cadrage qui versait des lectures de plusieurs plages dans son contexte. Les skills
- * /to-spec et /to-tickets le disent aussi.
+ * /to-spec et /to-tickets le disent aussi. Un découpage relisait lui-même le code dans son fil principal et
+ * refaisait un inventaire perdu, et ses tickets citaient une série pas encore écrite : ses faits viennent
+ * d'explorateurs par domaine, leurs rapports gardés dans le dossier de la mission, et sa série s'écrit avant
+ * ses tickets (`EXPLORE_DELEGATE` et `SERIES_READ` sont aussi repris par la demande de découpage d'une rétro,
+ * decoupage.ts).
  */
 const FORM_WRITERS =
   'when a change gives a new meaning to an existing text form (a prefix, a status, a fixed word), search that form in the instructions (skills/, reference/, commands/) and in the texts the code has an agent write, and cite each writer found, with the search (the command and its result)'
-const EXPLORE_DELEGATE =
-  'a reading across several files, or several ranges of a large file, goes to a read-only subagent that returns a summary (a delegated search comes back with its command and its raw result, which the spec or the ticket quotes); you reread yourself only the functions of the sensitive tickets or of a change in a sensitive area'
-const SERIES_READ =
-  'a series number of a decisions file is quoted only as read in the output of the command that assigned it (the project command, when it has one); before that, the series is quoted by its title'
+export const EXPLORE_DELEGATE =
+  'a reading across several files, or several ranges of a large file, goes to a read-only subagent that returns a summary (a delegated search comes back with its command and its raw result, which the spec or the ticket quotes); you reread yourself only the functions of the sensitive tickets or of a change in a sensitive area; at a breakdown, the verified facts of the tickets (the search lines, the tests that read a function, the callers) are asked to read-only explorers, one per domain or feature, launched together: the one the project rules name when they name one, otherwise a read-only subagent; each report is written, as soon as it returns, into a file of the mission folder, one per domain, which the tickets cite'
+export const SERIES_READ =
+  'a series number of a decisions file is quoted only as read in the output of the command that assigned it (the project command, when it has one); before that, the series is quoted by its title; at a breakdown, the series of its decisions is written before the tickets, by the project command when its CLAUDE.md names one, and the tickets then quote the number read in its output; without that command, the series is quoted by its title'
 const SPEC_DECLARATIONS =
   'the spec names a function, a constant or a type by its name, with the command the project gives to show a declaration when it has one; the path:line references that remain are checked against the code before the validation'
 
@@ -361,20 +391,26 @@ const ENGINE_API_CHECK =
  * c'était un choix de concurrence.
  */
 const SENSITIVE_CODE_READ =
-  'read the code of each sensitive ticket (the functions it names, the paths that write, merge, erase its data or read it to make a decision) before writing it, even when the spec seems to say enough; ' + `${WRITER_CALLERS}; ${EXPLORER_PITFALL}`
+  'read the code of each sensitive ticket (the functions it names, the paths that write, merge, erase its data or read it to make a decision) before writing it, even when the spec seems to say enough; ' + `${WRITER_CALLERS}; ${EXPLORER_PITFALL}; ${DOC_PART_CHECKED}`
 /**
  * L'avis du consultant avant de montrer un texte à valider (`when`), sous la description « Consultant · <subject> » ;
  * un lancement raté deux fois laisse la discussion relire elle-même ce texte (`what`), et le dire.
  */
 const consultantBefore = (when: string, what: string, subject: string): string =>
   `ask the consultant's opinion (the \`agents:consultant\` specialist, or, when that agent is missing, a general-purpose given the same instructions file and told to write nothing, model and effort passed at the call; rule « Demander l'avis du consultant », moment (a)), not a code review, ${when}: its instructions file, whose path goes in its prompt, names the question, the files to read whole and what the user already settled, never a summary of this discussion; its description is « Consultant · ${subject} »; if its launch fails twice, reread ${what} yourself in this discussion and say so, word for word: « Consultant indisponible : relu par moi-même. »`
-const BREAKDOWN_CONSULTANT = consultantBefore('before the button question, or, when that validation is skipped, before declaring it skipped', 'the breakdown', 'découpage')
+/**
+ * Le consultant du découpage relisait les tickets sans viser leurs invariants : un critère, une ligne de
+ * table, le code d'aujourd'hui ou une décision déjà prise qui les contredisaient revenaient en questions à
+ * l'implémentation. Son fichier de consignes lui pose trois questions par ticket qui porte un invariant ; il
+ * reste un avis sur le texte, pas une revue de code.
+ */
+const BREAKDOWN_CONSULTANT = `${consultantBefore('before the button question, or, when that validation is skipped, before declaring it skipped', 'the breakdown', 'découpage')}; for each ticket that carries an invariant, that instructions file also asks the consultant three questions: does a table row or a criterion of the ticket contradict the invariant? does the current code already break it (the reads, the callers, the environment variables, the test seams the decisions name)? does a decision already taken contradict it? It answers them on the text and on the code it reads, never as the reviewer of a diff`
 const RULE_LOGIC =
   'a ticket that changes the common rules (config/rules), a reference file or a skill says « Logique : oui », even when it makes Claude run no command: these texts steer what Claude does'
 const MERGE_QUESTION =
   'a choice of how a persisted field merges (several discussions or sessions write it) is a concurrency question for the user, never a declared choice'
 
-/** Où vit la règle des revues (modèle, effort, consignes, cible, écritures), citée par les consignes des relecteurs. */
+/** Où vit la règle des revues (consignes, cible, écritures ; le modèle et l'effort viennent du réglage), citée par les consignes des relecteurs. */
 export const REVIEW_RULE = 'review rule, config/rules/agents.md and its detail config/reference/revues.md, once installed'
 
 /** Un relecteur lancé par l'outil Agent reçoit le chemin de son fichier de consignes dans son prompt. */
@@ -437,15 +473,16 @@ export const TICK_CRITERIA =
 /**
  * Un seul relecteur pour les deux axes d'un ticket, quelle que soit sa taille (rétro de l'onglet
  * Agents) : l'axe Standards seul avait rendu 1 Important en une douzaine de passes, sans lire
- * `CODING_STANDARDS.md`. Ses Mineurs se rendent en un compte : leur détail ne servait pas. En medium
- * hors zone sensible (Mathis, 01/11/2026) : ces axes ne cherchent pas les bogues, et la revue du
- * groupe, en high, rattrape ce qui naît entre deux tickets ; high coûte environ 1,5 fois medium.
- * Un ticket sensible n'a que l'axe Spec, en high (Mathis, 01/11/2026) : sur 1 041 spécialistes relus,
+ * `CODING_STANDARDS.md`. Ses Mineurs se rendent en un compte : leur détail ne servait pas. Chaque relecteur
+ * a son rôle, moins cher hors zone sensible (Mathis, 01/11/2026) : ces axes ne cherchent pas les bogues, et la
+ * revue du groupe rattrape ce qui naît entre deux tickets ; ce que coûte un effort est dans
+ * `config/reference/modeles-par-role.md`.
+ * Un ticket sensible n'a que l'axe Spec (Mathis, 01/11/2026) : sur 1 041 spécialistes relus,
  * l'axe Standards y refaisait la passe « bogues » (77 % de doublons), l'axe Spec gardait ses constats.
  */
-export const TICKET_REVIEWER =
-  'for a ticket outside sensitive areas, both axes in a single reviewer subagent (Agent tool, model opus, effort medium, passed explicitly), whatever the size of the diff; it reads the CODING_STANDARDS.md whose path its instructions file gives ("Project judgement rules" below), besides CLAUDE.md, and gives its Nits as a count, without detail; ' +
-  'for a sensitive ticket (one that did not say counts as sensitive), the Spec axis alone, without the Standards axis that its bug pass duplicates, in a single reviewer subagent (Agent tool, model opus, effort high, passed explicitly) filled from the Spec-only variant of the reviewer template; it does not judge the code against CODING_STANDARDS.md, and its counts go with "standards": 0'
+const ticketReviewer = (roles: RoleSettings): string =>
+  `for a ticket outside sensitive areas, both axes in a single reviewer subagent (Agent tool, ${reviewAgent(roles, 'relecteur-ticket')}, passed explicitly), whatever the size of the diff; it reads the CODING_STANDARDS.md whose path its instructions file gives ("Project judgement rules" below), besides CLAUDE.md, and gives its Nits as a count, without detail; ` +
+  `for a sensitive ticket (one that did not say counts as sensitive), the Spec axis alone, without the Standards axis that its bug pass duplicates, in a single reviewer subagent (Agent tool, ${reviewAgent(roles, 'relecteur-sensible')}, passed explicitly) filled from the Spec-only variant of the reviewer template; it does not judge the code against CODING_STANDARDS.md, and its counts go with "standards": 0`
 
 /**
  * Les noms des relecteurs (description de l'appel Agent), tels que l'onglet Agents les montre : la
@@ -454,7 +491,7 @@ export const TICKET_REVIEWER =
  * commande, prennent la même forme dans la frise (`reviewForkName`).
  */
 export const REVIEWER_NAMES =
-  'give each reviewer subagent you launch a standard description, the name the Agents tab shows (the Agent tool\'s "description" parameter; its "name" parameter, when given, takes only letters, digits, "_" and "-"): "Standards+Spec · <ticket>" for the two axes of a ticket, <ticket> being the group letter and the ticket\'s rank in its group (E2), or the ticket id in a lot without groups; "Spec · <ticket>" for the Spec axis alone of a sensitive ticket; "Sécurité · groupe <letter>" for a security reviewer ("Sécurité · lot" without groups); never the level nor the effort, which the tab shows apart'
+  'give each reviewer subagent you launch a standard description, the name the Agents tab shows (the Agent tool\'s "description" parameter; its "name" parameter, when given, takes only letters, digits, "_" and "-"): "Standards+Spec · <ticket>" for the two axes of a ticket, <ticket> being the group letter and the ticket\'s rank in its group (E2), or the ticket id in a lot without groups; "Spec · <ticket>" for the Spec axis alone of a sensitive ticket; "Fond et forme · <ticket>" for its content and form review; "Sécurité · groupe <letter>" for a security reviewer ("Sécurité · lot" without groups); never the level nor the effort, which the tab shows apart'
 
 /**
  * Un groupe sans logique ni zone sensible (des documents, une icône ;
@@ -479,8 +516,8 @@ export const TICKET_SNAPSHOT =
   'Before the bug pass of a sensitive ticket (its review runs before its commit), pin what both reviews read on a ref of this worktree, without touching the branch, by a single command run from the root of the working folder: node <the installed flow-board plugin folder, the one that holds its scripts/ folder>/scripts/snapshot.mjs <ticket id> <the ticket\'s files, by path>; it builds the tree in a temporary index started from HEAD, without touching the session\'s index (what another ticket staged there stays out of the snapshot), writes an off-branch commit, sets the ref refs/worktree/flow-board/<ticket id> and prints its hash and the range of the reviews (without Node, by hand in the session\'s index, each command alone and the printed hash copied into the next one: git add <the ticket\'s files, by path>, then git diff --cached --name-only must list the ticket\'s files and nothing else (unstage anything else first), git write-tree (prints <tree>), git commit-tree <tree> -p HEAD -m "flow-board snapshot <ticket id>" (prints <snapshot>), git update-ref refs/worktree/flow-board/<ticket id> <snapshot>). Both reviews then read the range refs/worktree/flow-board/<ticket id>^..refs/worktree/flow-board/<ticket id> (the bug pass takes it as its target; the instructions file of the two axes gives that diff command) and files at that ref (git show refs/worktree/flow-board/<ticket id>:<path>), never the working tree. While they run, move on with work that touches none of the ticket\'s files (a next ticket that shares no file, the report, the delivery); a next ticket that touches the same files waits. The ticket\'s real commit still comes after its review: when a file of the ticket changed after the last snapshot (a fix, its Status: line), first pin the snapshot again with all the ticket\'s files, right before the git add of the fixes; then git add each of its files (its fixes included: the snapshot stages nothing), commit, then node <the installed flow-board plugin folder, the one that holds its scripts/ folder>/scripts/snapshot.mjs --clean <ticket id>, which deletes that ticket\'s ref only, and only once every file of the snapshot is brought to its pinned version by a commit of the branch that changes that file (merges excluded, not necessarily the same one for all, even if a later commit, the next ticket, changed it since; without Node, git update-ref -d refs/worktree/flow-board/<ticket id> <snapshot> once checked by hand that a commit of the ticket, on the branch\'s first lineage, changes each file to its pinned version; a version only inherited from a merge does not count)'
 
 /** La consigne de la revue d'un ticket, pour un point fixe donné ; sans git, la passe « bogues » n'a pas de plage. */
-const ticketReviewHint = (fixedPoint: string, isRepo: boolean): string =>
-  `/mattpocock-skills:code-review on this ticket's changes only (not loaded through the Skill tool: its skill launches its own axes, which the single reviewer then contradicted; the reviewer follows the reviewer template, and its instructions file (written by scripts/consignes.mjs, its « Axe Standards d'un ticket » line) gives it that skill's SKILL.md for its code smells list only; ${fixedPoint}): ${TICKET_REVIEWER}; for a ticket with a « Lecteur » line, the content and form review too ("Content and form review" below). Those axes do not hunt bugs: when the diff touches a sensitive area (${SENSITIVE_AREAS}), or the ticket did not say, unless the change has no effect on behaviour (comments, documentation, displayed labels or tests only, never a text Claude reads such as a prompt, a rule, a reference or a skill: the « Changement sans effet sur le comportement » exemption of the review rules), launch in the same message the bug pass, /code-review <level> of Claude Code (Skill tool "code-review", arguments "<level> --max-findings all ${isRepo ? '<the snapshot range> ' : ''}consignes : <path>"; without --max-findings all it stops, with the default recipe table, at 10 findings in high and 15 in xhigh, whatever the size of the diff), <level> being xhigh when the ticket deletes data (or decides or guards a deletion: what gets erased depends on its code, even if it erases nothing itself) or touches concurrency, otherwise high or xhigh as the bug pass effort criterion of the security review method file decides (its section 1: the stakes, the size; high when in doubt), on the same scope (${fixedPoint}), giving it ${DECIDED_HINT}, and in its instructions file the ticket's invariant when it has one (the sentence of what its persisted data must never become, fixed at framing): the reviewer looks first for what breaks it. Launch a /code-review only once the previous one is back (its notification received): launched while another one runs, it goes to the foreground and holds the session until it ends; when two passes must run at the same time, hand the second one to a reviewer subagent (Agent tool, model opus, effort passed explicitly), which launches it itself. After the bug pass, a single further pass at high effort reads everything changed since its snapshot, its fixes and any code added after it (${isRepo ? "note the hash the bug pass's snapshot printed, pin a new snapshot once the fixes are in and both reviews of the ticket are back (the same command, which moves the ref and prints its new hash), and give that pass the range <first snapshot hash>..<new snapshot hash>" : "copy the ticket's files once more when its bug pass is launched; that pass reads the difference between that copy and the current files"}), skipped when nothing changed since the snapshot or all of it has no effect on behaviour (the same exemption); what it finds without breaking the invariant goes to the report under « Pistes », except a regression the diff introduces, or a finding on the code of the lot that makes a ticket criterion fail without a signal, which gets fixed; if that pass still finds a breach of the invariant, fix it, write the scenario as a test and ask the user, without another pass. Whatever the review, a finding that names other places ("same defect in X") gets all of them fixed the first time (a place in code older than the lot is classed Pre-existing), and a defect class that comes back a second time without that is handled the same way: search for the class's pattern, not just the lines you just wrote, list its variants (the function's callers, the neighbouring forms), quote the search (the command and its result) in the report and fix every occurrence at once, without a further pass for it. The instructions file of the two axes also quotes the done criteria of the group's tickets already done that touch the same files (a rule of one ticket left unapplied in another made 3 of the 7 findings of a group review)${isRepo ? `. ${TICKET_SNAPSHOT}` : ''}`
+const ticketReviewHint = (fixedPoint: string, isRepo: boolean) => (roles: RoleSettings): string =>
+  `/mattpocock-skills:code-review on this ticket's changes only (not loaded through the Skill tool: its skill launches its own axes, which the single reviewer then contradicted; the reviewer follows the reviewer template, and its instructions file (written by scripts/consignes.mjs, its « Axe Standards d'un ticket » line) gives it that skill's SKILL.md for its code smells list only; ${fixedPoint}): ${ticketReviewer(roles)}; for a ticket with a « Lecteur » line, the content and form review too ("Content and form review" below). Those axes do not hunt bugs: when the diff touches a sensitive area (${SENSITIVE_AREAS}), or the ticket did not say, unless the change has no effect on behaviour (comments, documentation, displayed labels or tests only, never a text Claude reads such as a prompt, a rule, a reference or a skill: the « Changement sans effet sur le comportement » exemption of the review rules), launch in the same message the bug pass, /code-review ${bugPassLevel(roles)} of Claude Code (Skill tool "code-review", arguments "${bugPassLevel(roles)} --max-findings all ${isRepo ? '<the snapshot range> ' : ''}consignes : <path>"; without --max-findings all it stops, with the default recipe table, at a fixed number of findings for each level, whatever the size of the diff; ${reviewHandOver(roles, 'passe-bogues')}), on the same scope (${fixedPoint}), giving it ${DECIDED_HINT}, and in its instructions file the ticket's invariant when it has one (the sentence of what its persisted data must never become, fixed at framing): the reviewer looks first for what breaks it. Launch a /code-review only once the previous one is back (its notification received): launched while another one runs, it goes to the foreground and holds the session until it ends; when two passes must run at the same time, hand the second one to a reviewer subagent (Agent tool, ${reviewAgent(roles, 'passe-bogues')}, passed explicitly), which launches it itself. After the bug pass, a single further pass, at the same level, reads everything changed since its snapshot, its fixes and any code added after it (${isRepo ? "note the hash the bug pass's snapshot printed, pin a new snapshot once the fixes are in and both reviews of the ticket are back (the same command, which moves the ref and prints its new hash), and give that pass the range <first snapshot hash>..<new snapshot hash>" : "copy the ticket's files once more when its bug pass is launched; that pass reads the difference between that copy and the current files"}), skipped when nothing changed since the snapshot or all of it has no effect on behaviour (the same exemption); what it finds without breaking the invariant goes to the report under « Pistes », except a regression the diff introduces, or a finding on the code of the lot that makes a ticket criterion fail without a signal, or, when the security review is turned off, a defect in one of the zones of its list, which gets fixed; if that pass still finds a breach of the invariant, fix it, write the scenario as a test and ask the user, without another pass. A change made after that further pass that is not the fix of one of its findings (a new mechanism, an addition from a consultant's advice) gets its own pass, at the same level, on that change alone, before the ticket's commit, or becomes a separate ticket; the fixes of its findings get no further pass. Whatever the review, a finding that names other places ("same defect in X") gets all of them fixed the first time (a place in code older than the lot is classed Pre-existing), and a defect class that comes back a second time without that is handled the same way: search for the class's pattern, not just the lines you just wrote, list its variants (the function's callers, the neighbouring forms), quote the search (the command and its result) in the report and fix every occurrence at once, without a further pass for it. The instructions file of the two axes also quotes the done criteria of the group's tickets already done that touch the same files (a rule of one ticket left unapplied in another made 3 of the 7 findings of a group review)${isRepo ? `. ${TICKET_SNAPSHOT}` : ''}`
 
 /** Le point fixe d'une revue de ticket. */
 export const TICKET_FIXED_POINT = 'fixed point: the commit before the ticket'
@@ -574,12 +611,12 @@ export const LOT_STEP_HINTS: Readonly<Record<string, string>> = {
  * `/code-review` tourne en exécution dérivée de celui qui la lance, à l'effort de son niveau : le
  * spécialiste qui l'enveloppait refaisait une analyse, 38 à 46 % du coût d'une passe (rétro de l'onglet Agents).
  */
-export const GROUP_REVIEWER =
-  `this session itself, through the Skill tool, the path of its instructions file after the target: /code-review runs as a fork of whoever launches it, at the effort of its level, so no reviewer subagent wraps it (only a session that does not run on Opus hands it to a reviewer subagent with model opus, which launches it itself; ${REVIEW_RULE})`
+const groupReviewer = (roles: RoleSettings): string =>
+  `this session itself, through the Skill tool, the path of its instructions file after the target: /code-review runs as a fork of whoever launches it, at the effort of its level, so no reviewer subagent wraps it (${reviewHandOver(roles, 'revue-groupe')}; ${REVIEW_RULE})`
 
 /** La consigne de la revue d'un groupe ; le point fixe ne se précise que sans git. */
-const groupReviewHint = (fixedPoint: string): string =>
-  `/code-review high --fix of Claude Code on the group's changes${fixedPoint} (launched by the user from the dashboard; in a worker, by the session itself), run by ${GROUP_REVIEWER}, giving it ${DECIDED_HINT}, focused on the interactions between the tickets (each one had its own review), and checking that each defect-class search the session quotes (notes, report, commit messages) covers the class's pattern and its variants, not just the changed lines: a search too narrow is a finding; ${SENSITIVE_NO_FIX}. It does not settle a conflict between the spec and an instruction (CLAUDE.md, a request of the user): it leaves that point unfixed and raises it to the user. Then read the diff of its fixes, rerun the checks, the full suite included, and commit them. A fix that contradicts a series in force of the decisions file is undone before the commit and raised as a question (--fix applied it before any lookup)`
+const groupReviewHint = (fixedPoint: string) => (roles: RoleSettings): string =>
+  `/code-review ${groupReviewLine(roles, '--fix')} of Claude Code on the group's changes${fixedPoint} (launched by the user from the dashboard; in a worker, by the session itself), run by ${groupReviewer(roles)}, giving it ${DECIDED_HINT}, focused on the interactions between the tickets (each one had its own review), and checking that each defect-class search the session quotes (notes, report, commit messages) covers the class's pattern and its variants, not just the changed lines: a search too narrow is a finding; ${SENSITIVE_NO_FIX}. It does not settle a conflict between the spec and an instruction (CLAUDE.md, a request of the user): it leaves that point unfixed and raises it to the user. Then read the diff of its fixes, rerun the checks, the full suite included, and commit them. A fix that contradicts a series in force of the decisions file is undone before the commit and raised as a question (--fix applied it before any lookup)`
 
 /** Ce qui suit, par groupe, une fois ses tickets commités : revue du groupe, revue de sécurité, rendu. */
 const GROUP_STEPS = [
@@ -618,7 +655,7 @@ const BUTTON_QUESTION =
   'a button question (AskUserQuestion): one sentence on what is validated and where to read it, then « Valider (Recommandé) » and « À reprendre » (none in a worker: there the validation goes up to the manager)'
 
 /**
- * Une décision déjà prise dans un autre chantier se cherche avant de recommander : au cadrage de « Intégrer Fable 5.2
+ * Une décision déjà prise dans un autre chantier se cherche avant de recommander : au cadrage de « Intégrer Fable
  * au workflow », une question a recommandé l'advisor sur Fable sans voir la décision contraire, prise trois jours
  * avant dans un autre fichier de décisions du dépôt. Écrit en entier (consignes-coherentes.test.mjs l'épingle) : la
  * Recommandation du tri en reprend le lieu et la citation, qu'etapes-du-tri.test.ts compare à ce texte.
@@ -660,7 +697,7 @@ const TRIAGE_STEPS = [
   step(
     'recommend',
     'Recommandation',
-    `before recommending, search the decisions already taken: the entry's term in every decision file of the project (those its CLAUDE.md names, not only this mission's) and, with local files, the roadmap's entries « écartée : … »; then give each entry or sub-line its category (bug or enhancement, and, with local files, its sensitivity: not sensitive, sensitive or very sensitive, as the skill's « Local files » section defines them) and its state, citing the decision found, with its file and date; a recommendation against a decision found says so; on a real tracker, recommend and wait for direction, as the skill says; with local files, no waiting entry by entry: the partition is validated once`,
+    `before recommending, search the decisions already taken: the entry's term in every decision file of the project (those its CLAUDE.md names, not only this mission's) and, with local files, the roadmap's entries « écartée : … » (with local files, none of these searches puts a word of an entry in a shell command, and a sensitive « corrige » row also has the search of the common nouns of its object: the skill's « Local files » section says how); then give each entry or sub-line its category (bug or enhancement, and, with local files, its sensitivity: not sensitive, sensitive or very sensitive, as the skill's « Local files » section defines them) and its state, citing the decision found, with its file and date; a recommendation against a decision found says so, and with local files its row becomes a « question »; on a real tracker, recommend and wait for direction, as the skill says; with local files, no waiting entry by entry: the partition is validated once`,
   ),
   step('grill', 'Approfondir', 'grill an entry that needs fleshing out, a round of questions at a time'),
   SENSITIVE_STEP,
@@ -683,7 +720,7 @@ const TRIAGE_STEPS = [
  * reprennent ce que la phase 6 du skill demandait d'un correctif appliqué.
  */
 const BUG_FIX_TICKET =
-  'phase 5: write the regression test and see it red, then write the fix as a local ticket of the mission instead of coding it: a file in travail/<subject>/issues/ in the /to-tickets format (the problem, the confirmed cause, the red regression test, or, when no correct seam exists, that finding instead of a test, the expected fix, the lines « Zone sensible » and « Logique », an invariant when it touches a sensitive area), whose done criteria include what phase 6 of the skill asks of an applied fix: the phase 1 loop rerun on the original scenario, the regression test green (or the absence of a seam documented), the confirmed hypothesis stated in the commit message; send it to the flow tool, {"tickets": [{"id": "<its id>", "name": "<short title>", "blockedBy": [], "sensitive": true|false, "logic": true|false}]} ("sensitive" and "logic" as its lines « Zone sensible » and « Logique » say: an unsaid one counts as sensitive); the Implementation phase then does it with the steps of a ticket (checks, review, commit and tracking). When the diagnosis ends with no fix to make (not a bug, or not reproduced), say so and send no ticket: the Implementation stays optional and the mission goes on to its report'
+  `phase 5: write the regression test and see it red, then write the fix as a local ticket of the mission instead of coding it: a file in travail/<subject>/issues/ in the /to-tickets format (the problem, the confirmed cause, the red regression test, or, when no correct seam exists, that finding instead of a test, the expected fix, the lines « Zone sensible » and « Logique », an invariant when it touches a sensitive area; ${INVARIANT_REREAD_LINE}), whose done criteria include what phase 6 of the skill asks of an applied fix: the phase 1 loop rerun on the original scenario, the regression test green (or the absence of a seam documented), the confirmed hypothesis stated in the commit message; send it to the flow tool, {"tickets": [{"id": "<its id>", "name": "<short title>", "blockedBy": [], "sensitive": true|false, "logic": true|false}]} ("sensitive" and "logic" as its lines « Zone sensible » and « Logique » say: an unsaid one counts as sensitive); the Implementation phase then does it with the steps of a ticket (checks, review, commit and tracking). When the diagnosis ends with no fix to make (not a bug, or not reproduced), say so and send no ticket: the Implementation stays optional and the mission goes on to its report`
 
 /** L'étape « Nettoyage » de la même Chasse au bug : le correctif et ses vérifications sont au ticket. */
 const BUG_CLEANUP_BEFORE_IMPL =
@@ -1025,17 +1062,16 @@ export const SKILLS: Record<string, SkillDef> = {
     shortLabel: 'Revue',
     gender: 'f',
     flowLabel: 'Revue du groupe',
-    verb: 'Le groupe relu par /code-review high --fix de Claude Code (sans --fix pour un groupe sensible), une fois ses tickets commités et relus, lancé par la session elle-même, sans spécialiste qui l’enveloppe : les bugs entre ses tickets, y compris avec les groupes déjà livrés ; un conflit entre la spec et une consigne n’est pas tranché, il remonte',
+    verb: 'Le groupe relu par /code-review --fix de Claude Code (sans --fix pour un groupe sensible), une fois ses tickets commités et relus, lancé par la session elle-même, sans spécialiste qui l’enveloppe : les bugs entre ses tickets, y compris avec les groupes déjà livrés ; un conflit entre la spec et une consigne n’est pas tranché, il remonte',
     glyph: '◆',
     color: C.coral,
     // Pas une phase : un événement de l'Implémentation, qui marque les groupes finis comme relus.
     role: 'event',
     isUserOnly: true,
     command: 'code-review',
-    // `high` fixe l'effort de la revue et sa recette (nombre de chercheurs et de constats ; sans
-    // niveau, le dernier tapé) ; la revue applique ses correctifs à la copie de travail, à relire
-    // avant le commit.
-    args: 'high --fix',
+    // La revue applique ses correctifs à la copie de travail, à relire avant le commit. Son niveau, l'effort de son
+    // rôle, se met devant quand la commande part (`argsAt`) : sans lui, `/code-review` reprendrait le dernier tapé.
+    args: '--fix',
     steps: [],
   },
   'branch-review': {
@@ -1454,9 +1490,12 @@ export const commandOf = (skill: string): string => SKILLS[skill]?.command ?? (s
 /** La commande slash d'un skill, sans la barre : la sienne, ou son id. */
 export const slashOf = (skill: string): string => SKILLS[skill]?.command ?? skill
 
-/** La commande telle que le panneau la met dans le prompt, arguments compris (`code-review --fix`). */
-export const commandLineOf = (skill: string): string => {
-  const args = SKILLS[skill]?.args
+/** Les arguments d'une commande au réglage des rôles du moment : devant les options de la revue d'un groupe, son niveau. */
+export const argsAt = (skill: string, options: string, roles: RoleSettings): string => (skill === 'final-review' ? groupReviewLine(roles, options) : options)
+
+/** La commande telle que le panneau la met dans le prompt, arguments compris, au réglage des rôles du moment. */
+export const commandLineOf = (skill: string, roles: RoleSettings): string => {
+  const args = argsAt(skill, SKILLS[skill]?.args ?? '', roles)
   return args ? `${slashOf(skill)} ${args}` : slashOf(skill)
 }
 

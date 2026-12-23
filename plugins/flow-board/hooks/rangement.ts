@@ -27,7 +27,7 @@ export type GleanDue = CooGlean & { closedAt: number }
 export type RangementState = {
   /** Les déclarations lues des boîtes, ni recopiées ni marquées recopiées. */
   boxes: readonly CooSetAside[]
-  /** Les boîtes n'attendent pas de livraison : projet sans dépôt distant (et tous les projets tant que la livraison ne les prend pas). */
+  /** Les boîtes n'attendent pas de livraison : projet qui ne peut pas livrer, `isBoxesDueNow` (et tous les projets tant que la livraison ne les prend pas). */
   isBoxesNow: boolean
   /** Les décisions des missions relevées à l'instant ; seules leurs nouvelles (`items`) font une tâche. */
   decisions?: CooDecisions
@@ -153,7 +153,7 @@ const closingTitle = (title: string): string => `« ${neutralInPrompt(clip(title
  */
 export const closeTaskText = (list: readonly ToClose[], root: unknown, total?: number): string | null => {
   const text = missionSessionsArchiveText(
-    list.flatMap(d => d.runs.map(r => ({ title: closingTitle(r.title), id: d.session, ...(r.by === 'retro' ? { byRetro: true } : {}), ...(r.app !== undefined ? { app: r.app } : {}), ...(isTitleSearchable(r, closingTitle(r.title)) ? { byTitle: true } : {}) }))),
+    list.flatMap(d => d.runs.map(r => ({ title: closingTitle(r.title), id: d.session, ...(r.by === 'retro' ? { byRetro: true } : {}), ...(r.app !== undefined ? { app: r.app } : {}), ...(isTitleSearchable(r, closingTitle(r.title)) ? { byTitle: true } : {}), ...(r.n !== undefined ? { n: r.n } : {}) }))),
     closingRepo(root),
     'click',
     true,
@@ -340,7 +340,7 @@ export type FreshRead = {
   /** Chaque copie relue du fichier des missions : celle d'ici, et celle du fichier commun quand il existe. */
   copies: readonly (readonly Run[])[]
   entries: readonly CoordEntry[]
-  /** Les boîtes dues sans attendre (un projet sans dépôt distant) ; absent : oui. */
+  /** Les boîtes dues sans attendre (un projet qui ne peut pas livrer, `isBoxesDueNow`) ; absent : oui. */
   isBoxesNow?: boolean
   here: string
   /** La date de la dernière entrée « gleaned » par mission. */
@@ -374,16 +374,18 @@ export type Headed = { statement: CooStatement; head: HeadTask | null; tidyUp: T
  * qui n'est pas remise, et le compte des autres ; les choses remises, nommées ; toutes les missions encore à relever
  * (`toGlean` : leurs entrées rattachées se disent dans leur relevé, jamais à part) ; les missions dont le compte rendu
  * ne se lit pas, nommées sans tâche. `root` : la racine du projet, pour la procédure de fermeture. `isClick` : un tour
- * d'un clic (envoyé par le tableau de bord, ou pendant une livraison) : aucune tâche en tête, le reste comme hors d'un clic.
+ * d'un clic (envoyé par le tableau de bord, ou pendant une livraison ouverte ou illisible) : aucune tâche en tête, le
+ * reste comme hors d'un clic, sauf le compte des déclarations qui attendent la livraison ; `'opening'` : l'ouverture du
+ * COO par un bouton, sans tâche en tête non plus, ce compte gardé.
  */
-export const headedStatement = (s: CooStatement, state: RangementState, root: unknown, isClick = false): Headed => {
+export const headedStatement = (s: CooStatement, state: RangementState, root: unknown, isClick: boolean | 'opening' = false): Headed => {
   const due = dueTasks(state, 'now')
   const head = isClick ? null : dueHead(due, { ...s, root })
   const statement = {
     ...s,
     ...(head ? { due: { text: head.text, then: head.then } } : {}),
     // Pendant un clic (une livraison ouverte, ou une tâche envoyée par le tableau de bord, « boîtes » comprise) : pas de ligne d'attente qui la contredise.
-    ...(!isClick && !state.isBoxesNow && state.boxes.length > 0 ? { boxesWait: state.boxes.length } : {}),
+    ...(isClick !== true && !state.isBoxesNow && state.boxes.length > 0 ? { boxesWait: state.boxes.length } : {}),
     ...(due.postponed.length > 0 ? { postponed: due.postponed.map(p => ({ kind: p.kind, id: p.id, title: p.title })) } : {}),
     ...(state.toGlean.length > 0 ? { toGlean: [...state.toGlean] } : {}),
     ...(due.unreadReports.length > 0 ? { unreadReports: state.toGlean.filter(g => due.unreadReports.some(u => u.id === g.id)) } : {}),

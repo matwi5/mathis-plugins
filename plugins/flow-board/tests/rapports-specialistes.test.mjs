@@ -67,6 +67,54 @@ test('chaque spécialiste : nom, type, modèle, effort, fin et rapport final, la
   }
 })
 
+// Le relecteur d'un ticket ne rend que le chemin et le compte de ses constats : la rétro les perdait une fois
+// son dossier effacé à la fermeture du groupe.
+test('les constats qu’un relecteur a écrits dans constats.md suivent son rapport, pris dans son dernier Write', () => {
+  const write = (file_path, content) => assistant([{ type: 'tool_use', id: 'w', name: 'Write', input: { file_path, content } }])
+  const { dir, transcript } = project([
+    { id: 'r1', meta: { description: 'Spec · 35' }, lines: [write('/absent/revue-35/constats.md', 'premier jet'), write('/absent/revue-35/notes.md', 'une note'), write('/absent/revue-35/mes-constats.md', 'un autre fichier'), write('C:\\repli\\constats.md', '### Constat A\nle détail\n'), handback('Constats : /absent/revue-35/constats.md, 1 Important')] },
+    { id: 'r2', meta: { description: 'Sans fichier' }, lines: [handback('rapport en texte')] },
+  ])
+  try {
+    const r = run(transcript)
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(r.stdout.includes('1 Important\n\nconstats.md (dernier Write du transcript) :\n\n### Constat A\nle détail\n'), r.stdout)
+    for (const other of ['premier jet', 'une note', 'un autre fichier']) assert.ok(!r.stdout.includes(other), other)
+    // Une seule fois : le spécialiste sans constats.md garde la sortie d'avant.
+    assert.equal(r.stdout.split('dernier Write du transcript').length - 1, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('les Edit de constats.md qui suivent son dernier Write sont rejoués, sauf ceux que l’outil a refusés', () => {
+  const use = (name, input) => assistant([{ type: 'tool_use', id: 'w', name, input }])
+  const file_path = '/absent/revue-35/constats.md'
+  const { dir, transcript } = project([
+    {
+      id: 'r1',
+      meta: { description: 'Revue · 35' },
+      lines: [
+        use('Edit', { file_path, old_string: 'axe', new_string: 'avant tout Write' }),
+        use('Write', { file_path, content: '## Standards\naxe axe\nFIN\n' }),
+        use('Edit', { file_path, old_string: 'FIN', new_string: '## Spec\n### Constat $& B' }),
+        use('Edit', { file_path, old_string: 'axe', new_string: 'refusé, deux fois' }),
+        use('Edit', { file_path, old_string: 'nulle part', new_string: 'refusé, absent' }),
+        use('Edit', { file_path: '/absent/autre/constats.md', old_string: 'Constat', new_string: 'autre fichier' }),
+        use('Edit', { file_path, old_string: 'axe', new_string: 'zone', replace_all: true }),
+        handback('1 Important'),
+      ],
+    },
+  ])
+  try {
+    const r = run(transcript)
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(r.stdout.includes('\n\n## Standards\nzone zone\n## Spec\n### Constat $& B\n'), r.stdout)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('un meta.json ou une ligne illisible se signale et se saute sans arrêter le script', () => {
   const { dir, transcript } = project(AGENTS)
   try {

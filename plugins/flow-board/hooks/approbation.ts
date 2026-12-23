@@ -1,7 +1,7 @@
 // L'approbation de la commande du script de lancement. Quand le manager lance le worker d'un groupe que le tableau
 // de bord vient d'envoyer (un clic, une vague du COO, le mode auto), flow-board répond lui-même « approuvé » à la
 // vérification de l'appel par le moteur (`tool.check`), pour cette seule commande : `node <chemin posé du script de
-// lancement> <brief de l'envoi qui attend sa session> [--effort high] [--ajout <fichier du dossier du brief>]
+// lancement> <brief de l'envoi qui attend sa session> [--conception] [--ajout <fichier du dossier du brief>]
 // [--permission-mode <mode>]`. Toute autre commande garde le verdict du moteur, tel quel.
 //
 // Invariant : flow-board n'approuve jamais une commande Bash autre que la commande simple du script de lancement,
@@ -27,22 +27,25 @@
 //      groupe a un envoi qui attend sa session ; le fichier des missions dit de même (la mission active, tenue par
 //      cette discussion, le même envoi en attente : une reprise ailleurs ou une session notée par une autre
 //      discussion s'y lit d'abord) ; l'heure du nom du brief n'est ni antérieure à cet envoi ni dans le futur ; la
-//      fiche posée à côté du brief est, octet pour octet, celle que le mod écrit pour cet envoi (la mission, le
-//      groupe, la date, le rang, le titre recomposé, le worktree noté), son modèle et son effort dans leurs listes ;
+//      fiche posée à côté du brief est, au caractère près, le texte que cette session a écrit pour cet envoi et gardé
+//      dans son état (`keepLaunchCard`) ; aucune valeur ne s'y lit. Sans texte gardé (une session relancée depuis
+//      l'envoi, un envoi d'avant ce contrôle, une fiche dont l'écriture a raté), rien n'est approuvé ;
 //   4. un envoi n'est approuvé que pour un seul appel (`takeOnce`, en mémoire, jusqu'au rechargement du mod) : la
 //      même commande relancée après un échec ou une interruption repasse par le verdict du moteur.
-// Une lecture qui échoue ou une exception rend le verdict du moteur. Le hook n'écrit rien : ni clé du store, ni
+// Une lecture qui échoue ou une exception rend le verdict du moteur. Le texte gardé ne sert qu'à cette comparaison : il
+// n'entre dans aucune commande, aucun chemin, aucun message. Le hook n'écrit rien : ni clé du store, ni
 // champ du fichier des missions, ni fichier ; il relit le fichier des missions par `peekMissions`, qui ne fait pas le
 // versement de l'ancien stockage que fait la lecture ordinaire du tableau.
 //
 // Ce que ces gardes ne couvrent pas : un script réécrit avant le chargement du mod (une session d'avant, un dossier
 // ajouté à la session et qui porte le dossier des plugins) est lu tel quel au chargement suivant.
 
+import { atom, update } from 'claude-code'
 import type { Board, Run } from '../types'
 import { activeRun } from './basics.ts'
 import { briefFileName, isLaunchScriptPath, isSafeId, launchScriptPath, systemTempDir } from './closing.ts'
-import { LAUNCH_EFFORTS, LAUNCH_MODELS, additionName, launchCard, launchCardName, launchCardText, pendingSend, type LaunchEffort, type LaunchModel } from './fiche-lancement.ts'
-import { isBoardOf, legacyRead, readShared, sharedPath } from './socle-session.ts'
+import { additionName, launchCardName, pendingSend } from './fiche-lancement.ts'
+import { isBoardOf, legacyRead, quietly, readShared, sharedPath } from './socle-session.ts'
 
 /**
  * Les modes de permission qu'une commande approuvée peut demander au script : ceux qu'il accepte, sans celui qui
@@ -72,13 +75,44 @@ export const isPlainPath = (value: unknown): value is string =>
   /^(?:\/|[A-Za-z]:\/)[A-Za-z0-9._+@/-]+$/.test(value) &&
   value.split('/').every((part, i) => part !== '.' && part !== '..' && (part !== '' || i === 0))
 
+/** Le texte de la dernière fiche écrite ici pour chaque groupe, par envoi : l'état de la session seulement (sans `lasts`), jamais la conversation ni le disque. */
+const CARDS_REF = { plugin: 'flow-board', key: 'launchCards' } as const
+const cardsAtom = atom(CARDS_REF, {})
+
+/** La clé d'un envoi : la mission, le groupe, la date et le rang ; aucun de ces champs ne porte de barre. */
+const sendKey = (runId: string, group: string, send: { at: number; seq: number }): string => [runId, group, send.at, send.seq].join('/')
+
+/** Les textes gardés, relus : un objet de textes, sinon rien. */
+const asCards = (value: unknown): Record<string, string> => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, string>) : {})
+
+/**
+ * Garde le texte de la fiche que le mod vient d'écrire pour un envoi, à la place de tout texte gardé pour ce groupe
+ * de cette mission (un seul envoi attend à la fois) ; `text` null, avant l'écriture : l'ancien texte s'oublie, et une
+ * écriture qui rate n'en laisse aucun. Un état qui ne s'écrit pas laisse la demande d'accord ordinaire s'afficher.
+ */
+export async function keepLaunchCard($: any, send: { mission: string; group: string; at: number; seq: number }, text: string | null): Promise<void> {
+  const group = `${send.mission}/${send.group}/`
+  await quietly(() =>
+    update($, cardsAtom, kept => {
+      const others = Object.fromEntries(Object.entries(asCards(kept)).filter(([key]) => !key.startsWith(group)))
+      return text === null ? others : { ...others, [sendKey(send.mission, send.group, send)]: text }
+    }),
+  )
+}
+
+/** Le texte gardé pour un envoi, par sa clé (`sendKey`), ou null ; lève quand l'état ne se lit pas. */
+async function writtenCard($: any, send: string): Promise<string | null> {
+  const cards = asCards((await $.state.get(CARDS_REF)).value)
+  return Object.hasOwn(cards, send) ? cards[send]! : null
+}
+
 /** Les mots de la commande du script de lancement : le brief, et les options données. */
-export type LaunchWords = { brief: string; addition?: string; mode?: string; effort?: 'high' }
+export type LaunchWords = { brief: string; addition?: string; mode?: string; isDesign?: true }
 
 /**
  * La commande simple du script de lancement, lue au signe près, sans shell ni normalisation, ou null : `node`, le
- * chemin posé du script (en forme, et sans `~`), le chemin d'un brief, puis des paires `--effort high`,
- * `--ajout <chemin>`, `--permission-mode <mode de APPROVED_MODES>`, chacune une fois au plus, les mots séparés par
+ * chemin posé du script (en forme, et sans `~`), le chemin d'un brief, puis `--conception` (un mot seul), `--ajout
+ * <chemin>`, `--permission-mode <mode de APPROVED_MODES>`, chacun une fois au plus, sans ordre, les mots séparés par
  * une seule espace. Tout autre signe (guillemet, tube, redirection, substitution, variable, point-virgule,
  * esperluette, retour à la ligne, tabulation, espace double ou de bord) rend null : chaque mot est jugé dans une
  * forme fermée, et la commande est exactement ses mots joints par une espace.
@@ -87,15 +121,20 @@ export const launchWords = (command: unknown, script: string | null): LaunchWord
   if (typeof command !== 'string' || command.length > COMMAND_MAX) return null
   if (!isLaunchScriptPath(script) || !isPlainPath(script)) return null
   const words = command.split(' ')
-  if (words.length < 3 || words.length % 2 === 0 || words[0] !== 'node' || words[1] !== script) return null
+  if (words.length < 3 || words[0] !== 'node' || words[1] !== script) return null
   const brief = words[2]!
   if (!isPlainPath(brief)) return null
   const out: LaunchWords = { brief }
-  for (let i = 3; i < words.length; i += 2) {
+  for (let i = 3; i < words.length; i++) {
     const name = words[i]!
-    const value = words[i + 1]!
-    if (name === '--effort' && out.effort === undefined && value === 'high') out.effort = 'high'
-    else if (name === '--permission-mode' && out.mode === undefined && APPROVED_MODES.includes(value)) out.mode = value
+    if (name === '--conception' && out.isDesign === undefined) {
+      out.isDesign = true
+      continue
+    }
+    // Les autres options prennent le mot suivant ; à la fin de la commande, une option sans valeur.
+    const value = words[++i]
+    if (value === undefined) return null
+    if (name === '--permission-mode' && out.mode === undefined && APPROVED_MODES.includes(value)) out.mode = value
     else if (name === '--ajout' && out.addition === undefined && isPlainPath(value)) out.addition = value
     else return null
   }
@@ -162,13 +201,14 @@ const heldRun = (board: Board | null | undefined, here: unknown): Run | null => 
 /**
  * De quoi lire ce que le tableau de la discussion ne dit pas : la discussion d'ici, la copie du fichier des
  * missions relue à l'instant (`stored`, null quand elle ne se lit pas), le dossier temporaire du système
- * (`systemTempDir`, null sans lui), si le projet est un dépôt git, l'heure, le texte d'une fiche par son chemin
- * (null quand elle ne se lit pas comme un fichier ordinaire de sa taille), le chemin réel du script de lancement
+ * (`systemTempDir`, null sans lui), l'heure, le texte d'une fiche par son chemin (null quand elle ne se lit pas comme
+ * un fichier ordinaire de sa taille), le texte gardé à l'écriture de la fiche d'un envoi, par sa clé (`written`,
+ * null sans lui), le chemin réel du script de lancement
  * (`scriptReal`, null quand il n'est pas un fichier ordinaire), les dossiers de la session, par leur chemin réel
  * (`folders` : sa racine, son dossier courant, la racine de son dépôt), et si le texte du script et du module qu'il
  * importe est encore celui que le mod a lu à son chargement (`isScriptIntact`).
  */
-export type ApprovalReader = { here: string; stored: Board | null | undefined; tempDir: string | null; isRepo: boolean; now: number; card: (path: string) => Promise<string | null>; scriptReal: string | null; folders: readonly string[]; isScriptIntact: boolean }
+export type ApprovalReader = { here: string; stored: Board | null | undefined; tempDir: string | null; now: number; card: (path: string) => Promise<string | null>; written: (send: string) => Promise<string | null>; scriptReal: string | null; folders: readonly string[]; isScriptIntact: boolean }
 
 /** Un chemin ramené à sa forme de comparaison : barres obliques, sans barre finale, casse mise à part. */
 const folded = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
@@ -248,19 +288,10 @@ export async function launchApproval(e: unknown, board: Board | null | undefined
   const cardName = launchCardName(target.name)
   const text = cardName === null ? null : await reader.card(`${reader.tempDir}/${cardName}`)
   if (typeof text !== 'string') return null
-  // La fiche, octet pour octet celle que le mod écrit pour cet envoi : seuls son modèle et son effort se lisent en elle.
-  let read: unknown = null
-  try {
-    read = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (read === null || typeof read !== 'object' || Array.isArray(read)) return null
-  const { model, effort } = read as { model?: unknown; effort?: unknown }
-  if (!LAUNCH_MODELS.includes(model as LaunchModel) || !LAUNCH_EFFORTS.includes(effort as LaunchEffort)) return null
-  const own = launchCard(run, target.group, { model: model as LaunchModel, effort: effort as LaunchEffort }, reader.isRepo)
-  if (!own || launchCardText(own) !== text) return null
-  return [run.id, target.group, send.at, send.seq].join('/')
+  // La fiche du disque est, au caractère près, le texte écrit pour cet envoi : rien ne se lit en elle.
+  const key = sendKey(run.id, target.group, send)
+  const written = await reader.written(key)
+  return typeof written === 'string' && written !== '' && written === text ? key : null
 }
 
 /**
@@ -425,9 +456,9 @@ export async function approveLaunch($: any, e: any, next: (e: any) => Promise<an
       here: await deps.here(),
       stored: await deps.stored(),
       tempDir: await systemTempDir($),
-      isRepo: repo !== null,
       now: await $.clock.now(),
       card: path => cardText($, path),
+      written: send => writtenCard($, send),
       scriptReal: script === null ? null : await realOf($, script, 'file'),
       folders: await sessionFolders($, repo?.root),
       isScriptIntact: await isScriptIntact($, script),

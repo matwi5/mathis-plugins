@@ -795,9 +795,6 @@ export const deliveryHeldIds = (d: Delivery | null, runs: readonly Run[]): strin
   })
 }
 
-/** Le plus de commits listés par la carte ; au-delà, elle dit combien d'autres partiront. */
-export const PREVIEW_MAX = 60
-
 /** Le plus de commits relus ; au-delà, les plus anciens ne comptent pas. */
 export const OUTSIDE_MAX = 2000
 

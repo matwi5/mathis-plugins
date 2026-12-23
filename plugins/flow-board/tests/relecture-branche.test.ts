@@ -47,7 +47,7 @@ test('« Relire une branche ou une PR » met /code-review (Claude Code) sans --f
   expect(await ui.find({ type: 'Text', text: /conseillée : entrée utilisateur vers une requête/ })).toBeDefined()
   await ui.press({ key: 'security-group-lot' })
   await ui.unmount()
-  expect(filled.at(-1)).toMatch(/^Lance la revue de sécurité de cette mission : confie-la à un spécialiste relecteur/)
+  expect(filled.at(-1)).toMatch(/^Lance la revue de sécurité de cette mission : confie-la à un spécialiste relecteur \(outil Agent, type general-purpose, description « Sécurité · lot », modèle opus/)
 
   // Les constats du spécialiste relecteur : « sécurité relue » pour le lot.
   await $.tool.call({ tool: TOOL, security: { findings: 1, fixed: 1 } } as any)

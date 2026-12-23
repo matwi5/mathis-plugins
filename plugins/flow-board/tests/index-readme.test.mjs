@@ -41,6 +41,8 @@ test('l’index a une ligne pour chaque concept cherché par les workers', () =>
     ['Lot et phases facultatives', '`model.ts` : `isPhaseOptional`'],
     ['Fusion des pistes', '`model.ts` : `formItemIds`'],
     ['Relais par worker', '`relay.ts` : `applyRelayEntry`'],
+    // Une rétro avait cherché où vivaient les boutons et l'auto de la carte « Ensuite » faute de cette ligne.
+    ['Carte « Ensuite »', '`model.ts` : `suggestionsFor`'],
   ]
   const absent = CONCEPTS.filter(([concept, ref]) => !rows.some(row => row.startsWith(`| ${concept}`) && row.includes(ref))).map(([c]) => c)
   assert.deepEqual(absent, [])

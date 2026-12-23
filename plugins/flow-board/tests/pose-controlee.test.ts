@@ -6,7 +6,7 @@ import { entriesRefusal, parseCard, type LaunchCard } from '../hooks/launch.ts'
 import { newRun } from '../hooks/model.ts'
 import { parseRoadmap } from '../hooks/roadmap.ts'
 import type { Run } from '../types'
-import { TOOL, openCoo, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { TOOL, openCoo, seedBoard, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
 import { storageMode } from './stockage.ts'
 
 // La pose d'une carte contrôle ses entrées. Invariant : « Une entrée que le COO donne en posant ou en mettant à jour une
@@ -68,7 +68,8 @@ const cooHere = async ($: any, on: any, roadmap: string | null, cards: unknown[]
   w.ids.now = 'session-COO'
   if (roadmap !== null) w.files[ROADMAP_FILE] = roadmap
   if (cards.length > 0) putCards(w, cards)
-  writeBoard(w, b => ({ ...b, runs }))
+  if (runs.length > 0) writeBoard(w, b => ({ ...b, runs }))
+  else seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   await settle(clock, 6)

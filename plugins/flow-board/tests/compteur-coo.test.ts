@@ -16,7 +16,7 @@ import { PANE, PLUGIN, entries, openCoo, settle, start, stored, world, writeBoar
 const T0 = 940_000_000
 const BAND = {
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} },
 } as const
 const nb = (t: string | undefined): string => (t ?? '').replace(/ /g, ' ')
 

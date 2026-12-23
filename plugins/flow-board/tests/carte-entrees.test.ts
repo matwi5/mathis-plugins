@@ -5,7 +5,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { CARD_ENTRIES_MAX, cardEntriesFr, cardRoadmapIds, parseCard, pistesCard, soundCard, withEntries, type LaunchCard, launchText } from '../hooks/launch.ts'
 import { newRun } from '../hooks/model.ts'
 import { retroCard } from '../hooks/retro-coo.ts'
-import { PANE, PLUGIN, TOOL, openCoo, seatOf, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seatOf, seedBoard, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
 import { allTexts, findAny, pressAny } from './page-coo.ts'
 import { storageMode } from './stockage.ts'
 
@@ -63,7 +63,8 @@ const cooHere = async ($: any, on: any, cards?: unknown[], who = 'session-COO', 
   w.ids.now = who
   w.files[`flow-board/coordination/${PROJECT}.feuille-de-route.md`] = ROADMAP
   if (cards) putCards(w, cards)
-  writeBoard(w, b => ({ ...b, runs: [], ...(seat ? { coo: seatOf(seat, NOW - 1000) } : {}) }))
+  if (seat) writeBoard(w, b => ({ ...b, coo: seatOf(seat, NOW - 1000) }))
+  else seedBoard(w)
   await start($)
   if (seat) await $.prompt.submit({ text: '/flow-board:coo reprendre', origin: { kind: 'plugin', name: PLUGIN }, command: { name: 'flow-board:coo', args: 'reprendre' } } as any)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)

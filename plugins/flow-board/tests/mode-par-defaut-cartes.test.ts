@@ -15,7 +15,7 @@ import { pistesCard, type LaunchCard, type LaunchRecord } from '../hooks/launch.
 import { emptyBoard, newRun } from '../hooks/model.ts'
 import { retroCard } from '../hooks/retro-coo.ts'
 import { settle } from './horloge.ts'
-import { PANE, PLUGIN, TOOL, openCoo, start, world, writeBoard } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seedBoard, start, world } from './monde-coordination.ts'
 import { allTexts, findAny, pressAny } from './page-coo.ts'
 
 const NOW = 2_000_000
@@ -25,8 +25,11 @@ const STATES: (DefaultModeState | 'none')[] = ['never', 'nowhere', 'auto', 'manu
 const cooCard = (mode: 'auto' | 'manual', effort: 'high' | 'xhigh' = 'high'): LaunchCard => ({ id: 'kcarte001', title: 'Export', start: 'grill-with-docs', askMatt: 'l. 19', alts: ['to-spec'], mode, modeWhy: '', effort, effortWhy: '', folder: 'export', at: 1 })
 const retro = (): LaunchCard => retroCard({ ...newRun('implement', NOW - 60_000, 'Mission close'), status: 'done' } as any, null, NOW)
 const pistes = (): LaunchCard => pistesCard('kpistes01', NOW)
+/** Les deux cartes que le mod compose, leur rôle réglé sur xhigh : le réglage de la personne, pas un choix de Claude. */
+const retroXhigh = (): LaunchCard => ({ ...retro(), effort: 'xhigh' })
+const pistesXhigh = (): LaunchCard => ({ ...pistes(), effort: 'xhigh' })
 
-/** Le mode attendu en tête, par carte et par état du réglage : la table du ticket (« manuel seul » pour une carte en xhigh). */
+/** Le mode attendu en tête, par carte et par état du réglage : la table du ticket (« manuel seul » pour une carte en xhigh que Claude propose). */
 const TABLE: Record<string, Record<DefaultModeState, 'auto' | 'manual'>> = {
   'coo-auto': { never: 'auto', nowhere: 'auto', auto: 'auto', manual: 'manual', 'unread-form': 'manual', 'unread-read': 'manual' },
   'coo-manual': { never: 'manual', nowhere: 'manual', auto: 'manual', manual: 'manual', 'unread-form': 'manual', 'unread-read': 'manual' },
@@ -59,7 +62,7 @@ const launchButtons = (s: CooStatement, id: string) => {
   return { order: all.map(a => (a.key.includes('-auto-') ? 'auto' : 'manual')), primary: all.filter(a => a.isPrimary).map(a => (a.key.includes('-auto-') ? 'auto' : 'manual')) }
 }
 
-test('les lignes : le bouton en tête est le mode rendu, lui seul coloré ; deux boutons, sauf une carte en xhigh', () => {
+test('les lignes : le bouton en tête est le mode rendu, lui seul coloré ; deux boutons, sauf une carte en xhigh que Claude propose', () => {
   for (const kind of ['coo-auto', 'coo-manual', 'pistes', 'xhigh']) {
     for (const state of STATES) {
       const card = CARDS[kind]!()
@@ -70,6 +73,15 @@ test('les lignes : le bouton en tête est le mode rendu, lui seul coloré ; deux
       expect(got.primary, `${kind} · ${state}`).toEqual([lead])
     }
   }
+})
+
+test('un effort xhigh venu du réglage d’un rôle ne change ni le mode en tête ni les deux boutons des cartes du mod', () => {
+  for (const [kind, make] of [['retro', retroXhigh], ['pistes', pistesXhigh]] as const)
+    for (const state of STATES) {
+      const lead = state === 'none' ? make().mode : TABLE[kind]![state]
+      expect(leadModeOf(state === 'none' ? undefined : state, make()), `${kind} · ${state}`).toBe(lead)
+      if (kind === 'pistes') expect(launchButtons(statement(make(), state), make().id), `${kind} · ${state}`).toEqual({ order: [lead, lead === 'auto' ? 'manual' : 'auto'], primary: [lead] })
+    }
 })
 
 test('les lignes d’une carte de rétro suivent aussi le réglage', () => {
@@ -109,7 +121,7 @@ const mounted = async ($: any, on: any, now: number, mode?: 'auto' | 'manual') =
   on('env.get', (_$: unknown, e: { name: string }) => ({ value: e.name === 'HOME' ? '/h' : undefined }))
   w.ids.now = 'session-COO'
   if (mode !== undefined) w.files[MODE_PATH] = JSON.stringify(defaultModeRecord('/proj', mode, {}, now - 60_000))
-  writeBoard(w, b => b)
+  seedBoard(w)
   await start($)
   await openCoo($, clock)
   return { clock, w }

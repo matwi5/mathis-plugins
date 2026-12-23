@@ -38,6 +38,7 @@ from placeholders import PLACEHOLDER, git_show, replaced_lines
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
 except Exception:
     pass
 

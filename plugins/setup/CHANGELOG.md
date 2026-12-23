@@ -4,6 +4,14 @@ Les versions suivent [SemVer](https://semver.org/lang/fr/) : un correctif monte 
 
 ---
 
+## 0.5.0 — 2026-12-23
+
+### Modifié
+- **`/setup:install`** : la question sur le modèle des boutons de `session-tools` disparaît, avec son réglage et son contrôle.
+- **Catalogue** : il donne le nouveau modèle de l'explorateur et ne nomme plus de version de modèle.
+
+---
+
 ## 0.4.0 — 2026-12-21
 
 ### Ajouté

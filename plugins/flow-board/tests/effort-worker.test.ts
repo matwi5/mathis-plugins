@@ -494,11 +494,11 @@ test('marque Fable : un chargement du démarrage sorti tôt (fichier du dépôt 
   expect(keptOf(w)).toMatchObject({ run: mission.id, model: 'fable' })
 })
 
-// ─── Le worker Fable : ses requêtes sur Fable 5.2 high ─────────────────────────────────────
+// ─── Le worker Fable : ses requêtes sur Fable high ─────────────────────────────────────
 
 const OPUS = 'claude-opus-5-5'
 
-test('worker Fable : chaque requête du fil principal part sur Fable 5.2 en high exact, le bandeau le dit ; un spécialiste n’est jamais réécrit', { timeoutMs: 20000 }, async ($, on) => {
+test('worker Fable : chaque requête du fil principal part sur Fable en high exact, le bandeau le dit ; un spécialiste n’est jamais réécrit', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: T0 })
   const { w, sent, models } = engine(on, { sessionModel: OPUS })
   const mission = missionWith(w, TICKETS)
@@ -506,7 +506,7 @@ test('worker Fable : chaque requête du fil principal part sur Fable 5.2 en high
   await say($, { delegate: mission.id, group: 'A', main: '[abc123]', model: 'fable' })
   for (const effort of ['medium', 'xhigh', 'low']) await playStep($, { model: OPUS, effort })
   await playStep($, { model: OPUS, effort: 'medium', agentId: 'a1' })
-  for (const texts of await bandTexts($)) expect(texts).toContain('modèle : Fable 5.2 high, worker Fable')
+  for (const texts of await bandTexts($)) expect(texts).toContain('modèle : Fable high, worker Fable')
   // Un ticket sensible en cours ne change rien : déjà high, toujours Fable.
   await say($, { set: [{ id: 't1', status: 'doing' }] })
   await playStep($, { model: OPUS, effort: 'medium' })
@@ -562,8 +562,8 @@ test('worker Fable : une requête repliée sur un autre modèle part telle quell
 const stopFailure = ($: any, error: string) =>
   $.classic.StopFailure({ session_id: 'session-A', transcript_path: '/t', cwd: '', hook_event_name: 'StopFailure', error })
 
-const FABLE_OFF_TOAST = 'Fable indisponible : retour sur Opus jusqu’à la fin de la session'
-const FABLE_RESUME = 'Fable indisponible : reprends sur Opus là où tu t’es arrêté'
+const FABLE_OFF_TOAST = 'Fable indisponible : retour au défaut du rôle jusqu’à la fin de la discussion'
+const FABLE_RESUME = 'Fable indisponible : reprends là où tu t’es arrêté'
 
 for (const error of ['rate_limit', 'billing_error']) {
   test(`repli Fable (${error}) : un worker Fable repart sur Opus en xhigh, un seul toast, un seul message de reprise, rien au deuxième échec`, { timeoutMs: 20000 }, async ($, on) => {
@@ -578,8 +578,8 @@ for (const error of ['rate_limit', 'billing_error']) {
     await clock.advance(1000)
     await playStep($, { model: OPUS, effort: 'medium' })
     for (const texts of await bandTexts($)) {
-      expect(texts).toContain('effort : xhigh, repli sur Opus')
-      expect(texts.some(t => t.includes('Fable'))).toBe(false)
+      expect(texts).toContain('effort : xhigh, repli, Fable indisponible')
+      expect(texts.some(t => t.startsWith('modèle'))).toBe(false)
     }
     // Un deuxième échec, après une requête sur Opus (quota global) : ni toast ni message de plus.
     await stopFailure($, error)
@@ -591,6 +591,30 @@ for (const error of ['rate_limit', 'billing_error']) {
     expect(w.prompts.filter(p => p.includes(FABLE_RESUME))).toHaveLength(1)
   })
 }
+
+test('repli Fable : la discussion finie, un second repli envoie un second message de reprise', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const { w, models } = engine(on, { sessionModel: OPUS })
+  on('classic.StopFailure', () => ({}))
+  const mission = missionWith(w, TICKETS)
+  await start($)
+  await say($, { delegate: mission.id, group: 'A', main: '[abc123]', model: 'fable' })
+  const fail = async () => {
+    await playStep($, { model: OPUS, effort: 'medium' })
+    await stopFailure($, 'rate_limit')
+    await clock.advance(1000)
+    return w.prompts.filter(p => p.includes(FABLE_RESUME)).length
+  }
+  expect(await fail()).toBe(1)
+  await $.session.end({ sessionId: 'session-A', reason: 'resume' } as any)
+  // Une limite avant toute requête de la discussion rouverte ne vient pas de Fable.
+  await stopFailure($, 'rate_limit')
+  expect(w.toasts.filter(t => t === FABLE_OFF_TOAST)).toHaveLength(1)
+  await start($)
+  expect(await fail()).toBe(2)
+  expect(models).toEqual(['fable', 'fable'])
+  expect(w.toasts.filter(t => t === FABLE_OFF_TOAST)).toHaveLength(2)
+})
 
 test('repli Fable : un échec après une requête partie sur Opus, ou une autre erreur, n’éteint rien', { timeoutMs: 20000 }, async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
@@ -624,7 +648,7 @@ test('repli Fable : un message de reprise refusé (le message n’entre pas) se 
   await stopFailure($, 'rate_limit')
   await clock.advance(1000)
   expect(w.prompts.filter(p => p.includes(FABLE_RESUME))).toHaveLength(0)
-  expect(w.toasts).toContain('Fable indisponible : le message de reprise n’est pas entré, le worker reste arrêté ; dis-lui de reprendre sur Opus')
+  expect(w.toasts).toContain('Fable indisponible : le message de reprise n’est pas entré, le worker reste arrêté ; dis-lui de reprendre')
 })
 
 // ─── Un ticket de jugement en cours chez un worker ──────────────────────
@@ -772,7 +796,7 @@ test('jugement : le drapeau passé à false pendant le ticket, la requête suiva
   expect(sent.map(s => s.effort)).toEqual(['xhigh', 'medium'])
 })
 
-test('jugement : un worker Fable avec un ticket de jugement en cours reste sur Fable 5.2 high exact', { timeoutMs: 20000 }, async ($, on) => {
+test('jugement : un worker Fable avec un ticket de jugement en cours reste sur Fable high exact', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: T0 })
   const { w, sent, models } = engine(on, { sessionModel: OPUS })
   const mission = missionWith(w, JUDGED)

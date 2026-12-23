@@ -148,7 +148,7 @@ export async function autoLeadNow($: any, board: Board | null): Promise<boolean>
 }
 
 /** Le refus d'un clic sans le siège, celui des autres boutons du COO. */
-const SEAT_LOST = '◆ Cette discussion ne tient plus le siège du COO : rien n’est fait.'
+export const SEAT_LOST = '◆ Cette discussion ne tient plus le siège du COO : rien n’est fait.'
 
 /** Le nom d'un mode dans les messages. */
 const MODE_FR: Record<DefaultMode, string> = { auto: 'auto', manual: 'manuel' }

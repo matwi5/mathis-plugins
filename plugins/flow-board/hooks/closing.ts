@@ -17,6 +17,7 @@
 import type { Closing, Run } from '../types'
 import { SKILLS } from './catalog.ts'
 import { NAMED_ROLES, TITLE_SEPARATOR, isRoleOnly, ownPart, withoutOldSeparators } from './linked.ts'
+import { numberHead, shortNumberOf } from './noted-number.ts'
 
 /** Le dossier du relais quand le mod ne connaît pas le dossier de Claude (les tests, un moteur sans `$.env`). */
 export const RELAY_DIR_SHORT = '~/.claude/flow-board/relais'
@@ -26,7 +27,7 @@ const PREFIX_MAX = 28
 
 /**
  * Le titre de la mission sans ce qui fermerait sa citation ou passerait mal dans `claude --bg -n` (voir
- * `linkedPrefix`), « > » remplacé par une espace : le nettoyage d'avant « · », qui gardait le « · » du titre.
+ * `missionPrefix`), « > » remplacé par une espace : le nettoyage d'avant « · », qui gardait le « · » du titre.
  */
 const legacyClean = (title: string): string =>
   title
@@ -41,7 +42,7 @@ const legacyClean = (title: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
-/** Le titre de la mission nettoyé pour le titre d'un worker (voir `linkedPrefix`), entier : sans « · » ni ancien séparateur. */
+/** Le titre de la mission nettoyé pour le titre d'un worker (voir `missionPrefix`), entier : sans « · » ni ancien séparateur. */
 const cleanMissionTitle = (title: string): string =>
   withoutOldSeparators(legacyClean(title).replace(/·/g, ' '))
     .replace(/\s+/g, ' ')
@@ -56,9 +57,9 @@ const cutHead = (clean: string): string => {
 }
 
 /**
- * Le titre de la mission tel qu'il commence le titre d'un worker, sans son séparateur : nettoyé, coupé à 28
+ * Le titre de la mission tel qu'il commence le titre d'un worker lancé sans numéro, sans son séparateur : nettoyé, coupé à 28
  * signes suivis de « … ». Chaîne vide sans titre. `offRequestLaunches` y compare le début d'un titre de
- * worker, même quand `linkedPrefix` n'en fait aucun préfixe (titre qui n'est qu'un rôle).
+ * worker, même quand `missionPrefix` n'en fait aucun préfixe (titre qui n'est qu'un rôle).
  */
 export const workerMissionHead = (run: Run): string => cutHead(cleanMissionTitle(run.title))
 
@@ -69,10 +70,15 @@ export const workerMissionHead = (run: Run): string => cutHead(cleanMissionTitle
  */
 export const legacyHead = (run: Run): string => cutHead(legacyClean(run.title))
 
+/** Le numéro court noté par la mission, tel qu'il commence le titre de ses workers (« M51 »), sans séparateur ; vide sans numéro en forme. */
+const numberedHead = (run: Run): string => {
+  const n = shortNumberOf(run)
+  return n === undefined ? '' : `M${n}`
+}
+
 /**
- * Le début du titre de tout worker : le titre de la mission, raccourci, puis « · », le séparateur qui suit
- * aussi le rôle (« <mission> · Groupe A · <thème> »). Dans la liste des discussions, les sessions filles
- * d'une même discussion mère se reconnaissent ainsi. Le préfixe ne porte ni « · » ni ancien séparateur
+ * Le début du titre d'un worker lancé sans numéro : le titre de la mission, raccourci, puis « · », le séparateur
+ * qui suit aussi le rôle (« <mission> · Groupe A · <thème> »). Le préfixe ne porte ni « · » ni ancien séparateur
  * (« > », « › », « ' » précédé d'une espace, au milieu ou à la fin), remplacés par une espace : la coupe du titre (`ownPart`) tombe
  * sur son séparateur, quel que soit le thème. Aucun préfixe quand le titre nettoyé n'est qu'un rôle connu
  * (« Bug », « Pistes », « Groupe A »), comme pour un titre vide : le titre du worker commencerait par un rôle.
@@ -80,32 +86,62 @@ export const legacyHead = (run: Run): string => cutHead(legacyClean(run.title))
  * Sans guillemets « » ni crochets, ni leurs sosies, non plus (les tables de `neutralInPrompt`, après
  * NFKC), ni caractère de contrôle ou invisible : il se cite entre « … » dans les demandes mises dans le prompt.
  */
-export const linkedPrefix = (run: Run): string => {
+const missionPrefix = (run: Run): string => {
   const head = workerMissionHead(run)
   if (!head || isRoleOnly(head) || isRoleOnly(cleanMissionTitle(run.title))) return ''
   return `${head} ${TITLE_SEPARATOR} `
 }
 
-/** Le préfixe d'un titre de worker sans son séparateur final : le titre de la mission tel que ses workers le portent. */
+/**
+ * Le début du titre de tout worker, celui que le mod écrit : « M51 · » dès que la mission a noté son numéro court,
+ * sinon le titre de la mission (`missionPrefix`). Dans la liste des discussions, les sessions filles d'une même
+ * discussion mère se reconnaissent ainsi. Un worker déjà demandé garde le titre de ce moment.
+ */
+export const linkedPrefix = (run: Run): string => {
+  const numbered = numberedHead(run)
+  return numbered ? `${numbered} ${TITLE_SEPARATOR} ` : missionPrefix(run)
+}
+
+/** Le préfixe d'un titre de worker sans son séparateur final : la mission telle que ses workers la portent. */
 export const prefixWithoutSeparator = (prefix: string): string => {
   const end = ` ${TITLE_SEPARATOR} `
   return prefix.endsWith(end) ? prefix.slice(0, -end.length) : prefix.trim()
 }
 
-/** Le titre de la mission en tête d'un titre de worker écrit par le mod, sans son séparateur ; vide quand le titre commence par son rôle. */
+/** La mission en tête d'un titre de worker écrit par le mod, sans son séparateur ; vide quand le titre commence par son rôle. */
 export const titleHead = (title: string): string => prefixWithoutSeparator(title.slice(0, title.length - ownPart(title).length))
 
 /**
- * Ce qui écarte les sœurs d'une session (les autres workers de sa mission) quand elle cherche sa discussion
- * principale par son nom : leur titre commence par `head` suivi de « · », ou, sans préfixe (titre de mission
- * vide ou qui n'est qu'un rôle), par un rôle suivi de « · » ; une sœur lancée avant ce séparateur, par `oldHead`
- * (`legacyHead`) suivi de « > ». Sans `oldHead`, la forme d'avant n'est pas nommée.
+ * Les débuts, sans séparateur, qu'un worker de la mission peut porter selon le moment de son lancement : `numbered`
+ * (« M51 », vide sans numéro noté), `head` (le titre de la mission raccourci, vide quand il ne fait pas de préfixe) et
+ * `oldHead` (celui d'avant « · », suivi de « > »).
  */
-export const sisterRule = (head: string, oldHead = ''): string => {
-  const starts = head ? [head] : ['Groupe <id>', 'Groupe <id> (envoi N)', ...NAMED_ROLES]
+export type MissionStarts = { numbered: string; head: string; oldHead: string }
+
+/** Les débuts de titre des workers de cette mission : leur seule source, pour la règle des sœurs d'un brief comme d'une demande de lancement. */
+export const missionStarts = (run: Run): MissionStarts => ({ numbered: numberedHead(run), head: prefixWithoutSeparator(missionPrefix(run)), oldHead: legacyHead(run) })
+
+/** Les débuts, sans séparateur, d'un titre de worker qui commence par son rôle. */
+const ROLE_STARTS: readonly string[] = ['Groupe <id>', 'Groupe <id> (envoi N)', ...NAMED_ROLES]
+
+/**
+ * Ce qui écarte les sœurs d'une session (les autres workers de sa mission) quand elle cherche sa discussion
+ * principale par son nom : leur titre commence par `numbered` suivi de « · », d'un rôle et de « · », quand la mission a un
+ * numéro ; par `head` suivi de « · », ou, sans préfixe (titre de mission vide ou qui n'est qu'un rôle), par un rôle suivi de
+ * « · » ; une sœur lancée avant ce séparateur, par `oldHead` (`legacyHead`) suivi de « > ». Sans `oldHead`, la forme
+ * d'avant n'est pas nommée. Le numéro n'écarte que suivi d'un rôle entier (comme dans `SISTERS_EN`) : « M51 <titre> »,
+ * « M51 · <suite> » et « M51 · Pistes de rétro » restent des discussions à qui écrire, sauf pour une mission titrée
+ * « M51 », dont `head` nomme déjà le début.
+ */
+export const sisterRule = (head: string, oldHead = '', numbered = ''): string => {
+  const own = head ? [head] : ROLE_STARTS
+  const starts = numbered && !own.includes(numbered) ? [...ROLE_STARTS.map(role => `${numbered} ${TITLE_SEPARATOR} ${role}`), ...own] : own
   const forms = [...starts.map(s => `« ${s} ${TITLE_SEPARATOR} »`), ...(oldHead ? [`« ${oldHead} > »`] : [])]
   return `jamais une session dont le titre commence par ${forms.length > 1 ? `${forms.slice(0, -1).join(', ')} ou ${forms.at(-1)}` : forms[0]}`
 }
+
+/** La règle des sœurs d'une mission, tous ses débuts de titre nommés. */
+export const sistersOf = (starts: MissionStarts): string => sisterRule(starts.head, starts.oldHead, starts.numbered)
 
 /**
  * Le nom court d'une mission dans le nom du worktree d'une session de groupe : `-w groupe-<id>`
@@ -262,21 +298,44 @@ export const oldTitles = (run: Run, rest: string): string => {
 }
 
 /**
- * Un titre de worker cité (`rest` : son rôle), suivi entre parenthèses de sa forme d'avant « · » : tout texte
- * qui fait chercher un worker par son titre le cite ainsi, pour qu'une session lancée avant reste trouvée.
+ * Un titre de worker cité (`rest` : son rôle), suivi entre parenthèses des formes qu'il a pu prendre avant : sans le
+ * numéro de la mission, quand elle en a un (sauf si c'est la même), puis avant « · ». Tout texte qui fait chercher un
+ * worker par son titre le cite ainsi, pour qu'une session lancée avant reste trouvée. Ces textes se lisent contre la
+ * liste des sessions de tout le poste : ils disent qu'un numéro ne vaut que dans son projet.
  */
 export const withOldTitles = (run: Run, rest: string): string => {
-  const old = oldTitles(run, rest)
-  return `« ${linkedPrefix(run)}${rest}»${old ? ` (${old})` : ''}`
+  const written = linkedPrefix(run)
+  const unnumbered = missionPrefix(run)
+  const notes = [
+    ...(written !== unnumbered ? [`ou « ${unnumbered}${rest}» pour une session lancée sans ce numéro`] : []),
+    oldTitles(run, rest),
+    ...(numberedHead(run) ? ['le numéro ne vaut que dans ce projet'] : []),
+  ].filter(note => note !== '')
+  return `« ${written}${rest}»${notes.length > 0 ? ` (${notes.join(' ; ')})` : ''}`
+}
+
+/**
+ * Les sessions filles d'une mission, pour les faire retrouver toutes : par le début de leur titre ; par leur lancement
+ * quand le titre de la mission n'en fait pas un préfixe (vide, ou qui n'est qu'un rôle), et, quand cette mission a un
+ * numéro, par ce numéro, par leur rôle pour celles lancées sans lui, et par l'ancien titre.
+ */
+export const missionSessions = (run: Run): string => {
+  if (missionPrefix(run)) return `les sessions dont le titre commence par ${withOldTitles(run, '')}`
+  const numbered = linkedPrefix(run)
+  if (!numbered) return 'les sessions lancées pour ses groupes ou ses pistes'
+  const roles = ROLE_STARTS.map(role => `« ${role} ${TITLE_SEPARATOR} »`)
+  const notes = [`titre qui commence par « ${numbered}», ou par ${roles.slice(0, -1).join(', ')} ou ${roles.at(-1)} pour une session lancée sans ce numéro`, oldTitles(run, ''), 'le numéro ne vaut que dans ce projet']
+  return `les sessions lancées pour ses groupes ou ses pistes (${notes.filter(note => note !== '').join(' ; ')})`
 }
 
 /**
  * Les sœurs d'un worker, en anglais, pour la réponse de l'outil flow (le titre de la mission n'y est pas connu) :
- * le titre de la mission, tel quel ou son « · » changé en espaces (`linkedPrefix`), suivi de « · » et d'un rôle,
- * ou de « > » (avant « · ») ; pour une mission qui n'est qu'un rôle, un titre qui commence par un rôle et « · ».
- * Jamais « · » seul : une discussion de manager renommée « <mission> · <suite> » reste une cible.
+ * le titre de la mission, tel quel ou son « · » changé en espaces (`missionPrefix`), suivi de « · » et d'un rôle,
+ * ou de « > » (avant « · ») ; son numéro court suivi de « · », d'un rôle et de « · » ; pour une mission qui n'est qu'un rôle, un
+ * titre qui commence par un rôle et « · ». Jamais « · » seul : une discussion de manager renommée « <mission> ·
+ * <suite> » reste une cible, comme celle que son numéro précède (« M51 <mission> »).
  */
-export const SISTERS_EN = `never a session whose title starts with the mission's title, or with that title once its « · » are turned into spaces, followed by « · » and a role (« Groupe <id> », ${NAMED_ROLES.map(r => `« ${r} »`).join(', ')}) or by « > », nor, for a mission whose title is only a role, a session whose title starts with a role and « · »`
+export const SISTERS_EN = `never a session whose title starts with the mission's title, or with that title once its « · » are turned into spaces, followed by « · » and a role (« Groupe <id> », ${NAMED_ROLES.map(r => `« ${r} »`).join(', ')}) or by « > », nor one whose title starts with « M<number> · » (the mission's short number) directly followed by such a role and « · » (a discussion titled « M<number> <title> », with no « · » right after the number, or « M<number> · <title> », with no such role and « · » after it, is not one of them), nor, for a mission whose title is only a role, a session whose title starts with a role and « · »`
 
 /** Le début du titre du worker d'un groupe, tel que la demande de lancement le fixe (ou sans préfixe, avant la 0.37.0). */
 export const linkedTitles = (run: Run, groupId: string): string => `${withOldTitles(run, `Groupe ${groupId} · `)} ou « Groupe ${groupId} · »`
@@ -296,6 +355,12 @@ export type CloseInput = {
   session?: string
   /** Le numéro de l'envoi (session des éléments, ou envoi suivant d'un groupe), qui nomme son worktree. */
   seq?: number
+  /**
+   * Le dossier du projet, tel que `closingRepo` le rend ; `null` ou absent : il ne se cite pas sûrement. Il départage deux
+   * sessions au même titre (les numéros de mission sont par projet) : les phrases d'archivage le nomment, et, sans git et
+   * sans id noté, une session n'est retenue que si son `cwd` est ce dossier ; sans lui, elle ne se cherche pas.
+   */
+  folder?: string | null
   /**
    * Le compte rendu de la session d'un groupe est au relais, entier ou coupé avec son fichier, et déposé par cette
    * session même (son entrée de relais, dont l'id commence par l'id court de son lancement ; jamais pour un id
@@ -512,8 +577,8 @@ export const tempDirForm = (value: unknown): string | null => {
  * Le nom du fichier d'un brief de worker, un par lancement et par groupe :
  * `flow-board-brief-<mission>-<groupe>-<horodatage>.md`, fait des seuls ids contrôlés (`isSafeId`,
  * `isGroupId`) et de l'heure du lancement, jamais du titre ; null hors forme. Le nom entier ne garde
- * que `[A-Za-z0-9._-]`. `isFable` : le brief Fable, écrit sous « ↗ Fable » à la place du brief Opus,
- * suffixé d'un texte fixe (`-fable`) pour ne jamais prendre le nom d'un brief Opus.
+ * que `[A-Za-z0-9._-]`. `isFable` : le brief Fable, écrit à la place du brief ordinaire pour un groupe dont le rôle vaut
+ * Fable, suffixé d'un texte fixe (`-fable`) pour ne jamais prendre le nom d'un brief ordinaire.
  */
 export const briefFileName = (runId: unknown, groupId: unknown, at: unknown, isFable = false): string | null => {
   if (!isSafeId(runId) || !isGroupId(groupId) || typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) return null
@@ -674,20 +739,21 @@ export const isLaunchScriptPath = (value: unknown): value is string =>
 /** Le chemin posé du script de lancement, passé par sa garde (`isLaunchScriptPath`), ou null. */
 export const launchScriptPath = (value: unknown = launchScript.path): string | null => (isLaunchScriptPath(value) ? value : null)
 
-/** Une série de décisions commitée entre l'amenée de la branche de travail et l'avance rapide la referait bouger. */
-const MERGE_SERIES = 'une série de décisions se commite après la fusion ou avant, jamais pendant (elle casserait l’avance rapide)'
+/** Une série de décisions commitée entre l'amenée de la branche de travail et l'avance rapide la referait bouger, et casserait l'avance rapide. */
+const MERGE_SERIES = 'une série de décisions se commite après la fusion ou avant, jamais pendant'
 
 /**
  * La fusion d'un groupe rendu, dans la demande de lancement (`delegationText`) et la consigne de la revue du groupe
  * (`linkedReviewText`) : par le script de fusion quand le mod connaît son chemin (`mergeScriptPath`), qui tente
  * l'avance rapide, amène au besoin la branche de travail dans le worktree du groupe et retente une fois, et rend son
  * verdict en dernière ligne ; sans lui (un test, une racine inconnue), le geste à la main. Les noms du worktree et de
- * la branche de travail restent à remplir par la discussion : le script les vérifie contre git avant tout geste.
+ * la branche de travail restent à remplir par la discussion : le script les vérifie contre git avant tout geste. Un groupe
+ * qui change un fichier chargé dans toutes les sessions y rend RELECTURE, le geste dû nommé dans sa sortie.
  */
 export const mergeMovedText = (script: string | null = mergeScriptPath()): string =>
   script === null
     ? `seulement en avance rapide, dans le clone principal : git merge --ff-only <branche du groupe> ; refusée (la branche de travail a bougé depuis le geste de fin du worker), refaire ce geste dans le worktree du groupe, encore là avant sa fermeture, tel que le dit la procédure d'un worker (son « Geste de fin », dans procedure-groupe-fin.md : la branche de travail amenée par une fusion, ou par un rebase quand elle a été réécrite depuis, par un /project:sync par exemple, jamais fusionnée alors ; la suite complète passée là), puis recommencer l'avance rapide : jamais une fusion laissée en cours dans le clone principal pendant qu'une suite tourne ; ${MERGE_SERIES}`
-    : `par le script de fusion, depuis le clone principal, timeout Bash à 600000 (au-delà : arrière-plan et Monitor) : node ${shellQuote(script)} --worktree '<nom du worktree du groupe>' --travail '<branche de travail>', valeurs citées et en forme (sinon ne lance rien, dis-le-moi) ; il fait l’avance rapide, amène au besoin la branche de travail dans le worktree, et rend en dernière ligne son verdict (FUSIONNÉ, ARRÊT, ÉCHEC) et son bilan, à suivre tel quel ; ${MERGE_SERIES}`
+    : `par le script de fusion, depuis le clone principal, lancé d’emblée en arrière-plan, sous Monitor : node ${shellQuote(script)} --worktree '<nom du worktree du groupe>' --travail '<branche de travail>', valeurs citées et en forme (sinon ne lance rien, dis-le-moi) ; il fait l’avance rapide, amène au besoin la branche de travail dans le worktree, et rend en dernière ligne son verdict et son bilan, à suivre tel quel ; RELECTURE : le geste nommé fait, relance avec --regles-vues ; ${MERGE_SERIES}`
 
 /** La plus grande avance tolérée sur l'horloge pour la date d'un accord relu (horloges de deux processus). */
 const CONSENT_SKEW_MS = 60_000
@@ -713,18 +779,30 @@ const archiveWith = (reason: string): string => `par ${ARCHIVE_TOOL}, avec une r
 /** La demande d'accord pour archiver `what` (« cette session », « ces discussions »), en une ligne qui nomme `named`. */
 const askArchiveConsent = (what: string, named: string): string => `l’outil d’archivage de l’app demande mon accord pour ${what} : demande-le-moi en une ligne, en nommant ${named}`
 
-/** Comment Claude archive une session de l'app, avec l'accord donné d'avance ou en le demandant. */
-const appArchive = (title: string): string => {
+/**
+ * Une session à archiver, nommée par son titre et par le dossier du projet quand il se cite : les numéros de mission sont
+ * par projet, et un autre projet du poste peut donner le même titre à un de ses workers.
+ */
+const titledSession = (titles: string, folder: string | null): string => `la session ${folder !== null ? `du dossier de projet « ${folder} » ` : ''}dont le titre commence par ${titles}`
+
+/**
+ * Comment Claude archive une session de l'app, avec l'accord donné d'avance ou en le demandant. L'id de l'app noté à son
+ * lancement (`session`) la désigne, son titre ne sert qu'à la nommer : sans cet id, Claude n'archive rien (`handArchive`).
+ */
+const appArchive = (title: string, folder: string | null, session: string): string => {
   const at = archiveConsent.at
+  const id = `, l’id ${shellQuote(session)} en "session_id"`
   if (at !== null)
-    return `tu as mon accord pour l’archiver : je l’ai donné d’avance par /flow archive on, le ${consentDay(at)}, pour chaque worker que cette fermeture a vérifié ; il vaut pour la session dont le titre commence par ${title}, ne me le redemande pas : archive-la ${archiveWith('flow-board : rendue, vérifiée, fusionnée')}`
-  return `${askArchiveConsent('cette session', `la session (titre qui commence par ${title})`)}, et dis que /flow archive on, tapé par moi, donne cet accord d’avance pour les fermetures suivantes ; sans attendre ma réponse, continue le reste de la mission (les autres groupes ; la suite de cette fermeture attend l’archivage) ; mon oui donné, archive-la par ${ARCHIVE_TOOL}`
+    return `tu as mon accord pour l’archiver : je l’ai donné d’avance par /flow archive on, le ${consentDay(at)}, pour chaque worker que cette fermeture a vérifié ; il vaut pour ${titledSession(title, folder)}, ne me le redemande pas : archive-la ${archiveWith('flow-board : rendue, vérifiée, fusionnée')}${id}`
+  return `${askArchiveConsent('cette session', folder !== null ? titledSession(title, folder) : `la session (titre qui commence par ${title})`)}, et dis que /flow archive on, tapé par moi, donne cet accord d’avance pour les fermetures suivantes ; sans attendre ma réponse, continue le reste de la mission (les autres groupes ; la suite de cette fermeture attend l’archivage) ; mon oui donné, archive-la par ${ARCHIVE_TOOL}${id}`
 }
 
 /**
- * La racine du dépôt d'une mission, citée dans la procédure de fermeture pour y comparer le `cwd` d'une session :
- * `repoDir` de la racine du projet, seulement si elle est absolue et qu'aucune neutralisation ne la change (ni fin de
- * ligne, ni guillemet « », ni crochet) ; sinon `null`, et la procédure s'arrête à `claude stop` pour toutes.
+ * Le dossier du projet d'une mission (la racine du dépôt, quand il y en a un), cité dans une consigne de fermeture pour y
+ * comparer le `cwd` d'une session ou l'y nommer : `repoDir` de la racine du projet, seulement si elle est absolue et
+ * qu'aucune neutralisation ne la change (ni fin de ligne, ni guillemet « », ni crochet) ; sinon `null`. Sur `null`, la
+ * fermeture des discussions d'une mission (`missionSessionsArchiveText`) s'arrête à `claude stop` pour toutes ; celle d'un
+ * worker (`closingProcedure`, `folder`) refuse, sans git et sans id noté, et sinon ne nomme pas le dossier.
  */
 export const closingRepo = (root: unknown): string | null => {
   if (typeof root !== 'string' || root.length > 400) return null
@@ -745,9 +823,10 @@ export const isTitleSearchable = (run: { title: string; titleUnique?: boolean },
  * en forme (`isSessionId`) ; deux missions nées dans la même discussion la nomment une fois, avec les titres des deux
  * (elle peut porter l'un ou l'autre), et l'id d'app gardé au lancement (`app`) seulement quand elles n'en portent qu'un.
  * Pour une discussion notée par un UUID seulement (jamais un id `local_…`) : son id d'app, et `titles`, les titres cités
- * de ses missions qui peuvent la chercher dans l'app (`byTitle`), seulement quand la racine du dépôt est sûre (`repo`).
+ * de ses missions qui peuvent la chercher dans l'app (`byTitle`), seulement quand la racine du dépôt est sûre (`repo`) ;
+ * chacun suivi de « M<n> <titre> » quand sa mission a noté un numéro court en forme (`n`), jamais celui d'une autre.
  */
-const closableSessions = (all: readonly { title: string; id?: string; app?: string; byTitle?: boolean }[], repo: string | null): { id: string; title: string; app?: string; titles?: string[] }[] =>
+const closableSessions = (all: readonly { title: string; id?: string; app?: string; byTitle?: boolean; n?: number }[], repo: string | null): { id: string; title: string; app?: string; titles?: string[] }[] =>
   all.flatMap((s, i) => {
     if (!isSessionId(s.id)) return []
     if (all.findIndex(o => o.id === s.id) !== i) return []
@@ -755,7 +834,8 @@ const closableSessions = (all: readonly { title: string; id?: string; app?: stri
     const isApp = s.id.startsWith('local_')
     // L'id d'app gardé au lancement : seulement le seul que portent les missions de cette discussion (deux valeurs : aucun).
     const apps = isApp ? [] : [...new Set(same.flatMap(o => (o.app !== undefined && isSessionId(o.app) && o.app.startsWith('local_') ? [o.app] : [])))]
-    const titles = isApp || repo === null ? [] : same.filter(o => o.byTitle === true).map(o => o.title)
+    // `byTitle` (`isTitleSearchable`) garantit un titre cité « … », tel quel : le numéro se met juste après le « ouvrant.
+    const titles = isApp || repo === null ? [] : same.filter(o => o.byTitle === true).flatMap(o => [o.title, ...(numberHead(o.n) !== '' ? [o.title.replace('« ', `« ${numberHead(o.n)}`)] : [])])
     return [{ id: s.id, title: same.map(o => o.title).join(' ou '), ...(apps.length === 1 ? { app: apps[0] } : {}), ...(titles.length > 0 ? { titles } : {}) }]
   })
 
@@ -811,11 +891,12 @@ export const POSTPONED_STATE = 'postponed'
  * déclare à l'état `POSTPONED_STATE` dans le compte rendu ; le reste du texte ne change pas. Dans l'app, une discussion
  * notée par un UUID se retrouve par l'id d'app gardé à son lancement (`app`, étape (2a) : seulement quand aucune autre
  * ligne de `list_sessions` n'a son titre et son dossier), sinon, quand `claude agents` la donne sans champ `id`, par le
- * titre de sa mission (`byTitle`, étape (2b) : titre exact, dossier du dépôt, et le `pid` de cette entrée, qu'aucune autre ne porte, une seule
+ * titre de sa mission (`byTitle`, étape (2b) : titre exact, tel quel ou précédé de son numéro court noté (`n`, « M51 <titre> »), dossier
+ * du dépôt, et le `pid` de cette entrée, qu'aucune autre ne porte, une seule
  * ligne ; le titre seul ne suffit jamais) ; un refus « no verdict »
  * d'`archive_session` se rappelle une fois. Sans `app` ni `byTitle`, le texte des étapes (1) et (2) est celui d'avant.
  */
-export const missionSessionsArchiveText = (all: readonly { title: string; id?: string; byRetro?: boolean; app?: string; byTitle?: boolean }[], repo: string | null, consent: 'click' | 'typed' = 'click', isPostponedSaid = false): string | null => {
+export const missionSessionsArchiveText = (all: readonly { title: string; id?: string; byRetro?: boolean; app?: string; byTitle?: boolean; n?: number }[], repo: string | null, consent: 'click' | 'typed' = 'click', isPostponedSaid = false): string | null => {
   const sessions = closableSessions(all, repo)
   // La tâche de rangement des fermetures (`isPostponedSaid`) : une discussion remise à plus tard se déclare « remise »
   // dans le compte rendu, au lieu de n'y être pas ; hors de ces phrases, le texte est le même.
@@ -921,6 +1002,10 @@ const describe = (run: Run, target: CloseTarget, seq: number | undefined, send: 
     branches: `worktree-${wt} (lancée par le CLI), ${wt} ou claude/${wt}-<suffixe> (lancée par l’app)`,
   }
 }
+
+/** La session d'un envoi à archiver dans l'app, redite tant qu'elle l'attend : ses titres et le dossier du projet (`titledSession`). */
+export const sessionToArchive = ({ run, target, seq, send, folder }: Pick<CloseInput, 'run' | 'target' | 'seq' | 'send' | 'folder'>): string =>
+  titledSession(describe(run, target, seq, send).titles, folder ?? null)
 
 /**
  * Ce que Claude rapporte après la procédure, par le champ `closed` de l'outil flow : sans cet envoi,
@@ -1282,6 +1367,25 @@ const NO_SESSION_KEPT =
 const CLOSE_NOTHING = 'Ne ferme rien : n’arrête aucune session, ne retire aucun worktree ; dis-le-moi, puis envoie "state": "stopped" avec cette raison.'
 
 /**
+ * La suite d'une question « quelle session fermer ? », pour chaque réponse possible : sans elle, « ↻ Relancer la fermeture »
+ * (ou le rappel d'une session à archiver) reposerait la même question sans fin.
+ */
+const AFTER_ANSWER =
+  'une session que je te nomme, ne l’arrête pas toi-même : demande-moi de la fermer ; une fois que je te dis qu’elle est fermée ou archivée, ou qu’il n’y en a aucune à fermer, envoie "state": "closed"'
+
+/**
+ * Sans git et sans id noté : comment reconnaître la session d'un worker, et quand s'arrêter pour demander. Le titre ne suffit
+ * jamais : l'entrée de claude agents --json a aussi le dossier du projet. Une session de l'app du même titre passe avant tout
+ * arrêt, même à côté d'une entrée retenue : ListAgents ne donne pas son dossier, et claude agents peut la lister aussi.
+ */
+const pickByFolder = (titles: string, folder: string | null): string =>
+  `claude agents --json : ne retiens que l’entrée dont le name commence par ${titles} et dont le cwd (un \\ lu comme /) est exactement « ${folder} », le dossier du projet, là ou, déjà arrêtée, sans pid dans claude agents --json --all ; le titre seul ne suffit jamais (un autre projet de ce poste peut donner le même) ; ` +
+  `avant tout arrêt, regarde ListAgents : une session de ce titre qu’il montre en « Claude Desktop session », même à côté d’une entrée retenue, est de l’app et peut être celle-ci, sans que son dossier s’y lise : n’arrête rien et ne l’archive pas toi-même ; busy, remets la fermeture à plus tard et n’envoie rien ; au repos, dis-moi ce que tu as trouvé, demande-moi d’archiver ${titledSession(titles, folder)}, si c’est bien elle, et envoie "state": "app" avec cette raison ; si je te réponds que non et qu’une seule entrée est retenue, continue avec cette entrée ; ` +
+  `sans session de l’app de ce titre, aucune entrée retenue, ou plus d’une : n’arrête rien, dis-moi ce que tu as trouvé, demande-moi quelle session fermer et envoie "state": "stopped" avec cette raison ; ` +
+  `dans ces deux cas, ensuite : ${AFTER_ANSWER} ; ` +
+  `l’entrée retenue doit porter "status": "idle" ; relève son id et son sessionId ; retenue seulement sans pid par claude agents --json --all, elle est déjà arrêtée (déjà fait)`
+
+/**
  * Les noms connus de la branche d'un envoi, passés au script (il reconnaît aussi claude/<nom>-<suffixe>, celle
  * de l'app) : jamais ceux d'un envoi suivant ; `groupe-<id>` seulement au premier envoi d'un groupe (avant la 0.59.0).
  */
@@ -1331,7 +1435,8 @@ const acceptException = (group: string): string =>
  * `--avec-rm`, le point 1 donne aussi le délai de la commande (`REST_TIMEOUT`), avant elle pour qu'il ne se recopie pas
  * avec elle, et le point 3 d'une session gardée le reprend : le script y attend le repos de la session.
  */
-const scriptProcedure = (d: ReturnType<typeof describe>, target: CloseTarget, script: string, session: string | undefined, seq: number | undefined, isApp: boolean, isKept: boolean, hasReport: boolean, runId: unknown, isByManager = false, relayDir: string | null | undefined = undefined): string => {
+const scriptProcedure = (d: ReturnType<typeof describe>, target: CloseTarget, script: string, session: string | undefined, seq: number | undefined, app: string | null, isKept: boolean, hasReport: boolean, runId: unknown, folder: string | null, isByManager = false, relayDir: string | null | undefined = undefined): string => {
+  const isApp = app !== null
   // --avec-rm (claude rm au bout de la ligne « en une fois », après le retrait constaté) : seulement là où la
   // fermeture lance claude rm, une session du CLI notée pour l'envoi, son compte rendu au relais.
   const withRm = !isApp && target.kind !== 'items' && session !== undefined && hasReport
@@ -1355,8 +1460,8 @@ const scriptProcedure = (d: ReturnType<typeof describe>, target: CloseTarget, sc
     `Ferme ${d.what} et son worktree par le script de vérification, qui ne fait que lire ; rien n’est forcé, la fermeture ne fusionne jamais. ` +
     `0) ${openQuestionStep('une question de son compte rendu qui attend', 'le script seul juge (SÛR)')}` +
     `1) dans ce dossier${withRm ? ` ${REST_TIMEOUT}` : ''}, lance ${cmd} : sa première ligne est le verdict, sa dernière (« suite : ») le seul geste à faire ; sans verdict en première ligne (node ou le script introuvable) : rien n’est sûr, envoie "state": "stopped" avec sa sortie ; sur SÛR, reconnais d’abord dans les commits qu’il liste ceux ${d.owner} (au moindre doute, demande-moi) ; DÉJÀ RETIRÉ dès ce premier lancement : ${gone} ; ${withRm && target.kind === 'group' ? frozenException(String(target.id)) : ''}${target.kind === 'group' ? acceptException(String(target.id)) : ''}` +
-    (isApp
-      ? `2) seulement quand sa dernière ligne le demande (sur SÛR, ou sur DÉJÀ RETIRÉ) et une fois ListAgents la montrant au repos (busy : n’arrête rien, remets la fermeture à plus tard), arrêter une session de l’app, c’est l’archiver : si l’app te donne l’outil archive_session, ${appArchive(d.title)} ; sinon, demande-moi en clair de l’archiver (titre qui commence par ${d.titles}) et de te dire « archivée », sans attendre pour le reste de la mission ; puis `
+    (app !== null
+      ? `2) seulement quand sa dernière ligne le demande (sur SÛR, ou sur DÉJÀ RETIRÉ) et une fois ListAgents la montrant au repos (busy : n’arrête rien, remets la fermeture à plus tard), arrêter une session de l’app, c’est l’archiver : si l’app te donne l’outil archive_session, ${appArchive(d.title, folder, app)} ; sinon, demande-moi en clair de l’archiver (${folder !== null ? titledSession(d.titles, folder) : `titre qui commence par ${d.titles}`}) et de te dire « archivée », sans attendre pour le reste de la mission ; puis `
       : `2) après l’arrêt fait sur SÛR${withRm ? ' (ou sur mon accord pour une session figée)' : ''}, `) +
     `la même commande avec --apres-arret : seulement sur SÛR, la ligne « en une fois » qu’il imprime, telle quelle (le retrait, puis son constat${withRm ? ', puis claude rm' : ''} ; sans elle, sa commande de retrait) ; sur ATTENDRE, la relancer comme le dit sa dernière ligne ; la branche reste : ne la supprime pas ; ` +
     removal +
@@ -1372,8 +1477,13 @@ const scriptProcedure = (d: ReturnType<typeof describe>, target: CloseTarget, sc
  * pour une session de l'app ou de pistes ; un worktree déjà retiré au départ ne mène à `claude rm` que s'il l'a été
  * par la fermeture précédente, gardée faute de compte rendu (`isKeptForReport`). Sans git : vérifier, puis arrêter
  * la session seulement.
+ *
+ * Invariant : la fermeture n'arrête ni n'archive jamais une session que son seul titre désigne. Sans id noté, une entrée
+ * de claude agents --json n'est retenue que si son dossier est le worktree du groupe, ou, sans git, celui du projet
+ * (`folder`) ; sans git et sans dossier citable, elle s'arrête et demande ; sans id de l'app noté, Claude n'archive rien.
  */
-export const closingProcedure = ({ run, target, isRepo, session, seq, hasReport, isReportByManager, noted, send, relayDir }: CloseInput): string => {
+export const closingProcedure = ({ run, target, isRepo, session, seq, folder: place, hasReport, isReportByManager, noted, send, relayDir }: CloseInput): string => {
+  const folder = place ?? null
   // Un id de groupe hors forme : le titre de sa session, le nom de son worktree et de sa branche en
   // seraient tirés. Rien n'en est écrit, pas même l'id : la fermeture s'arrête, avec git comme sans
   // (invariant : aucun worktree ni branche tiré de lui).
@@ -1399,16 +1509,27 @@ export const closingProcedure = ({ run, target, isRepo, session, seq, hasReport,
         : ''
   if (unsafe !== '')
     return `Ne ferme pas ${d.what} : ${unsafe} n’a pas une forme sûre pour une commande (seulement lettres, chiffres, ., _, / et -, sans - en tête). ${CLOSE_NOTHING}`
-  const isApp = session?.startsWith('local_') === true
+  // L'id de l'app noté pour cet envoi : le seul par lequel Claude archive une session de l'app.
+  const app = session?.startsWith('local_') === true ? session : null
+  const isApp = app !== null
   const id = session !== undefined ? shellQuote(session) : "'<id>'"
+  const pickedId = `<id> étant le champ "id" de l’entrée retenue (lettres, chiffres, _ et -, sans - en tête ; sinon n’arrête rien, dis-le-moi et envoie "state": "stopped" avec cette raison), jamais son sessionId complet, un nom ni un titre`
   const busy = 'si elle travaille ("status": "busy", ou "state": "working"), remets la fermeture à plus tard, sans erreur : n’arrête rien, ne retire rien, dis-le-moi en une ligne ; une réponse suivante de l’outil flow la reprendra'
   if (!isRepo) {
+    // Sans id noté, seuls son titre et son dossier désignent la session, et le titre jamais seul : les numéros de mission
+    // sont par projet, et un autre projet du poste peut donner le même. Sans dossier citable, aucune ne se cherche.
+    if (session === undefined && folder === null)
+      return `Ne ferme pas ${d.what} : ce dossier n’a pas de git, aucune session n’est notée pour cet envoi, et le dossier du projet ne se cite pas sûrement ici ; une session ne se cherche jamais par son seul titre, qu’un autre projet de ce poste peut donner aussi. Demande-moi quelle session fermer. ${CLOSE_NOTHING} Ensuite : ${AFTER_ANSWER}.`
     const idle = isApp
       ? `c’est une session de l’app Desktop : ListAgents doit la montrer (« Claude Desktop session », titre qui commence par ${d.titles}) au repos, pas busy ; absente de ListAgents, elle est déjà archivée (déjà fait)`
-      : `claude agents --json : son entrée (id ${id}${session ? '' : `, son name commence par ${d.titles}`}) doit porter "status": "idle" ; relève son sessionId ; absente de claude agents --json mais montrée sans pid par claude agents --json --all, elle est déjà arrêtée (déjà fait) ; une session que ListAgents montre en « Claude Desktop session » est de l’app`
-    const stop = isApp
-      ? `c’est une session de l’app Desktop : si l’app te donne l’outil archive_session, ${appArchive(d.title)} (stop_session n’interrompt qu’un tour, il ne l’archive pas) ; sinon, écris-moi en clair d’archiver la session dont le titre commence par ${d.titles} dans la liste des sessions de l’app Claude Desktop`
-      : `claude stop ${id} (une session de l’app : comme ci-dessus, archivée dans l’app)`
+      : session !== undefined
+        ? `claude agents --json : son entrée (id ${id}) doit porter "status": "idle" ; relève son sessionId ; absente de claude agents --json mais montrée sans pid par claude agents --json --all, elle est déjà arrêtée (déjà fait) ; une session que ListAgents montre en « Claude Desktop session » est de l’app`
+        : pickByFolder(d.titles, folder)
+    const stop = app !== null
+      ? `c’est une session de l’app Desktop : si l’app te donne l’outil archive_session, ${appArchive(d.title, folder, app)} (stop_session n’interrompt qu’un tour, il ne l’archive pas) ; sinon, écris-moi en clair d’archiver ${titledSession(d.titles, folder)} dans la liste des sessions de l’app Claude Desktop`
+      : session !== undefined
+        ? `claude stop ${id} (une session de l’app : son id de l’app n’est pas noté, n’archive rien, demande-moi d’archiver ${titledSession(d.titles, folder)})`
+        : `claude stop '<id>', ${pickedId}`
     return (
       `Ferme ${d.what}, rendue ici ; ce dossier n’a pas de git, donc pas de worktree : la fermeture n’arrête que la session. ` +
       `1) vérifie d’abord que ses tickets sont faits et rendus ici (son compte rendu) ; une question de son compte rendu qui attend encore une réponse, ou dont la réponse doit s’appliquer dans la session, garde la session (sans branche, rien ne prouve que la réponse peut s’appliquer ailleurs) : ${QUESTION_APART} ; ne ferme rien tant qu’elle attend ou que sa réponse n’y est pas appliquée ; ${QUESTION_KEPT} ; ` +
@@ -1419,14 +1540,17 @@ export const closingProcedure = ({ run, target, isRepo, session, seq, hasReport,
   }
   // Le script des vérifications là (le plugin installé) : sa commande et les gestes, pas la procédure entière.
   const script = closingScript.path
-  if (isScriptPath(script)) return scriptProcedure(d, target, script, session, seq, isApp, !isApp && hasReport && isKeptForReport(run, target, seq, noted, send), hasReport, run.id, isReportByManager === true, relayDir)
+  if (isScriptPath(script)) return scriptProcedure(d, target, script, session, seq, app, !isApp && hasReport && isKeptForReport(run, target, seq, noted, send), hasReport, run.id, folder, isReportByManager === true, relayDir)
   // L'entrée de la session dans claude agents --json n'est retenue que si son cwd est le worktree vérifié.
   const entry = `son entrée dans claude agents --json (${session ? `id ${session}` : `son name commence par ${d.titles}`}), retenue seulement si son cwd est <worktree> ; une autre entrée dont le cwd est dans <worktree> (une autre session au travail dedans) arrête la fermeture`
   const idle = isApp
     ? `c’est une session de l’app Desktop : ListAgents doit la montrer (« Claude Desktop session », titre qui commence par ${d.titles}) au repos, pas busy ; absente de ListAgents, elle est déjà archivée (déjà fait)`
     : `${entry} ; elle doit porter "status": "idle" (le signe est status ; "state": "blocked" d’une session qui a fini ne compte pas) ; ListAgents en second, par son nom, ne doit pas la montrer busy ; relève son sessionId ; absente de claude agents --json mais montrée sans pid par claude agents --json --all, elle est déjà arrêtée (déjà fait) ; absente des deux, et sans ligne dans ListAgents dont le titre commence par ${d.titles}, elle est déjà retirée du CLI (déjà fait) ; une telle ligne (busy ou idle) est une session encore là : seule une session que ListAgents montre en « Claude Desktop session » est de l’app (sans son id, arrête la fermeture et demande-moi)`
-  const appGesture = `si l’app te donne l’outil archive_session, ${appArchive(d.title)} (stop_session n’interrompt qu’un tour, il ne l’archive pas) ; sinon, écris-moi en clair, sans attendre ma réponse pour continuer le reste de la mission (les autres groupes, pas les points 8 à 10 de cette fermeture, qui attendent « archivée ») : « Archive dans la liste des sessions de l’app Claude Desktop la session dont le titre commence par ${d.titles} ; ses N commits sont tous dans <branche de travail> (vérifié), rien n’est perdu même si l’app parle de changements ; dis-moi « archivée » et je retire son worktree. »`
-  const stop = isApp ? `c’est une session de l’app Desktop : ${appGesture}` : `claude stop ${id} ; une session de l’app (point 6) : ${appGesture}`
+  const handArchive = `écris-moi en clair, sans attendre ma réponse pour continuer le reste de la mission (les autres groupes, pas les points 8 à 10 de cette fermeture, qui attendent « archivée ») : « Archive dans la liste des sessions de l’app Claude Desktop ${titledSession(d.titles, folder)} ; ses N commits sont tous dans <branche de travail> (vérifié), rien n’est perdu même si l’app parle de changements ; dis-moi « archivée » et je retire son worktree. »`
+  const stop =
+    app !== null
+      ? `c’est une session de l’app Desktop : si l’app te donne l’outil archive_session, ${appArchive(d.title, folder, app)} (stop_session n’interrompt qu’un tour, il ne l’archive pas) ; sinon, ${handArchive}`
+      : `claude stop ${id}${session === undefined ? `, ${pickedId}` : ''} ; une session de l’app (point 6) : son id de l’app n’est pas noté, n’archive rien toi-même : ${handArchive}`
   // Invariant : la fermeture ne lance jamais `claude rm` sur une session dont le compte rendu n'est pas au relais.
   // Sans lui, les points 0 à 9 restent (fusion vérifiée, session arrêtée, worktree retiré) et la session est gardée ;
   // la fermeture suivante, son compte rendu arrivé, la retire du CLI malgré son worktree déjà retiré par celle-ci.

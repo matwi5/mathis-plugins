@@ -285,8 +285,8 @@ const shuffles = <T,>(list: readonly T[], count: number): T[][] => {
   })
 }
 
-// Délai relevé à 30 s (`timeoutMs`, comme `a-tout-moment.test.ts`) : la propriété rejoue tous les ordres d'un appel mêlé et dépassait les 5 s par défaut sous la charge de la suite complète (5,5 à 6,7 s au pre-commit du 12/12/2026), seule en 17 tests verts.
-test('Propriété : aucune question ouverte, réponse ni trace n’est perdue par la garde, et aucune question neuve ou changée ne garde la phrase d’une autre répondue, dans tous les ordres d’un appel mêlé', { timeoutMs: 30000 }, () => {
+// Délai relevé d'abord à 30 s (`timeoutMs`, comme `a-tout-moment.test.ts`) : la propriété rejoue tous les ordres d'un appel mêlé et dépassait les 5 s par défaut sous la charge de la suite complète (5,5 à 6,7 s au pre-commit du 12/12/2026), seule en 17 tests verts. Relevé ensuite à 90 s : sous une machine chargée par plusieurs suites en parallèle, elle a pris 41 s et dépassé les 30 s à deux pre-commit de suite (21/12/2026).
+test('Propriété : aucune question ouverte, réponse ni trace n’est perdue par la garde, et aucune question neuve ou changée ne garde la phrase d’une autre répondue, dans tous les ordres d’un appel mêlé', { timeoutMs: 90000 }, () => {
   const X = 'Combien de groupes lancer en même temps sur ce poste ?'
   // Avant l'appel : p (à retirer), u (à mettre à jour) et v (à mettre à jour puis retirer) ouvertes ; t répondue.
   const before0 = ask(

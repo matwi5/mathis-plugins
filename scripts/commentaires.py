@@ -1,9 +1,11 @@
-"""Les lignes de commentaire d'un module TypeScript, pour le pre-commit (`scripts/check.py`), qui saute la
-suite d'un plugin quand un commit ne change que des commentaires de `hooks/`.
+"""Les lignes de commentaire d'un module TypeScript, pour le pre-commit (`scripts/check.py`), qui ne lance
+d'un plugin que les tests qui épinglent un texte retiré quand un commit ne change que des commentaires de
+`hooks/`.
 
 Un petit lecteur de jetons : il ne sait pas tout de TypeScript, et dans le doute il ne conclut rien
-(`lex` rend None) : le pre-commit lance alors la suite entière. Un faux « commentaire » ferait sauter
-la suite pour un vrai changement de code ; un faux doute ne coûte que la suite."""
+(`lex` rend None) : le pre-commit lance alors les tests ciblés face à l'index (à une fusion, la suite
+entière). Un faux « commentaire » ferait sauter ces tests pour un vrai changement de code ; un faux doute
+ne coûte que ces tests."""
 
 import re
 # Après ces caractères (ou en tête de fichier), un « / » ouvre une expression régulière, pas une division.

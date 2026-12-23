@@ -1,6 +1,6 @@
 // Consigne du bouton « Réécrire » : le skill prompt-architect adapté au mod (pas d'entretien ni
 // de fichier, la réponse est le prompt seul, rien d'inventé de ce que l'agent peut trouver).
-// Évaluée sur 7 brouillons réels contre Sonnet et Haiku, avant la 0.23.0 : voir le CHANGELOG (0.17.0). Depuis la
+// Évaluée sur 7 brouillons réels avec Opus, Sonnet et Haiku, avant la 0.23.0 : voir le CHANGELOG (0.17.0). Depuis la
 // 0.23.0, elle n'ajoute plus ce que la session fixe déjà (arrêts, compte rendu, suivi, délégation,
 // contrôles), que portent la consigne de Claude Code et les CLAUDE.md : voir le CHANGELOG.
 

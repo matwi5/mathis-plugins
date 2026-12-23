@@ -23,6 +23,7 @@ const EXCEPTIONS = {
   reportKey: "identifiant d'un compte rendu à l'intérieur du relais, ni clé de `$.store` ni fichier : il part avec le relais",
   phaseKey: "identifiant d'une phase, calculé en mémoire, jamais gardé",
   closingKey: "identifiant d'un bloc de fermeture déjà donné, dans la mémoire du mod (`seenClosings`), jamais gardé : vidé à la compaction, à /clear et au démarrage",
+  sendKey: "clé du texte d'une fiche de lancement dans l'état de la session (`launchCards`, `$.state` sans `lasts`), jamais dans `$.store` ni sur le disque : perdue avec la session, un texte par groupe",
   dayLiftKey: "marque d'un second réveil de jour, dans la mémoire du mod (`dayLifted`, `dayWakesDue`), jamais gardée : perdue avec le processus, et elle tombe quand la mission réveillée est de nouveau retenue",
   missionDecisionsPath: 'le `DECISIONS.md` du projet, écrit par la personne dans son dépôt : le mod ne l’efface jamais',
   nightResultPath: 'résultats des gestes de nuit d’une mission, à côté du fichier de coordination : une copie de ce que le journal de la nuit garde, bornée à 200, que le moteur ne sait pas effacer (pas de suppression de fichier) ; rien ne la lit pour une mission effacée',

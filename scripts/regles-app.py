@@ -4,7 +4,13 @@
 
 Lit `app.asar` de l'app installée (sur le Mac, /Applications/Claude.app/Contents/Resources/app.asar
 seul ; ailleurs, le chemin se donne par --asar) et imprime la version de l'app, puis, pour
-`start_session`, `archive_session` et `set_session_title`, leur description et leurs messages de refus.
+`start_session`, `archive_session`, `set_session_title`, `list_sessions`, `get_session` et `session_info`
+(TOOLS), leur description, leurs paramètres et leurs messages de refus. Les paramètres se lisent dans le
+schéma `inputSchema` de la déclaration, un nom affecté à `{type:"object",properties:{…}}` dans le même
+fichier, ou ce nom passé à une enveloppe (`Bl(Vl)`) dont le corps ajoute des propriétés sous condition
+(`{...e,properties:{...e.properties,session:zl}}`), dites ainsi ; une autre forme sort « introuvables », une
+clé calculée ou un étalement non lus, un nom affecté à plusieurs objets ou une enveloppe illisible sont
+dits. Un outil sans phrase repère de refus (REFUSAL_MARKERS) sort « aucune phrase de refus relevée ».
 Sans --garder, lecture seule. À relancer après une mise à jour de l'app : docs/regles-app-desktop.md
 relie chaque règle au texte de flow-board qui en dépend.
 
@@ -49,11 +55,14 @@ from pathlib import Path
 # description d'`archive_session`) : le script y échouait à l'impression.
 try:
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
 except Exception:
     pass
 
 DEFAULT_ASAR = Path("/Applications/Claude.app/Contents/Resources/app.asar")
-TOOLS = ("start_session", "archive_session", "set_session_title")
+# `session_info`, nommé par la piste d'origine, n'est pas un outil dans l'app 19.39161.4 mais le nom d'un serveur
+# MCP (`mcp__session_info__…`) : il sort « introuvable » ; l'outil qui lit une session est `get_session`.
+TOOLS = ("start_session", "archive_session", "set_session_title", "list_sessions", "get_session", "session_info")
 # La seule forme de version qui entre dans un nom de fichier de `--garder` : 2 à 4 nombres ASCII séparés
 # par des points (ni `\d`, qui prend les chiffres Unicode, ni `$`, qui laisse passer un saut de ligne final).
 VERSION = re.compile(r"[0-9]{1,10}(?:\.[0-9]{1,10}){1,3}")
@@ -187,25 +196,144 @@ def assigned_literal(text, name):
     return None
 
 
+# Ce qui suit `inputSchema:` dans une déclaration d'outil : un nom (`bl`), ou un appel à un nom sur un seul
+# nom (`Bl(Vl)`, une enveloppe qui peut ajouter des paramètres) ; une autre forme n'est pas lue.
+SCHEMA = rf"(?:(?P<wrap>{IDENT})\((?P<inner>{IDENT})\)|(?P<plain>{IDENT}))(?=[,}}])"
+
+
 def description(text, tool):
     """Les morceaux de la description d'un outil dans un fichier, [(texte, sous condition)] : le texte
     des variables et des littéraux que somme son champ `description`, chacun marqué s'il est la branche
     d'une condition (`e?qf:""` : `qf`, sous condition ; `e`, la condition, laissée de côté) ; None si
     le fichier ne déclare pas cet outil, ou si aucun morceau de sa description ne s'y lit."""
+    return declared(text, tool)[0]
+
+
+def declared(text, tool):
+    """(morceaux de la description, paramètres) d'un outil déclaré dans `text` à côté de son alias ;
+    (None, None) sans lui."""
     for alias in re.finditer(rf"(?<![\w$.])({IDENT})=\"{tool}\"", text):
         m = re.search(rf"\{{name:{re.escape(alias.group(1))},description:(.*?),inputSchema:", text)
         parts = described(m.group(1), text) if m else None
         if parts:
-            return parts
-    return None
+            return parts, parameters(text, m.end())
+    return None, None
+
+
+def object_end(text, i):
+    """La position qui suit le `}` fermant de l'objet littéral ouvert en `i` (`text[i]` vaut `{`), ses
+    littéraux de chaîne sautés ; None sans elle (à 200 000 signes au plus)."""
+    return expression_end(text, i + 1, min(len(text), i + 200_000))
+
+
+def parameters(text, at):
+    """Les paramètres d'un outil, lus d'après ce qui suit `inputSchema:` à la position `at` de `text` :
+    {"properties": [(nom, type, requis, description)], "wrapper": nom de l'enveloppe ou None, "added":
+    [(nom, type, description)] que l'enveloppe ajoute (sous condition), "wrapper_read": vrai si son corps
+    s'est lu, "unread": vrai si une clé calculée ou un étalement n'a pas été lu, "ambiguous": vrai si le nom
+    du schéma est affecté à plusieurs objets différents (le premier lu est rendu)} ; None quand le schéma
+    n'a pas une forme lue (`SCHEMA`), que son nom n'est affecté à aucun objet `{type:"object",properties:{…}}`
+    dans `text`, ou qu'aucune propriété ne s'y lit. Une description qui n'est pas un littéral vaut None."""
+    m = re.match(SCHEMA, text[at:at + 200])
+    if not m:
+        return None
+    found = schema_objects(text, m.group("inner") or m.group("plain"))
+    if not found:
+        return None
+    props, unread = found[0]
+    wrapper, added, wrapper_read = m.group("wrap"), [], False
+    if wrapper:
+        # L'enveloppe de l'app 19.39161.4 : `function Bl(e){return Xc()?{...e,properties:{...e.properties,
+        # session:zl}}:e}`, la propriété ajoutée sous condition résolue par `zl={type:"string",…}`.
+        body = re.search(rf"function {re.escape(wrapper)}\(({IDENT})\)\{{return[^{{}}]*?\{{\.\.\.\1,properties:"
+                         rf"\{{\.\.\.\1\.properties,((?:{IDENT}:{IDENT},?)+)\}}\}}", text)
+        if body:
+            wrapper_read = True
+            for key, value in re.findall(rf"({IDENT}):({IDENT})", body.group(2)):
+                kind, desc = property_of(text, value)
+                added.append((key, kind, desc))
+    return {"properties": props, "wrapper": wrapper, "added": added, "wrapper_read": wrapper_read,
+            "unread": unread, "ambiguous": len({tuple(p) for p, _ in found}) > 1}
+
+
+def property_of(text, name):
+    """(type, description) de l'objet `{type:"…",description:…}` affecté à `name` dans `text` ; (None, None)
+    sans lui."""
+    for assigned in re.finditer(rf"(?<![\w$.]){re.escape(name)}=(?=\{{type:\")", text):
+        end = object_end(text, assigned.end())
+        if end is not None:
+            return property_fields(text[assigned.end():end])
+    return None, None
+
+
+def property_fields(body):
+    """(type, description) d'un objet de propriété `{type:"…",description:"…",…}` ; une description qui
+    n'est pas un littéral vaut None."""
+    kind = re.match(r"\{type:\"(\w+)\"", body)
+    desc = re.search(r"(?<![\w$])description:(?=[" + QUOTES + "])", body)
+    text = None
+    if desc:
+        end = literal_end(body, desc.end())
+        text = unescape(body[desc.end() + 1:end - 1]) if end else None
+    return (kind.group(1) if kind else None), text
+
+
+def schema_objects(text, name):
+    """Pour chaque affectation `<name>={type:"object",properties:{…}…}` de `text` dont une propriété se lit :
+    ([(nom, type, requis, description)], vrai si une clé calculée ou un étalement n'a pas été lu)."""
+    found = []
+    for assigned in re.finditer(rf"(?<![\w$.]){re.escape(name)}=(?=\{{type:\"object\",properties:\{{)", text):
+        start = text.index("properties:{", assigned.end()) + len("properties:")
+        end, whole_end = object_end(text, start), object_end(text, assigned.end())
+        if end is None or whole_end is None:
+            continue
+        req = re.match(r"\s*,\s*required:\[([^\]]*)\]", text[end:whole_end])
+        required = re.findall(r"\"([^\"]*)\"", req.group(1)) if req else []
+        props, unread, i = [], False, start + 1
+        while i < end - 1:
+            c = text[i]
+            if c in ", \n":
+                i += 1
+                continue
+            key = re.match(rf"({IDENT}|\"[^\"]*\"):\{{", text[i:])
+            if key:
+                body_start = i + key.end() - 1
+                body_end = object_end(text, body_start)
+                if body_end is None:
+                    break
+                prop = key.group(1).strip('"')
+                kind, desc = property_fields(text[body_start:body_end])
+                props.append((prop, kind, prop in required, desc))
+                i = body_end
+                continue
+            # Une clé calculée (`[ul]:{…}`) ou un étalement (`...B`) : sauté jusqu'à la virgule suivante de ce
+            # niveau, et dit.
+            unread = True
+            if c == "[":
+                close = text.find("]:", i)
+                if close == -1 or close > end:
+                    break
+                i = close + 2
+                if text[i] == "{":
+                    nxt = object_end(text, i)
+                    if nxt is None:
+                        break
+                    i = nxt
+                continue
+            while i < end - 1 and text[i] != ",":
+                i += 1
+        if props:
+            found.append((props, unread))
+    return found
 
 
 def exported_description(scripts, tool):
     """La description d'un outil déclaré dans un autre fichier que son alias (forme de l'app 4.23118.0) :
     le fichier de l'alias l'exporte (`Object.defineProperty(exports,"y_",{…return aga}})`), un autre le
     requiert (`t=require("./<fichier de l'alias>")`) et déclare l'outil par ce nom (`{name:t.y_,
-    description:…,inputSchema:`), sa description lue dans ce second fichier ; None sans cette forme.
-    `scripts` : [(chemin interne, texte)]."""
+    description:…,inputSchema:`), sa description lue dans ce second fichier : (morceaux, paramètres lus
+    par `parameters` dans ce second fichier), ou (None, None) sans cette forme. `scripts` : [(chemin
+    interne, texte)]."""
     for path, text in scripts:
         module = re.escape(path.rsplit("/", 1)[-1])
         for alias in re.finditer(rf"(?<![\w$.])({IDENT})=\"{tool}\"", text):
@@ -218,8 +346,8 @@ def exported_description(scripts, tool):
                         m = re.search(rf"\{{name:{re.escape(bound.group(1))}\.{re.escape(exported.group(1))},description:(.*?),inputSchema:", other)
                         parts = described(m.group(1), other) if m else None
                         if parts:
-                            return parts
-    return None
+                            return parts, parameters(other, m.end())
+    return None, None
 
 
 def described(expr, text):
@@ -263,11 +391,13 @@ def app_rules(files):
     for tool in TOOLS:
         # D'abord l'outil déclaré à côté de son alias (jusqu'à l'app 4.4212.0), puis par le nom exporté
         # de l'alias dans un autre fichier (app 4.23118.0).
-        parts = next((p for text in scripts for p in [description(text, tool)] if p is not None), None)
+        parts, params = next((found for text in scripts for found in [declared(text, tool)] if found[0] is not None),
+                             (None, None))
         if parts is None:
-            parts = exported_description(named, tool)
+            parts, params = exported_description(named, tool)
         refusals, missing = [], []
-        for marker in REFUSAL_MARKERS[tool]:
+        # Un outil sans phrase repère (`list_sessions`, `get_session`, `session_info`) n'a aucun refus cherché.
+        for marker in REFUSAL_MARKERS.get(tool, ()):
             found = []
             for text in scripts:
                 at = text.find(marker)
@@ -281,7 +411,8 @@ def app_rules(files):
                 missing.append(marker)
         tools[tool] = {"description": None if parts is None else [text for text, _ in parts],
                        "conditional": None if parts is None else [flag for _, flag in parts],
-                       "refusals": refusals, "missing": missing}
+                       "parameters": params, "refusals": refusals, "missing": missing,
+                       "markers": bool(REFUSAL_MARKERS.get(tool))}
     return {"version": version, "tools": tools}
 
 
@@ -305,7 +436,29 @@ def report(rules, asar):
                 if conditional:
                     out.append("  (suite, ajoutée sous condition :)")
                 out.append(wrapped(part.strip("\n"), "  "))
+        out.append("Paramètres :")
+        params = rule["parameters"]
+        if params is None:
+            out.append("  introuvables (schéma d'une autre forme, ou outil introuvable : relire app.asar)")
+        else:
+            if params["ambiguous"]:
+                out.append("  (nom du schéma affecté à plusieurs objets : le premier est lu, relire app.asar)")
+            rows = [(name, kind, "requis" if required else None, text)
+                    for name, kind, required, text in params["properties"]]
+            rows += [(name, kind, f"ajouté sous condition par {params['wrapper']}", text)
+                     for name, kind, text in params["added"]]
+            for name, kind, note, text in rows:
+                head = ", ".join(x for x in (kind, note) if x)
+                line = f"- {name}" + (f" ({head})" if head else "") + f" : {text or '(description non lue)'}"
+                out.append(wrapped(line, "    ").replace("    ", "  ", 1))
+            if params["wrapper"] and not params["wrapper_read"]:
+                out.append(f"  (enveloppé par {params['wrapper']}, dont le corps ne se lit pas : des paramètres "
+                           "peuvent s'y ajouter, relire app.asar)")
+            if params["unread"]:
+                out.append("  (une clé calculée ou étalement non lus : relire app.asar)")
         out.append("Refus :")
+        if not rule["markers"]:
+            out.append("  aucune phrase de refus relevée")
         out += [wrapped(r, "    ").replace("    ", "  - ", 1) for r in rule["refusals"]]
         out += [f"  repère « {m} » introuvable : la règle a peut-être changé, relire app.asar" for m in rule["missing"]]
     return "\n".join(out)

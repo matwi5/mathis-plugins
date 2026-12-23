@@ -20,7 +20,7 @@ export const PANE = {
 
 export const isBoardFile = (path: string): boolean => path.includes('/flow-board/parcours/')
 /** Le fichier de coordination, quel que soit son nom (le nom de ce projet sur ce poste), hors copies mises de côté. */
-export const isCoordFile = (path: string): boolean => path.includes('/flow-board/coordination/') && path.endsWith('.json') && !path.includes('feuille-de-route') && !path.includes('.illisible-') && !path.includes('.nuit') && !path.includes('.numeros') && !path.includes('.cartes') && !path.includes('.mode-par-defaut')
+export const isCoordFile = (path: string): boolean => path.includes('/flow-board/coordination/') && path.endsWith('.json') && !path.includes('feuille-de-route') && !path.includes('.illisible-') && !path.includes('.nuit') && !path.includes('.numeros') && !path.includes('.cartes') && !path.includes('.mode-par-defaut') && !path.includes('.livraison-sans-distant')
 export const isCoordKey = (key: string): boolean => key.startsWith('coo-coordination:') && !key.includes(':illisible:')
 
 /**
@@ -52,12 +52,14 @@ export const world = (on: any) => {
   /** Joué à chaque relecture du fichier de coordination (pour une écriture croisée d'une autre discussion à ce moment-là). */
   /** `holdNight` : l'écriture de l'enregistrement de la surveillance de nuit attend cette promesse (une écriture du moteur qui tarde). */
   /** `refuseRead` : une lecture qui lève pour cette clé du magasin (une clé illisible, comme `delegate:<session>`) ou pour ce chemin de fichier (`fs.read`). */
+  /** `slowRead` : une lecture de cette clé ou de ce fichier attend cette promesse avant de répondre (undefined : aucune attente). */
   /** `refuseCommand` : le moteur refuse cette commande lancée par le mod (`$.command.run`), comme une limite de l'hôte. */
   /** `refusePrompt` : la lecture de la saisie (`prompt.read`) lève tant qu'il rend vrai. */
   /** `list` : les noms qu'un dossier liste, à la place de ceux du monde (undefined : ceux du monde) ; `mtime` : la date d'un de ces fichiers (1 sans elle). */
   /** `refuseWrite` : une écriture de fichier qui lève pour ce chemin (une table des numéros qui ne s'écrit pas). */
   /** `refuseKeys` : la lecture de la liste des clés du magasin (`store.keys`) lève tant qu'il rend vrai, comme `refuseRead` pour une clé (des lancements gardés qui ne se relisent pas). */
-  const probe: { onCoordRead?: () => void; onBoardRead?: () => void; onBoardWrite?: (text: string) => void; refuseBoard?: (text: string) => boolean; refuseStore?: (key: string) => boolean; refuseRead?: (key: string) => boolean; refuseKeys?: () => boolean; refuseWrite?: (path: string) => boolean; list?: (dir: string) => string[] | undefined; mtime?: (dir: string, name: string) => number | undefined; refusePrompt?: () => boolean; holdNight?: Promise<void>; refuseCommand?: (command: string) => boolean } = {}
+  /** `slowStore` : une écriture de cette clé du magasin attend cette promesse avant de se faire (undefined : aucune attente). */
+  const probe: { slowStore?: (key: string) => Promise<void> | undefined; onCoordRead?: () => void; onBoardRead?: () => void; onBoardWrite?: (text: string) => void; refuseBoard?: (text: string) => boolean; refuseStore?: (key: string) => boolean; refuseRead?: (key: string) => boolean; slowRead?: (place: string) => Promise<void> | undefined; refuseKeys?: () => boolean; refuseWrite?: (path: string) => boolean; list?: (dir: string) => string[] | undefined; mtime?: (dir: string, name: string) => number | undefined; refusePrompt?: () => boolean; refuseToast?: (text: string) => boolean; holdNight?: Promise<void>; refuseCommand?: (command: string) => boolean } = {}
   on('session.end', () => ({ sessionId: ids.now }))
   on('classic.SessionStart', () => ({}))
   on('prompt.submit', (_$: unknown, e: { text: string; context?: readonly string[] }) => {
@@ -66,6 +68,7 @@ export const world = (on: any) => {
     return { text: e.text, context: e.context }
   })
   on('ui.toast', (_$: unknown, e: { text: string }) => {
+    if (probe.refuseToast?.(e.text)) throw new Error('EIO')
     toasts.push(e.text)
     return { value: undefined }
   })
@@ -103,6 +106,8 @@ export const world = (on: any) => {
     if (e.key === KEY) probe.onBoardRead?.()
     if (e.key === KEY && disk.unreadable) throw new Error('EIO')
     if (probe.refuseRead?.(e.key)) throw new Error('EIO')
+    const late = probe.slowRead?.(e.key)
+    if (late) return late.then(() => ({ value: mem[e.key] })) as any
     return { value: mem[e.key] }
   })
   on('store.set', (_$: unknown, e: { key: string; value: unknown }) => {
@@ -124,6 +129,14 @@ export const world = (on: any) => {
     } else if (e.key === KEY && (disk.unwritable || probe.refuseBoard?.(JSON.stringify(e.value)))) throw new Error('EROFS')
     else if (probe.refuseStore?.(e.key)) throw new Error('EROFS')
     else {
+      const late = probe.slowStore?.(e.key)
+      if (late) {
+        const value = JSON.parse(JSON.stringify(e.value))
+        return late.then(() => {
+          mem[e.key] = value
+          return { value: undefined }
+        }) as any
+      }
       mem[e.key] = JSON.parse(JSON.stringify(e.value))
       if (e.key === KEY) probe.onBoardWrite?.(JSON.stringify(e.value))
     }
@@ -164,6 +177,8 @@ export const world = (on: any) => {
     // Un fichier posé par la fin de son chemin (« travail/… », « flow-board/rapports/… ») : le premier dont le chemin finit ainsi.
     const key = e.path in files ? e.path : Object.keys(files).find(k => !k.startsWith('/') && e.path.endsWith(`/${k}`))
     if (key === undefined) throw new Error(`ENOENT ${e.path}`)
+    const late = probe.slowRead?.(e.path)
+    if (late) return late.then(() => ({ value: files[key] })) as any
     return { value: files[key] } as any
   })
   on('fs.write', (_$: unknown, e: { path: string; text: string }) => {
@@ -223,13 +238,38 @@ export const start = ($: any) => $.session.start({ cwd: '', surface: null, isInt
 export { settle }
 /** Le board enregistré : dans le fichier commun s'il sert, sinon dans `$.store`. */
 export const stored = (w: World): Board => (w.disk.isUsed && w.disk.board !== undefined ? JSON.parse(w.disk.board) : w.mem[KEY]) as Board
-/** Ce qu'une autre discussion écrit dans le fichier des missions. */
-export const writeBoard = (w: World, change: (b: Board) => Board) => {
-  const base = stored(w) ?? { ...emptyBoard('', 'projet'), deleted: [] }
-  const next = change(base)
+/**
+ * Le JSON d'une valeur, clés triées : deux valeurs égales valeur pour valeur ont le même, quel que soit l'ordre de leurs clés.
+ * L'égalité est celle de ce qui s'écrit au fichier commun : une clé posée à `undefined` y vaut une clé absente, même
+ * en mode `$.store`, où le tableau se garde en objet.
+ */
+const canonical = (value: unknown): string => JSON.stringify(value, (_key, v) =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
+const startingBoard = (w: World): Board => stored(w) ?? { ...emptyBoard('', 'projet'), deleted: [] }
+const putBoard = (w: World, next: Board) => {
   w.mem[KEY] = next
   w.disk.board = JSON.stringify(next)
 }
+/**
+ * Ce qu'une autre discussion écrit dans le fichier des missions. Lève quand le changement ne change rien,
+ * valeur pour valeur de ce qui s'écrit (un `runs.map` sur un id absent, le plus souvent faute d'un `settle`
+ * avant lui) : sinon le test échouait plus loin, sans raison visible. Une amorce sans changement passe par `seedBoard`.
+ */
+export const writeBoard = (w: World, change: (b: Board) => Board) => {
+  const base = startingBoard(w)
+  const before = canonical(base)
+  const next = change(base)
+  if (canonical(next) === before) {
+    throw new Error(
+      'writeBoard : le changement ne change rien au fichier des missions. Cause probable : la mission visée '
+        + "n'est pas encore écrite par le mod (il manque un `settle` avant cet appel), ou l'id visé n'existe pas. "
+        + 'Pour poser le tableau de départ sans le changer (une amorce), employer `seedBoard(w)`.',
+    )
+  }
+  putBoard(w, next)
+}
+/** Pose le tableau de départ tel quel (celui qui est enregistré, sinon un tableau vide) : la seule écriture sans changement. */
+export const seedBoard = (w: World) => putBoard(w, startingBoard(w))
 export const seatOf = (by: string, at: number): CooSeat => ({ by, at, seenAt: at })
 export const missionOfB = (now: number, status: Run['status'] = 'active'): Run => ({ ...newRun('implement', now, 'Mission de B'), status, ...(status === 'active' ? { owner: 'session-B' } : {}) })
 export const entries = (w: World): any[] => (w.coord.text === undefined ? [] : JSON.parse(w.coord.text).entries)

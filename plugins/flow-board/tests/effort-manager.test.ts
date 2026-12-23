@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { playStep, stepUsage, stoppedStep } from './flux-turn-step.ts'
 
-import { COO_EFFORT, codeModuleOf, effortSent, groupEffortLevel, leadEffort, leadEffortPill, managerWorkEffort } from '../hooks/effort.ts'
+import { DEFAULT_ROLES, codeModuleOf, cooSetting, effortSent, leadEffort, leadEffortPill, managerWorkEffort } from '../hooks/effort.ts'
 import { memoryDisk } from './disque-memoire.ts'
 import { newRun } from '../hooks/model.ts'
 import type { Run, Ticket } from '../types'
@@ -12,14 +12,10 @@ import { settle } from './horloge.ts'
 // fonction ; rien hors de ce travail.
 
 const NOW = 300_000_000
+/** La règle du siège du COO, au défaut de son rôle. */
+const COO_EFFORT = cooSetting(DEFAULT_ROLES).rule
 const ticket = (id: string, over: Partial<Ticket> = {}): Ticket => ({ id, name: `T${id}`, status: 'todo', sensitive: false, files: ['plugins/flow-board/hooks/model.ts'], ...over })
 const lot = (entry: string, tickets: Ticket[], groups: Run['groups'] = []): Run => ({ ...newRun(entry, NOW, 'Lot'), status: 'active', tickets, groups }) as Run
-
-test('la règle d’un worker de groupe au lancement : medium par défaut, high pour des choix de conception ou plusieurs modules de code', () => {
-  expect(groupEffortLevel({ hasDesignChoices: false, isMultiModule: false })).toBe('medium')
-  expect(groupEffortLevel({ hasDesignChoices: true, isMultiModule: false })).toBe('high')
-  expect(groupEffortLevel({ hasDesignChoices: false, isMultiModule: true })).toBe('high')
-})
 
 test('« plusieurs modules de code » : la documentation et travail/ ne comptent pas, un module est un dossier de premier niveau ou un paquet, la racine en est un', () => {
   const files = (...paths: string[]) => managerWorkEffort(lot('implement', [ticket('1', { files: paths })]))?.level
@@ -70,7 +66,7 @@ test('hors du travail d’un worker, rien : une mission à groupes, une phase de
 const TOOL = 'mcp__flow-board__flow'
 const BAND = {
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 160, scroll: { offset: 0, bodyRows: 12 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 160, scroll: { offset: 0, bodyRows: 12 }, view: {} },
 } as const
 
 /**
@@ -208,16 +204,16 @@ test('la discussion qui tient le siège du COO : medium à chaque requête, high
   for (const texts of await bandTexts($)) expect(texts).toContain('effort : medium, règle du COO')
 })
 
-test('le manager d’une mission à groupes : Fable 5.2 medium pendant le découpage, Opus en medium de sa fin au compte rendu (xhigh et max laissés), high au compte rendu', { timeoutMs: 20000 }, async ($, on) => {
+test('le manager d’une mission à groupes : high au moins pendant le découpage, medium de sa fin au compte rendu (xhigh et max laissés), high au compte rendu', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
   const w = world(on, { sessionModel: 'claude-opus-5-5' })
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:to-tickets', text: 'x' })
   await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
-  for (const texts of await bandTexts($)) expect(texts).toContain('modèle : Fable 5.2 medium, cadrage')
-  // Un effort de la discussion à high : le cadrage part quand même en medium, sur Fable.
+  for (const texts of await bandTexts($)) expect(texts).toContain('effort : high, cadrage')
   await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
-  for (const texts of await bandTexts($)) expect(texts).toContain('modèle : Fable 5.2 medium, cadrage')
+  // La discussion y est déjà : rien d'imposé, rien au bandeau.
+  for (const texts of await bandTexts($)) expect(texts.some(t => /^(effort|modèle)/.test(t))).toBe(false)
   await $.tool.call({
     tool: TOOL,
     tickets: [ticket('1'), ticket('2', { files: ['plugins/stats-board/hooks/register.tsx'] })],
@@ -237,56 +233,58 @@ test('le manager d’une mission à groupes : Fable 5.2 medium pendant le décou
   await $.skill.prompt({ skill: 'flow-board:compte-rendu', text: 'x' })
   await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
   for (const texts of await bandTexts($)) expect(texts).toContain('effort : high, compte rendu')
-  expect(w.sent.map(s => s.effort)).toEqual(['medium', 'medium', 'xhigh', 'max', 'medium', 'medium', 'medium', 'high', 'high'])
-  // Fable pendant le découpage seulement ; le spécialiste garde son modèle.
-  expect(w.models).toEqual(['fable', 'fable', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5'])
+  expect(w.sent.map(s => s.effort)).toEqual(['high', 'high', 'xhigh', 'max', 'medium', 'medium', 'medium', 'high', 'high'])
+  // La session est déjà de la famille du modèle de chaque rôle : aucune requête ne se réécrit.
+  expect(w.models).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5'])
 })
 
-// ─── Le cadrage sur Fable 5.2 medium ──────────────────────────────────────────
+// ─── Le cadrage, au réglage de son rôle ──────────────────────────────────────────
 
-test('le cadrage (grilling, spec, découpage) part sur Fable 5.2 en medium exact, xhigh compris ; un spécialiste n’est jamais réécrit', { timeoutMs: 20000 }, async ($, on) => {
+test('le cadrage (grilling, spec, découpage) part sur le modèle de son rôle, à son effort au moins ; un spécialiste n’est jamais réécrit', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
-  const w = world(on, { sessionModel: 'claude-opus-5-5' })
+  const w = world(on, { sessionModel: 'claude-sonnet-5-5' })
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'xhigh' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'high', agentId: 'a1' })
+  await playStep($, { model: 'claude-sonnet-5-5', effort: 'xhigh' })
+  await playStep($, { model: 'claude-sonnet-5-5', effort: 'medium', agentId: 'a1' })
   await $.skill.prompt({ skill: 'mattpocock-skills:to-spec', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'max' })
+  await playStep($, { model: 'claude-sonnet-5-5', effort: 'max' })
   await $.skill.prompt({ skill: 'mattpocock-skills:to-tickets', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'low' })
-  expect(w.models).toEqual(['fable', 'claude-opus-5-5', 'fable', 'fable'])
-  expect(w.sent).toEqual([{ agentId: undefined, effort: 'medium' }, { agentId: 'a1', effort: 'high' }, { agentId: undefined, effort: 'medium' }, { agentId: undefined, effort: 'medium' }])
+  await playStep($, { model: 'claude-sonnet-5-5', effort: 'low' })
+  expect(w.models).toEqual(['opus', 'claude-sonnet-5-5', 'opus', 'opus'])
+  expect(w.sent).toEqual([{ agentId: undefined, effort: 'xhigh' }, { agentId: 'a1', effort: 'medium' }, { agentId: undefined, effort: 'max' }, { agentId: undefined, effort: 'high' }])
 })
 
-test('une requête que le moteur a repliée sur un autre modèle part telle quelle, à l’effort d’Opus en cadrage (high au moins)', { timeoutMs: 20000 }, async ($, on) => {
+test('une requête que le moteur a repliée sur un autre modèle part telle quelle, à l’effort de son rôle (high au moins)', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
   const w = world(on, { sessionModel: 'claude-opus-5-5' })
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-4-8', effort: 'medium' })
-  expect(w.models).toEqual(['claude-opus-4-8'])
+  await playStep($, { model: 'claude-sonnet-4-8', effort: 'medium' })
+  expect(w.models).toEqual(['claude-sonnet-4-8'])
   expect(w.sent.map(s => s.effort)).toEqual(['high'])
 })
 
-test('un /model tapé arrête la réécriture du modèle jusqu’à la fin de la session ; l’effort reste réglé comme sans Fable', { timeoutMs: 20000 }, async ($, on) => {
+test('un /model tapé arrête la réécriture du modèle jusqu’à la fin de la session ; l’effort reste celui du rôle', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
-  const w = world(on, { sessionModel: 'claude-opus-5-5' })
+  const w = world(on, { sessionModel: 'claude-sonnet-5-5' })
   on('classic.PostModelSwitch', () => ({}))
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
+  await playStep($, { model: 'claude-sonnet-5-5', effort: 'medium' })
+  for (const texts of await bandTexts($)) expect(texts).toContain('modèle : Opus high, cadrage')
+  const switched = (to_model: string, source: string) => ($ as any).classic.PostModelSwitch({ session_id: 'session-M', transcript_path: '/t', cwd: '', hook_event_name: 'PostModelSwitch', from_model: 'claude-sonnet-5-5', to_model, requested_model: null, source, context_tokens: 0 })
   // Un changement automatique (repli du moteur) n'est pas un choix de la personne : la réécriture continue.
-  await ($ as any).classic.PostModelSwitch({ session_id: 'session-M', transcript_path: '/t', cwd: '', hook_event_name: 'PostModelSwitch', from_model: 'claude-opus-5-5', to_model: 'claude-opus-4-8', requested_model: null, source: 'auto', context_tokens: 0 })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
-  await ($ as any).classic.PostModelSwitch({ session_id: 'session-M', transcript_path: '/t', cwd: '', hook_event_name: 'PostModelSwitch', from_model: 'claude-opus-5-5', to_model: 'claude-opus-5-5', requested_model: 'opus', source: 'command', context_tokens: 0 })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
+  await switched('claude-sonnet-4-8', 'auto')
+  await playStep($, { model: 'claude-sonnet-5-5', effort: 'medium' })
+  await switched('claude-sonnet-5-5', 'command')
+  await playStep($, { model: 'claude-sonnet-5-5', effort: 'medium' })
   for (const texts of await bandTexts($)) expect(texts).toContain('effort : high, cadrage')
-  expect(w.models).toEqual(['fable', 'fable', 'claude-opus-5-5'])
-  expect(w.sent.map(s => s.effort)).toEqual(['medium', 'medium', 'high'])
+  expect(w.models).toEqual(['opus', 'opus', 'claude-sonnet-5-5'])
+  expect(w.sent.map(s => s.effort)).toEqual(['high', 'high', 'high'])
 })
 
-test('la discussion du COO ne reçoit jamais de modèle ; une discussion sans mission non plus', { timeoutMs: 20000 }, async ($, on) => {
+test('la discussion du COO déjà sur le modèle de son rôle le garde ; une discussion sans mission aussi', { timeoutMs: 20000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   memoryDisk(on)
   const w = world(on, { sessionModel: 'claude-opus-5-5' })
@@ -301,39 +299,36 @@ test('la discussion du COO ne reçoit jamais de modèle ; une discussion sans mi
   expect(w.models).toEqual(['claude-opus-5-5', 'claude-opus-5-5'])
 })
 
-test('la fenêtre du cadrage : une phase de cadrage faite garde Fable tant que la suivante n’a pas commencé ; le découpage fini et le suivi des groupes, non ; un détour garde le modèle de la phase du curseur', () => {
-  const fable = { level: 'medium', rule: 'framing', how: 'exact', model: 'fable' }
+test('la fenêtre du cadrage : une phase de cadrage faite garde le rôle du cadrage tant que la suivante n’a pas commencé ; le découpage fini et le suivi des groupes, non ; un détour garde le rôle de la phase du curseur', () => {
+  const framing = { level: 'high', rule: 'framing', how: 'floor' }
+  // L'auto qui envoie d'ici ne compte que dans la fenêtre : c'est elle qui la montre.
+  const auto = { level: 'xhigh', rule: 'framingAuto', how: 'floor' }
   const grilled = lot('grill-with-docs', [])
   grilled.phases[grilled.cursor]!.status = 'done'
-  expect(leadEffort(grilled, true)).toEqual(fable)
-  // Sans Fable permis (un /model tapé, Fable éteint, une requête repliée) : la règle d'avant.
-  expect(leadEffort(grilled, false)).toEqual({ level: 'high', rule: 'framing', how: 'floor' })
-  expect(leadEffort(grilled)).toEqual({ level: 'high', rule: 'framing', how: 'floor' })
-  // Un détour de cadrage pendant une phase de cadrage : toujours Fable medium.
+  expect(leadEffort(grilled)).toEqual(framing)
+  expect(leadEffort(grilled, { isAutoHere: true })).toEqual(auto)
+  // Un détour de cadrage pendant une phase de cadrage : la même règle.
   const spec = lot('to-spec', [])
   spec.phases[spec.cursor]!.detours = [{ skill: 'grilling', status: 'active', steps: [] } as any]
-  expect(leadEffort(spec, true)).toEqual(fable)
-  // Le découpage fini, sans groupes (un lot) : retour sur Opus, l'effort d'avant.
+  expect(leadEffort(spec, { isAutoHere: true })).toEqual(auto)
+  // Le découpage fini, sans groupes (un lot) : hors de la fenêtre.
   const cut = lot('to-tickets', [ticket('1')])
   cut.phases[cut.cursor]!.status = 'done'
   cut.phases[cut.cursor]!.finishedAt = NOW
-  expect(leadEffort(cut, true)?.model).toBeUndefined()
-  // Une mission à groupes en suivi : un détour de cadrage reste sur Opus, high au moins.
+  expect(leadEffort(cut, { isAutoHere: true })).toEqual(framing)
+  // Une mission à groupes en suivi : un détour de cadrage suit le cadrage en manuel, l'auto allumé ou non.
   const groups = [{ id: 'A', name: 'A', tickets: ['1'] }, { id: 'B', name: 'B', tickets: ['2'] }] as Run['groups']
   const followed = lot('to-tickets', [ticket('1'), ticket('2')], groups)
   const phase = followed.phases[followed.cursor]!
   phase.status = 'done'
   phase.finishedAt = NOW
-  expect(leadEffort(followed, true)).toEqual({ level: 'medium', rule: 'groups', how: 'medium' })
+  expect(leadEffort(followed, { isAutoHere: true })).toEqual({ level: 'medium', rule: 'groups', how: 'medium' })
   phase.detours = [{ skill: 'grilling', status: 'active', steps: [] } as any]
-  expect(leadEffort(followed, true)).toEqual({ level: 'high', rule: 'framing', how: 'floor' })
-  // Un détour de diagnostic pendant le cadrage : la règle d'un worker de diagnostic, sur Opus.
+  expect(leadEffort(followed, { isAutoHere: true })).toEqual({ level: 'high', rule: 'framing', how: 'floor' })
+  // Un détour de diagnostic pendant le cadrage : la règle d'un worker de diagnostic.
   const diagnosed = lot('grill-with-docs', [])
   diagnosed.phases[diagnosed.cursor]!.detours = [{ skill: 'diagnosing-bugs', status: 'active', steps: [] } as any]
-  expect(leadEffort(diagnosed, true)).toEqual({ level: 'high', rule: 'diagnosis', how: 'floor' })
-  // Le bandeau dit le modèle imposé, quel que soit l'effort de la discussion.
-  expect(leadEffortPill(fable as any, 'medium')).toBe('modèle : Fable 5.2 medium, cadrage')
-  expect(effortSent(fable as any, 'xhigh')).toBe('medium')
+  expect(leadEffort(diagnosed, { isAutoHere: true })).toEqual({ level: 'high', rule: 'diagnosis', how: 'floor' })
 })
 
 test('une rétrospective et une phase hors liste (recherche), rejouées : high au moins, un effort plus haut laissé', { timeoutMs: 20000 }, async ($, on) => {
@@ -402,36 +397,6 @@ test('un lot sans groupes et un diagnostic gardent la règle des workers', () =>
   expect(leadEffort(lot('implement', [ticket('1')]))).toEqual({ level: 'medium', rule: 'group', how: 'exact' })
   expect(leadEffort(lot('diagnosing-bugs', []))).toEqual({ level: 'high', rule: 'diagnosis', how: 'floor' })
   expect(effortSent({ level: 'medium', rule: 'group', how: 'exact' }, 'xhigh')).toBe('medium')
-})
-
-// ─── Le repli « Fable indisponible » en cadrage ────────────────────────────────────────────
-
-test('repli Fable en cadrage : après une limite atteinte sur une requête Fable, le cadrage repart sur Opus en high au moins, un seul toast, aucun message renvoyé', { timeoutMs: 20000 }, async ($, on) => {
-  const clock = mock.clock(on, { now: NOW })
-  const w = world(on, { sessionModel: 'claude-opus-5-5' })
-  const toasts: string[] = []
-  const prompts: string[] = []
-  on('ui.toast', (_$: unknown, e: { text: string }) => {
-    toasts.push(e.text)
-    return { value: undefined }
-  })
-  on('prompt.submit', (_$: unknown, e: { text: string }) => {
-    prompts.push(e.text)
-    return { text: e.text }
-  })
-  on('classic.StopFailure', () => ({}))
-  await start($)
-  await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
-  await ($ as any).classic.StopFailure({ session_id: 'session-M', transcript_path: '/t', cwd: '', hook_event_name: 'StopFailure', error: 'rate_limit' })
-  await clock.advance(1000)
-  await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'xhigh' })
-  for (const texts of await bandTexts($)) expect(texts.some(t => t.includes('Fable'))).toBe(false)
-  expect(w.models).toEqual(['fable', 'claude-opus-5-5', 'claude-opus-5-5'])
-  expect(w.sent.map(s => s.effort)).toEqual(['medium', 'high', 'xhigh'])
-  expect(toasts.filter(t => t.startsWith('Fable indisponible'))).toEqual(['Fable indisponible : retour sur Opus jusqu’à la fin de la session'])
-  expect(prompts.filter(p => p.startsWith('Fable indisponible'))).toEqual([])
 })
 
 // ─── Un ticket de jugement dans un lot sans groupes ──────────────────────
@@ -509,29 +474,22 @@ test('un manager qui fait un lot : chaque requête part en xhigh pendant le tick
   expect(w.sent.map(s => s.effort)).toEqual(['medium', 'xhigh', 'max', 'medium', 'xhigh', 'medium'])
 })
 
-// ─── Le cadrage en auto : Fable 5.2 high quand l'auto envoie d'ici ─────────────
+// ─── Le cadrage en auto, quand l'auto envoie d'ici ─────────────
 
-test('le cadrage dont l’auto envoie d’ici part sur Fable 5.2 en high exact ; Fable éteint par le repli, en Opus xhigh au moins ; sans l’auto, la règle d’avant', () => {
+test('le cadrage dont l’auto envoie d’ici part en xhigh au moins ; sans l’auto, éteint, en pause ou ailleurs, en high au moins', () => {
   const grilled = lot('grill-with-docs', [])
-  const auto = { level: 'high', rule: 'framingAuto', how: 'exact', model: 'fable' }
-  expect(leadEffort(grilled, true, { isAutoHere: true })).toEqual(auto)
-  expect(effortSent(auto as any, 'xhigh')).toBe('high')
-  expect(effortSent(auto as any, 'medium')).toBe('high')
-  // L'auto absent, éteint, en pause ou ailleurs (tout ce qui n'envoie pas d'ici) : Fable 5.2 medium, comme avant.
-  expect(leadEffort(grilled, true, { isAutoHere: false })).toEqual({ level: 'medium', rule: 'framing', how: 'exact', model: 'fable' })
-  expect(leadEffort(grilled, true)).toEqual({ level: 'medium', rule: 'framing', how: 'exact', model: 'fable' })
-  // Le repli « Fable indisponible » : en auto envoyé d'ici, Opus xhigh au moins ; sans lui, high au moins.
-  expect(leadEffort(grilled, false, { isAutoHere: true, isFableOff: true })).toEqual({ level: 'xhigh', rule: 'framingAuto', how: 'floor' })
-  expect(leadEffort(grilled, false, { isAutoHere: false, isFableOff: true })).toEqual({ level: 'high', rule: 'framing', how: 'floor' })
-  // Un /model tapé (Fable ni permis ni éteint par le repli) : high au moins, en auto comme en manuel.
-  expect(leadEffort(grilled, false, { isAutoHere: true })).toEqual({ level: 'high', rule: 'framing', how: 'floor' })
+  const auto = { level: 'xhigh', rule: 'framingAuto', how: 'floor' } as const
+  expect(leadEffort(grilled, { isAutoHere: true })).toEqual(auto)
+  expect(effortSent(auto, 'medium')).toBe('xhigh')
+  expect(effortSent(auto, 'max')).toBe('max')
+  expect(leadEffort(grilled, { isAutoHere: false })).toEqual({ level: 'high', rule: 'framing', how: 'floor' })
+  expect(leadEffort(grilled)).toEqual({ level: 'high', rule: 'framing', how: 'floor' })
   // Hors de la fenêtre du cadrage, l'auto ne change rien : le découpage fini d'un lot, le suivi des groupes.
   const cut = lot('to-tickets', [ticket('1')])
   cut.phases[cut.cursor]!.status = 'done'
   cut.phases[cut.cursor]!.finishedAt = NOW
-  expect(leadEffort(cut, true, { isAutoHere: true })).toEqual(leadEffort(cut, true))
-  expect(leadEffort(cut, false, { isAutoHere: true, isFableOff: true })).toEqual(leadEffort(cut, false))
-  // Le bandeau.
-  expect(leadEffortPill(auto as any, 'medium')).toBe('modèle : Fable 5.2 high, cadrage en auto')
+  expect(leadEffort(cut, { isAutoHere: true })).toEqual(leadEffort(cut))
+  // Le bandeau : le modèle d'abord quand la requête en change.
+  expect(leadEffortPill({ ...auto, model: 'opus' }, 'medium')).toBe('modèle : Opus xhigh, cadrage en auto')
   expect(leadEffortPill({ level: 'xhigh', rule: 'framingAuto', how: 'floor' }, 'high')).toBe('effort : xhigh, cadrage en auto')
 })

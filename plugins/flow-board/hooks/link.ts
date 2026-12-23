@@ -16,6 +16,7 @@ import { activeRun, addedCount, clip, clone, currentPhase, formText, hasGroupRev
 import { hasSeparator, type LinkedSession, ownPart } from './linked.ts'
 import { branchFate, type CloseTarget, groupWorktree, isNotedWorktree, isSafeBranch, isSafeId, isSessionId, isWorktreePath, workerMissionHead, neutralRelayed, readClosing, type SendName, sendNumber } from './closing.ts'
 import { declaredGroup, isRelay, keepDecisions, relayedDecisions, relayForGroup, UNREADABLE_COUNT } from './relay.ts'
+import { shortNumberOf } from './noted-number.ts'
 import { maxOf } from './timeline.ts'
 
 /**
@@ -431,12 +432,21 @@ const titleKey = (text: string): string => text.normalize('NFKC').toLowerCase().
  * `linkGroupSession`). Pas signalées : le worker que le groupe a noté (envoi en cours, rendu ou précédent), un groupe
  * dont la demande attend son lancement, un lancement plus ancien que le dernier envoi du groupe (lié depuis par
  * une demande), une session arrêtée ou absente des workers relus (`sessions`, l'onglet Agents), un titre qui
- * nomme une autre mission (son début ne répond pas au préfixe de celle-ci), un lancement d'avant la mission.
+ * nomme une autre mission (son début n'est pas le numéro noté de celle-ci, et ne répond pas à son titre), un
+ * lancement d'avant la mission.
+ *
+ * Invariant : une session n'est retenue par son numéro que si le début de son titre, ramené à ses lettres et
+ * chiffres, vaut exactement « m » suivi du numéro noté en forme de la mission, quel que soit le séparateur qui suit ;
+ * aucune session que la comparaison au titre de la mission retient n'est écartée par ce numéro, et le signalement ne
+ * rattache jamais une session à un groupe.
  */
 export const offRequestLaunches = (run: Run, launches: readonly LinkedLaunch[], sessions: readonly LinkedSession[]): OffRequestLaunch[] => {
-  // Le titre de la mission tel que ses workers le portent, même sans préfixe écrit (un titre qui n'est qu'un rôle) :
+  // Le titre de la mission tel que le portent ses workers lancés sans numéro, même sans préfixe écrit (un titre qui n'est qu'un rôle) :
   // un ancien titre « <rôle> > Groupe A · … » se compare encore à lui.
   const prefix = titleKey(workerMissionHead(run))
+  // Le début qu'écrit `linkedPrefix` pour une mission numérotée, ramené de même (« m51 »).
+  const n = shortNumberOf(run)
+  const numbered = n === undefined ? null : `m${n}`
   const out: OffRequestLaunch[] = []
   for (const l of launches) {
     if (typeof l?.id !== 'string' || typeof l.title !== 'string' || !isTime(l.at) || l.at < run.startedAt) continue
@@ -444,8 +454,12 @@ export const offRequestLaunches = (run: Run, launches: readonly LinkedLaunch[], 
     const group = named !== undefined ? (run.groups ?? []).find(g => g.id.toLowerCase() === named) : undefined
     if (!group) continue
     if (hasSeparator(l.title)) {
-      const head = titleKey(l.title.slice(0, l.title.length - ownPart(l.title).length))
-      if (head === '' || prefix === '' || !(head.startsWith(prefix) || prefix.startsWith(head))) continue
+      const start = l.title.slice(0, l.title.length - ownPart(l.title).length)
+      const head = titleKey(start)
+      const isOwnTitle = head !== '' && prefix !== '' && (head.startsWith(prefix) || prefix.startsWith(head))
+      // Un séparateur déformé par une page de code (« Â· », « â€º ») porte des lettres : ôté avant de comparer au numéro.
+      const isNumbered = titleKey(start.replace(/(?:Â·|â€º)\s*$/, '')) === numbered
+      if (!isNumbered && !isOwnTitle) continue
     }
     if (isAwaitingSession(group.linked)) continue
     const links = [group.linked, group.delegated].filter((x): x is GroupLink => x !== undefined && x !== null && typeof x === 'object')

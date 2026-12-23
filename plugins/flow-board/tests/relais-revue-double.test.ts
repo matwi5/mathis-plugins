@@ -46,7 +46,7 @@ test('deux revues identiques séparées par un changement de statut d’un ticke
   expect(reviews(after)).toMatchObject({ count: 2, standards: 2, spec: 4, fixed: 2 })
 })
 
-test('une revue lancée (/code-review) entre deux envois identiques : deux revues (la passe high d’après la passe « bogues »)', () => {
+test('une revue lancée (/code-review) entre deux envois identiques : deux revues (la passe d’après la passe « bogues »)', () => {
   const bugs = { standards: 0, spec: 0, fixed: 1, bugs: 2 }
   const relay = relayAfter([
     { kind: 'tickets', changes: [{ id: 't1', status: 'doing' }] },
@@ -185,7 +185,7 @@ test('dans un worker : une revue renvoyée avec un autre ticket compte ; après 
   expect(ownEntry(w)?.reviews).toMatchObject({ count: 1 })
   expect(text(await $.tool.call({ tool: TOOL, review: { ...REVIEW, ticket: 't2' } } as any))).not.toContain(REPEATED_REVIEW)
   expect(ownEntry(w)?.reviews).toMatchObject({ count: 2, standards: 2, spec: 4, fixed: 2 })
-  // La passe high d'après les correctifs, lancée par /code-review, aux mêmes comptes que la précédente : comptée.
+  // La passe d'après les correctifs, lancée par /code-review, aux mêmes comptes que la précédente : comptée.
   await $.skill.prompt({ skill: 'code-review', text: 'x' })
   expect(text(await $.tool.call({ tool: TOOL, review: { ...REVIEW, ticket: 't2' } } as any))).not.toContain(REPEATED_REVIEW)
   expect(ownEntry(w)?.reviews).toMatchObject({ count: 3 })

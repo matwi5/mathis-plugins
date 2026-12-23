@@ -1,14 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { playStep, stepUsage, stoppedStep } from './flux-turn-step.ts'
-import { leadEffort, leadEffortPill } from '../hooks/effort.ts'
-import { newRun } from '../hooks/model.ts'
 import { cleanLane, emptyRegistry, mergeRegistry, noteSent } from '../hooks/registry.ts'
 import { clipLane } from '../hooks/history.ts'
-import type { Run, SentRequest } from '../types'
+import type { SentRequest } from '../types'
 
-// Test de régression : un cadrage dont la session passe sur Fable 5.2 en cours de route
-// doit partir en Fable 5.2 medium, comme la règle du cadrage le veut. Constaté : Fable 5.2 high.
+// Ce qui part vraiment, et ce que la barre d'état et l'onglet Agents en relisent : la session d'un cadrage qui passe
+// sur Fable en cours de route, et le relevé de la requête réécrite.
 
 const NOW = 300_000_000
 
@@ -29,12 +27,12 @@ const world = (on: any, state: { model: string }) => {
   on('session.start', (_$: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.list', () => ({ value: [] }))
   on('classic.PostModelSwitch', () => ({}))
-  const answer = stoppedStep(stepUsage('claude-fable-5-2'))
   on('turn.step', async function* ($: unknown, e: any) {
     sent.push({ model: e.model, effort: e.effort })
     // Le registre tel que la barre d'état le relirait pendant la requête.
     during.push(JSON.parse(JSON.stringify(mem['agents:session-M'] ?? null)))
-    return yield* answer($, e)
+    // Un nom court se résout comme le moteur le fait.
+    return yield* stoppedStep(stepUsage(e.model === 'opus' ? 'claude-opus-5-5' : e.model))($, e)
   })
   return { sent, mem, during }
 }
@@ -42,53 +40,22 @@ const start = ($: any) => $.session.start({ cwd: '', surface: null, isInteractiv
 const switchTo = ($: any, from: string, to: string, requested: string | null, source: string) =>
   $.classic.PostModelSwitch({ session_id: 'session-M', transcript_path: '/t', cwd: '', hook_event_name: 'PostModelSwitch', from_model: from, to_model: to, requested_model: requested, source, context_tokens: 0 })
 
-/** Le modèle qui répond vraiment : l'alias `fable` du mod et l'id complet d'un Fable sont tous deux Fable 5.2. */
-const isFable = (m: string) => m === 'fable' || m.startsWith('claude-fable-')
-
 for (const source of ['command', 'picker', 'sdk', 'resume', 'auto']) {
-  test(`cadrage, session passée sur Fable par « ${source} » : la requête part en Fable 5.2 medium`, { timeoutMs: 20000 }, async ($, on) => {
+  test(`cadrage, session passée sur Fable par « ${source} » : la requête revient au réglage du rôle, à son effort au moins`, { timeoutMs: 20000 }, async ($, on) => {
     mock.clock(on, { now: NOW })
     const state = { model: 'claude-opus-5-5' }
     const w = world(on, state)
     await start($)
     await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
     await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
-    // La session passe sur Fable 5.2 medium (un /model, le sélecteur, l'app qui applique son choix de lancement…).
+    // La session passe sur Fable (un /model, le sélecteur, l'app qui applique son choix de lancement…).
     state.model = 'claude-fable-5-2'
     await switchTo($, 'claude-opus-5-5', 'claude-fable-5-2', 'fable', source)
     await playStep($, { model: 'claude-fable-5-2', effort: 'medium' })
-    expect(w.sent.map(s => `${isFable(s.model) ? 'fable' : s.model}/${s.effort}`)).toEqual(['fable/medium', 'fable/medium'])
+    await playStep($, { model: 'claude-fable-5-2', effort: 'xhigh' })
+    expect(w.sent.map(s => `${s.model}/${s.effort}`)).toEqual(['claude-opus-5-5/high', 'opus/high', 'opus/xhigh'])
   })
 }
-
-// La règle du cadrage sur Fable vaut aussi pour une session passée sur Fable par un /model tapé : Fable 5.2
-// medium (high quand l'auto envoie d'ici), quel que soit l'effort de la session : choix de Mathis du 14/11/2026
-// (un /model tapé arrête le changement de modèle, pas la règle du cadrage sur Fable).
-test('cadrage, /model fable tapé puis un effort high ou low : la requête part en Fable 5.2 medium', { timeoutMs: 20000 }, async ($, on) => {
-  mock.clock(on, { now: NOW })
-  const state = { model: 'claude-opus-5-5' }
-  const w = world(on, state)
-  await start($)
-  await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
-  state.model = 'claude-fable-5-2'
-  await switchTo($, 'claude-opus-5-5', 'claude-fable-5-2', 'fable', 'command')
-  await playStep($, { model: 'claude-fable-5-2', effort: 'high' })
-  await playStep($, { model: 'claude-fable-5-2', effort: 'low' })
-  expect(w.sent.map(s => `${isFable(s.model) ? 'fable' : s.model}/${s.effort}`)).toEqual(['fable/medium', 'fable/medium', 'fable/medium'])
-})
-
-test('la règle d’une requête déjà sur Fable en cadrage : medium exact, high exact quand l’auto envoie d’ici, et le bandeau nomme Fable 5.2', () => {
-  const run = { ...newRun('grill-with-docs', NOW, 'Cadrage'), status: 'active' } as Run
-  const onFable = leadEffort(run, false, { isOnFable: true })
-  expect(onFable).toEqual({ level: 'medium', rule: 'framing', how: 'exact', isOnFable: true })
-  expect(leadEffortPill(onFable!, 'medium')).toBe('modèle : Fable 5.2 medium, cadrage')
-  const auto = leadEffort(run, false, { isOnFable: true, isAutoHere: true })
-  expect(auto).toEqual({ level: 'high', rule: 'framingAuto', how: 'exact', isOnFable: true })
-  expect(leadEffortPill(auto!, 'medium')).toBe('modèle : Fable 5.2 high, cadrage en auto')
-  // Sur Opus (un /model opus tapé), rien ne change : high au moins.
-  expect(leadEffort(run, false)).toEqual({ level: 'high', rule: 'framing', how: 'floor' })
-})
 
 const BAND = {
   component: 'AbovePrompt',
@@ -106,7 +73,7 @@ const bandTexts = async ($: any): Promise<string[][]> => {
   return out
 }
 
-test('le bandeau nomme Fable 5.2 sur une session passée sur Fable, et plus dès qu’un /model opus la ramène', { timeoutMs: 20000 }, async ($, on) => {
+test('le bandeau nomme le modèle qui part sur une session passée sur Fable, et plus dès qu’un /model opus la ramène', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
   const state = { model: 'claude-opus-5-5' }
   world(on, state)
@@ -115,11 +82,11 @@ test('le bandeau nomme Fable 5.2 sur une session passée sur Fable, et plus dès
   state.model = 'claude-fable-5-2'
   await switchTo($, 'claude-opus-5-5', 'claude-fable-5-2', 'fable', 'command')
   await playStep($, { model: 'claude-fable-5-2', effort: 'medium' })
-  for (const texts of await bandTexts($)) expect(texts).toContain('modèle : Fable 5.2 medium, cadrage')
-  // Sans attendre une requête, le bandeau ne dit plus Fable une fois la session revenue sur Opus.
+  for (const texts of await bandTexts($)) expect(texts).toContain('modèle : Opus high, cadrage')
+  // Sans attendre une requête, le bandeau ne dit plus de modèle une fois la session revenue sur celui du rôle.
   state.model = 'claude-opus-5-5'
   await switchTo($, 'claude-fable-5-2', 'claude-opus-5-5', 'opus', 'command')
-  for (const texts of await bandTexts($)) expect(texts.some(t => t.includes('Fable'))).toBe(false)
+  for (const texts of await bandTexts($)) expect(texts.some(t => t.startsWith('modèle'))).toBe(false)
 })
 
 // La barre d'état et l'onglet Agents lisaient le réglage de la session, jamais ce que le mod envoie : le registre
@@ -131,27 +98,27 @@ const LATER = 1_800_000_000_000
 /** Le registre de la session tel que le mod l'a écrit (`$.store` des tests). */
 const registryOf = (raw: unknown) => (typeof raw === 'string' ? JSON.parse(raw) : raw) as { main?: { effort?: string; sent?: Record<string, unknown> } } | null
 
-test('cadrage réécrit d’Opus 5.5 high en Fable medium : le registre relève la requête partie, l’effort de la session reste', { timeoutMs: 20000 }, async ($, on) => {
+test('cadrage réécrit de Sonnet medium en Opus high : le registre relève la requête partie, l’effort de la session reste', { timeoutMs: 20000 }, async ($, on) => {
   const clock = mock.clock(on, { now: LATER })
-  const w = world(on, { model: 'claude-opus-5-5' })
+  const w = world(on, { model: 'claude-sonnet-5-5' })
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
+  await playStep($, { model: 'claude-sonnet-5-5', effort: 'medium' })
   await clock.advance(1_000)
   const reg = registryOf(w.mem['agents:session-M'])
-  expect(reg?.main?.sent).toMatchObject({ model: 'claude-fable-5-2', effort: 'medium', session: { model: 'claude-opus-5-5', effort: 'high' } })
-  expect(reg?.main?.effort).toBe('high')
+  expect(reg?.main?.sent).toMatchObject({ model: 'claude-opus-5-5', effort: 'high', session: { model: 'claude-sonnet-5-5', effort: 'medium' } })
+  expect(reg?.main?.effort).toBe('medium')
 })
 
 test('pendant la requête, le registre écrit montre déjà ce qui part, sans attendre sa fin', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: LATER })
-  const w = world(on, { model: 'claude-opus-5-5' })
+  const w = world(on, { model: 'claude-sonnet-5-5' })
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
-  expect(registryOf(w.during[0])?.main?.sent).toMatchObject({ model: 'fable', effort: 'medium', session: { model: 'claude-opus-5-5', effort: 'high' } })
+  await playStep($, { model: 'claude-sonnet-5-5', effort: 'medium' })
+  expect(registryOf(w.during[0])?.main?.sent).toMatchObject({ model: 'opus', effort: 'high', session: { model: 'claude-sonnet-5-5', effort: 'medium' } })
   // L'effort de la session aussi, dès la première requête : l'onglet compare l'un à l'autre.
-  expect(registryOf(w.during[0])?.main?.effort).toBe('high')
+  expect(registryOf(w.during[0])?.main?.effort).toBe('medium')
 })
 
 test('après un /model vers un modèle sans effort, ses requêtes sans effort laissent le relevé du réglage : ni effort envoyé ni effort de session', { timeoutMs: 20000 }, async ($, on) => {
@@ -173,13 +140,13 @@ test('après un /model vers un modèle sans effort, ses requêtes sans effort la
 
 test('une requête annexe sans effort, sur un autre modèle que celui de la session, ne remplace pas le relevé', { timeoutMs: 20000 }, async ($, on) => {
   const clock = mock.clock(on, { now: LATER })
-  const w = world(on, { model: 'claude-opus-5-5' })
+  const w = world(on, { model: 'claude-sonnet-5-5' })
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
+  await playStep($, { model: 'claude-sonnet-5-5', effort: 'medium' })
   await playStep($, { model: 'claude-haiku-5-5' })
   await clock.advance(1_000)
-  expect(registryOf(w.mem['agents:session-M'])?.main?.sent).toMatchObject({ effort: 'medium', session: { model: 'claude-opus-5-5', effort: 'high' } })
+  expect(registryOf(w.mem['agents:session-M'])?.main?.sent).toMatchObject({ effort: 'high', session: { model: 'claude-sonnet-5-5', effort: 'medium' } })
 })
 
 test('un /model qui change le réglage remplace le relevé, sans effort : la barre et l’onglet montrent le réglage', { timeoutMs: 20000 }, async ($, on) => {

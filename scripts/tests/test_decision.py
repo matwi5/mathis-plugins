@@ -79,7 +79,7 @@ def clean_env(**extra):
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True,
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True,
                           env=clean_env()).stdout.strip()
 
 
@@ -294,6 +294,22 @@ class DecisionTest(unittest.TestCase):
         self.assertEqual(git(self.repo, "diff", "--cached", "--name-only"), "")
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
         self.assertIn("## Série 2 — Titre", self.committed())
+
+    def test_index_lock_est_ouvert_en_binaire_la_ou_le_systeme_a_un_mode_texte(self):
+        # Sous Windows, un descripteur ouvert sans O_BINARY traduit chaque 0x0A en 0x0D 0x0A : l'index installé
+        # devenait illisible par git. Le drapeau est donc demandé partout où le système le connaît.
+        binary, real, seen = 0x8000, os.open, []
+        native = hasattr(os, "O_BINARY")
+
+        def spy(path, flags, *args, **kwargs):
+            seen.append(flags)
+            return real(path, flags if native else flags & ~binary, *args, **kwargs)
+
+        with mock.patch.object(os, "O_BINARY", binary, create=True), mock.patch.object(os, "open", spy):
+            _, lock, fd = decision.take_index_lock(self.repo, {"text": ""})
+        os.close(fd)
+        os.unlink(lock)
+        self.assertTrue(seen[-1] & binary)
 
     @unittest.skipUnless(POSIX and os.geteuid() != 0, "droits des dossiers : POSIX, hors root")
     def test_un_echec_de_git_apres_l_ecriture_dit_que_la_serie_est_ecrite(self):

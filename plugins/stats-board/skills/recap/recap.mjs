@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Récap d'usage de la discussion et de la journée, ou d'une mission, pour le skill /stats-board:recap.
 // - Lancé par Claude : `node recap.mjs [<id de la discussion>]`. Écrit le récap en Markdown sur stdout.
-// - Récap d'une mission : `node recap.mjs --parcours "<préfixe de titre>" | --worktrees <dossier du projet>
+// - Récap d'une mission : `node recap.mjs --parcours "<préfixe de titre, ou numéro court seul « M51 »>" | --worktrees <dossier du projet>
 //   [<id du manager>] [--since AAAA-MM-JJ] [--until AAAA-MM-JJ]` (60 jours par défaut).
 //   Ou désignée par ses discussions : `node recap.mjs --discussions <rôle>:<id>,… [--since …] [--until …]`
 //   (rôle manager, diagnostic ou worker-<groupe> ; id uuid ou ses 8 premiers chiffres). Il finit par le bloc
@@ -696,16 +696,19 @@ function contextBlock(lines) {
 
 const dayClock = (ms, tz) => new Intl.DateTimeFormat('fr-FR', { timeZone: tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(ms))
 
-/** Le marqueur des dossiers de projet des worktrees de groupe : `<clé du projet>--claude-worktrees-groupe-<id>`. */
-const GROUP_WORKTREES = '--claude-worktrees-groupe-'
+/** Le marqueur des dossiers de projet des worktrees d'un projet : `<clé du projet>--claude-worktrees-<nom>`. */
+const WORKTREES = '--claude-worktrees-'
 
-/** Un titre sans les signes que flow-board retire du titre d'un worker (`linkedPrefix` de `hooks/closing.ts`). */
+/** Le marqueur des dossiers de projet des worktrees de groupe : `<clé du projet>--claude-worktrees-groupe-<id>`. */
+const GROUP_WORKTREES = `${WORKTREES}groupe-`
+
+/** Un titre sans les signes que flow-board retire du titre d'un worker (`missionPrefix` de `hooks/closing.ts`). */
 const bareTitle = (s) => String(s ?? '').replace(/["`$\\«»]/g, '').replace(/\s+/g, ' ').trim()
 
 /**
  * Un titre dont « · » (ou sa forme déformée « Â· »), « › », et « ' » ou « > » précédés d'une espace et suivis d'une
  * espace ou de la fin deviennent une espace : flow-board les retire du titre de la mission dans celui d'un worker
- * (`linkedPrefix`), à la fin du titre compris (« Foo ' » donne « Foo · Groupe A · … »).
+ * (`missionPrefix`), à la fin du titre compris (« Foo ' » donne « Foo · Groupe A · … »).
  */
 const withoutDot = (s) => s.replace(/Â?·|›/g, ' ').replace(/ ['>](?= |$)/g, ' ').replace(/\s+/g, ' ').trim()
 
@@ -726,9 +729,54 @@ function titleMatches(title, prefix) {
   return !!head && (p.startsWith(head) || withoutDot(p).startsWith(withoutDot(head)))
 }
 
+/** Un numéro court de mission, seul : « M » puis 1 à 5 chiffres (la forme que flow-board met devant ses titres). */
+const SHORT_NUMBER = /^M\d{1,5}$/
+
+/**
+ * Une session retenue par son titre. Pour un numéro court seul (« M51 »), seulement un titre qui est ce numéro suivi
+ * d'une espace (« M51 Titre », « M51 · Groupe A · … », jamais « M510 … » ni « M51 » seul), et seulement du projet
+ * courant ou d'un de ses worktrees : deux projets ont chacun leur table des numéros. Le projet se juge deux fois :
+ * la clé de la ligne de ccusage (`currentKey`, ou elle suivie de `--claude-worktrees-`), puis la racine du dossier
+ * de la discussion (`roots[r.id]`, lue dans son transcript, worktree retiré), égale à `currentRoot` : deux dossiers
+ * dont les clés se confondent (« my.app » et « my-app » donnent la même) ne sont jamais pris l'un pour l'autre.
+ * Tout autre début se compare comme avant, par `titleMatches`, sans regarder le projet.
+ */
+function titleRetains(r, title, prefix, { currentKey, currentRoot, roots }) {
+  const p = bareTitle(prefix)
+  if (!SHORT_NUMBER.test(p)) return titleMatches(title, prefix)
+  if (!currentKey || (r.project !== currentKey && !r.project.startsWith(`${currentKey}${WORKTREES}`))) return false
+  if (!currentRoot || roots?.[r.id] !== currentRoot) return false
+  return bareTitle(title).startsWith(`${p} `)
+}
+
+/** Le début donné est-il un numéro court seul (« M51 ») ? */
+const isShortNumber = (prefix) => SHORT_NUMBER.test(bareTitle(prefix))
+
+/**
+ * La racine du projet d'une discussion : le premier `"cwd"` de son transcript dont la clé est celle de sa ligne de
+ * ccusage, worktree retiré ; `null` sans un tel `cwd` (une discussion peut commencer ailleurs, comme `projectPath`).
+ */
+function rootOf(file, key) {
+  let fd
+  try {
+    fd = openSync(file, 'r')
+    const buf = Buffer.alloc(262144)
+    const n = readSync(fd, buf, 0, buf.length, 0)
+    for (const m of buf.toString('utf8', 0, n).matchAll(/"cwd":"((?:[^"\\]|\\.)*)"/g)) {
+      const cwd = JSON.parse(`"${m[1]}"`)
+      if (projectKey(cwd) === key) return resolve(cwd).replace(WORKTREE_IN_PATH, '')
+    }
+  } catch {
+    // Transcription effacée ou illisible : pas de racine, la discussion n'est pas retenue par un numéro.
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+  return null
+}
+
 /** Une session de la mission : par son titre, ou par son dossier (worktree `groupe-*`, manager). */
-const inParcours = (r, title, { prefix, worktreesKey, sessionId }) =>
-  titleMatches(title, prefix) ||
+const inParcours = (r, title, { prefix, worktreesKey, sessionId, currentKey, currentRoot, roots }) =>
+  titleRetains(r, title, prefix, { currentKey, currentRoot, roots }) ||
   (!!worktreesKey && (r.project.startsWith(`${worktreesKey}${GROUP_WORKTREES}`) || r.id === sessionId))
 
 /**
@@ -741,6 +789,8 @@ const inParcours = (r, title, { prefix, worktreesKey, sessionId }) =>
  * Il finit par le bloc « Contexte et coût » (`contextBlock`), d'après `measures` : sans mesure donnée pour une
  * session, ses colonnes de contexte disent « non mesuré ».
  * data : { tz, since, until (AAAA-MM-JJ, facultatif), prefix, worktreesKey, sessionId, sessions, titles, projectNames, requestLogs,
+ *          currentKey, currentRoot (la clé et la racine du projet d'où le récap est lancé, worktree retiré) et roots
+ *          ({ [id de session]: racine du projet de son transcript }) : seuls ils retiennent un numéro court seul,
  *          unreadable (noms des fichiers de relevé illisibles),
  *          measures ({ [id de session]: { measure (de `measureTranscript`, ou null), specialists (nombre) } }),
  *          discussions (facultatif : le rattachement de `--discussions`, qui remplace prefix et worktreesKey) }
@@ -757,7 +807,7 @@ export function renderParcours(data) {
   const roles = new Map((given ?? []).filter((d) => d.row).map((d) => [d.row.id, d.role]))
   const picked = given
     ? rows.filter((r) => !r.parent && roles.has(r.id))
-    : rows.filter((r) => !r.parent && inParcours(r, titles[r.id], { prefix, worktreesKey: data.worktreesKey, sessionId: data.sessionId }))
+    : rows.filter((r) => !r.parent && inParcours(r, titles[r.id], { prefix, worktreesKey: data.worktreesKey, sessionId: data.sessionId, currentKey: data.currentKey, currentRoot: data.currentRoot, roots: data.roots }))
   const ids = new Set(picked.map((r) => r.id))
   // ccusage 20 compte déjà les spécialistes dans leur session ; une ligne `<projet>/<session>/subagents`
   // (versions plus anciennes) s'ajoute à sa session.
@@ -1165,9 +1215,15 @@ async function mainParcours(opts, { home, projectsDir, tz, now }) {
   const sessions = report.json?.sessions ?? report.json?.session ?? []
   // La clé du projet, même lancé depuis un de ses worktrees.
   const worktreesKey = opts.worktrees ? projectKey(resolve(opts.worktrees).replace(WORKTREE_IN_PATH, '')) : null
+  // Le projet courant, celui du dossier de lancement (un worktree ramené à la racine de son projet) : un numéro
+  // court seul ne retient que lui. Un sous-dossier du projet n'est pas ramené à sa racine.
+  const currentRoot = resolve(process.cwd()).replace(WORKTREE_IN_PATH, '')
+  const currentKey = projectKey(currentRoot)
+  // La racine du projet de chaque discussion au titre à numéro, lue dans son transcript (`rootOf`).
+  const roots = {}
 
   const titles = {}
-  const match = { prefix: opts.prefix, worktreesKey, sessionId: opts.sessionId }
+  const match = { prefix: opts.prefix, worktreesKey, sessionId: opts.sessionId, currentKey, currentRoot, roots }
   // Seuls les projets de la mission sont nommés : chaque nom manquant coûte des lectures de transcriptions.
   const keys = new Set(worktreesKey ? [worktreesKey] : [])
   // Le contexte et les spécialistes des seules sessions retenues : leur transcript (mesure) et leur dossier
@@ -1195,6 +1251,14 @@ async function mainParcours(opts, { home, projectsDir, tz, now }) {
     if (!opts.prefix && !inParcours(info, null, match)) continue
     const title = readTitle(join(projectsDir, info.project, `${info.id}.jsonl`))
     if (title !== null) titles[info.id] = title
+    // La racine n'est lue que pour une ligne du projet courant ou d'un de ses worktrees : un même id sous un autre
+    // projet (une discussion reprise ailleurs) n'écrase jamais celle d'une ligne déjà mesurée.
+    const ofCurrent = info.project === currentKey || info.project.startsWith(`${currentKey}${WORKTREES}`)
+    if (ofCurrent && isShortNumber(opts.prefix) && title !== null && bareTitle(title).startsWith(`${bareTitle(opts.prefix)} `)) {
+      const file = sessionPath(projectsDir, info.project, info.id)
+      const root = file ? rootOf(file, info.project) : null
+      if (root !== null) roots[info.id] = root
+    }
     if (!inParcours(info, title, match)) continue
     keys.add(info.project)
     measures[info.id] = { measure: measureSession(projectsDir, info), specialists: countSpecialists(projectsDir, info) }
@@ -1207,7 +1271,7 @@ async function mainParcours(opts, { home, projectsDir, tz, now }) {
   // Les relevés modifiés depuis le début de la mission : ceux de ses sessions en font partie.
   const from = Date.parse(`${since}T00:00:00Z`) - DAY_MS
   const { logs, unreadable } = readRequestLogs(requestsDir(home), (_, mtimeMs) => mtimeMs >= from)
-  process.stdout.write(`${renderParcours({ tz, since, until: opts.until, prefix: opts.prefix, worktreesKey, sessionId: opts.sessionId, discussions, sessions, titles, measures, projectNames, requestLogs: logs, unreadable })}\n`)
+  process.stdout.write(`${renderParcours({ tz, since, until: opts.until, prefix: opts.prefix, worktreesKey, currentKey, currentRoot, roots, sessionId: opts.sessionId, discussions, sessions, titles, measures, projectNames, requestLogs: logs, unreadable })}\n`)
 }
 
 async function main() {

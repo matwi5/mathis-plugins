@@ -6,7 +6,7 @@ import { cooStatement, statementText, type CooPluginPistes } from '../hooks/coo.
 import { emptyBoard } from '../hooks/model.ts'
 import { emptyWaitlist } from '../hooks/pistes.ts'
 import { emptyPluginPistes } from '../hooks/pistes-plugins.ts'
-import { openCoo, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { openCoo, seedBoard, settle, start, world, type World } from './monde-coordination.ts'
 import { storageMode } from './stockage.ts'
 
 // Le relevé du COO dit combien de pistes pour mathis-plugins attendent d'être transmises, d'après ce que l'écrivain de
@@ -63,7 +63,7 @@ test('le relevé dit le nombre que l’écrivain a lu à sa dernière applicatio
   const clock = mock.clock(on, { now: T0 })
   const w = world(on)
   w.ids.now = 'session-COO'
-  writeBoard(w, b => b)
+  seedBoard(w)
   w.files[`flow-board/pistes/${PROJECT}.json`] = JSON.stringify(emptyWaitlist(''))
   w.mem['coo-pistes:'] = emptyWaitlist('')
   putFile(w, JSON.stringify({ ...emptyPluginPistes(''), pistes: [piste('rA/p1'), piste('rA/p2')] }))

@@ -113,6 +113,12 @@ export const isSafeTicket = value => typeof value === 'string' && SAFE_TICKET.te
 
 export class SnapshotError extends Error {}
 
+/**
+ * Le remède d'un refus de --clean sur un correctif pas encore commité ; le hook du dépôt mathis-plugins, qui
+ * refuse de retirer une référence d'instantané à la main, porte la même phrase.
+ */
+export const CLEAN_REMEDY = "reposer l'instantané sur la version à commiter (snapshot.mjs <ticket> <fichiers>), puis une passe de plus, au niveau de la passe « bogues », sur ce qui a changé depuis le premier instantané, avant le commit et snapshot.mjs --clean"
+
 /** Apostrophes (droite et typographiques ‘ ’ ‚ ‛, par leurs points de code), guillemet, accent grave et `$` : ce qu'un shell ou une ligne de consignes citée lirait. */
 const QUOTING = new RegExp(`['"\`$${String.fromCodePoint(0x2018)}-${String.fromCodePoint(0x201b)}]`)
 
@@ -607,7 +613,7 @@ export const clean = (ticket, cwd = process.cwd()) => {
   if (files.length === 0) throw new SnapshotError(`l'instantané ${snap} ne change aucun fichier : rien ne montre que son ticket est commité ; la référence reste`)
   // Un correctif encore dans l'index ou l'arbre n'est pas commité : le commit égal à l'instantané ne suffit pas.
   const pending = files.filter(f => hasPending(top, f))
-  if (pending.length > 0) throw new SnapshotError(`l'index ou l'arbre de travail portent encore un changement de ${pending.join(', ')} face à HEAD : un correctif du ticket pas encore commité (reposer son instantané sur la version à commiter, puis commiter), ou le travail d'un ticket suivant dans ces fichiers (relancer --clean après son commit, sans reposer l'instantané, qui l'y ferait entrer) ; la référence ${ref} (${snap}) reste`)
+  if (pending.length > 0) throw new SnapshotError(`l'index ou l'arbre de travail portent encore un changement de ${pending.join(', ')} face à HEAD : un correctif du ticket pas encore commité (${CLEAN_REMEDY} ; jamais la référence retirée à la main par git update-ref -d : elle garde ce que les revues ont relu), ou le travail d'un ticket suivant dans ces fichiers (relancer --clean après son commit, sans reposer l'instantané, qui l'y ferait entrer) ; la référence ${ref} (${snap}) reste`)
   // Seule la première lignée de HEAD depuis le parent de l'instantané, sans ses fusions, et pour chaque
   // fichier les seuls commits qui le changent : un commit d'une autre branche (où un fichier supprimé par le
   // ticket n'a jamais existé), la fusion qui l'apporte ou un commit qui ne fait qu'hériter de la version ne

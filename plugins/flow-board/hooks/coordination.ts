@@ -18,6 +18,7 @@
 
 import { clip, isTime } from './basics.ts'
 import { isGroupId, isSafeId, isSessionId, neutralInPrompt } from './closing.ts'
+import { numberHead } from './noted-number.ts'
 import { soundPlanWait, type PlanWait } from './plan-projet.ts'
 import { NIGHT_FORCE_PAIRS_MAX, isNightId } from './night.ts'
 
@@ -45,12 +46,19 @@ export const DAY_LIFT_TEXT = 'Ce qui retenait ta mission est levé : relis le ta
  * `register.tsx`) : la ligne de ListAgents qui porte la référence relue (`ref`, repassée ici par `refOf` : hors
  * forme, elle compte comme absente), sous son « <nom> [ref] » tel que la liste l'affiche, puis, si aucune ligne
  * ne la porte (la discussion a redémarré sous une autre, que le mod ne peut pas savoir), la session au titre
- * neutralisé de la mission, jamais une dont le titre continue par « · » ou « > » ; sans référence, ce titre seul. Le
- * dernier repli (aucune session ni par l'une ni par l'autre, ou l'envoi refusé) est celui de l'appelant.
+ * neutralisé de la mission, jamais une dont le titre continue par « · » ou « > » ; sans référence, ce titre seul. Avec le
+ * numéro court noté par la mission (`n`, en forme ; sinon il compte comme absent), deux titres : « M<n> <titre> », puis,
+ * si aucune session ne le porte, « <titre> », sous la même garde. Une discussion d'un autre titre (celui de la carte de
+ * lancement, une mission renommée depuis) n'est trouvée sous aucun des deux. Le dernier repli (aucune session ni par l'une ni par l'autre, ou l'envoi refusé) est celui de l'appelant.
  */
-export const wakeTarget = (to: { ref: string | null; title: string }): string => {
+export const wakeTarget = (to: { ref: string | null; title: string; n?: number }): string => {
   const ref = refOf(to.ref)
-  const byTitle = `the session of ListAgents titled « ${neutralInPrompt(clip(to.title, 80))} » (never a session whose title starts with it followed by « · » or « > »)`
+  const title = neutralInPrompt(clip(to.title, 80))
+  const head = numberHead(to.n)
+  const byTitle =
+    head === ''
+      ? `the session of ListAgents titled « ${title} » (never a session whose title starts with it followed by « · » or « > »)`
+      : `the session of ListAgents titled « ${head}${title} », or, if there is none, the one titled « ${title} » (never a session whose title starts with either of them followed by « · » or « > »)`
   return ref !== null ? `the row of ListAgents whose [ref] is ${ref}, as that row's "<name> [ref]" exactly as listed; if no row of ListAgents carries that [ref] (its discussion restarted under another), to ${byTitle}` : byTitle
 }
 

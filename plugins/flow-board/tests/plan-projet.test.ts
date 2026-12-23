@@ -166,7 +166,7 @@ const setUp = async ($: any, on: any, withSeat = true) => {
 }
 const BAND = {
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 160, scroll: { offset: 0, bodyRows: 12 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 160, scroll: { offset: 0, bodyRows: 12 }, view: {} },
 } as const
 const texts = async (ui: any): Promise<string> => (await findAllAny(ui, { type: 'Text' })).map((t: any) => String(t.text ?? '')).join(' | ')
 

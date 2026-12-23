@@ -298,7 +298,7 @@ test('au clic, la discussion du manager désignée : lancement gardé et demande
   const rec = w.mem[launchKey(asked[0].launch)] as LaunchRecord
   expect(rec).toMatchObject({ of: s.id, mode: 'auto' })
   expect(w.fills).toEqual([])
-  expect(w.toasts.some(t => t.includes('demandée à la discussion du manager de la mission étudiée'))).toBe(true)
+  expect(w.toasts.some(t => t.includes('demandée à la discussion du manager de la mission étudiée, où l’effort de la carte ne joue pas'))).toBe(true)
   // La discussion du manager prend le lancement : sa marque seule ne se dit pas (elle peut être rendue).
   w.mem[launchKey(rec.id)] = { ...rec, claim: { by: MANAGER, at: T0 + 10_000 } }
   await settle(clock, 12)

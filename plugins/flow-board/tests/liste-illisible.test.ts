@@ -8,7 +8,7 @@ import { retroCard } from '../hooks/retro-coo.ts'
 import { closeDelivered, emptyBoard, newRun } from '../hooks/model.ts'
 import { emptyWaitlist, pistesOf, type Piste, type Waitlist } from '../hooks/pistes.ts'
 import type { Board, Run } from '../types'
-import { PANE, PLUGIN, TOOL, openCoo, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seedBoard, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
 import { allTexts, findAny, pressAny } from './page-coo.ts'
 import { storageMode } from './stockage.ts'
 
@@ -81,7 +81,8 @@ const cooHere = async ($: any, on: any, runs: Run[] = [], before?: (w: World) =>
   const w = world(on)
   w.ids.now = 'session-COO'
   before?.(w)
-  writeBoard(w, b => ({ ...b, runs }))
+  if (runs.length > 0) writeBoard(w, b => ({ ...b, runs }))
+  else seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   await settle(clock, 6)

@@ -128,7 +128,7 @@ test('la réponse au premier appel delegate d’un worker : revue désactivée, 
   const off = call('off')
   expect(off).toContain('The security review is turned off for this project (its dashboard setting, read now): at the end of the group, when it owes a security advice (section 5 of the procedure: not a group without logic nor sensitive ticket), still judge it and send it, but prepare and launch no security reviewer (no security instructions file, and of its method only the zones of section 1)')
   expect(off).toContain('« revue de sécurité désactivée pour ce projet ; le groupe touchait : <zone> »')
-  expect(off).toContain('the instructions file of the « bogues » pass of each sensitive ticket gets the zones of section 1 of revue-securite.md')
+  expect(off).toContain('the instructions file of the « bogues » pass of each sensitive ticket gets the zones of section 1 of revue-securite.md (by consignes.mjs --zones-securite)')
   expect(off).toContain('reports a defect in one of them as Important: no extra reviewer, no question')
   for (const review of ['on', 'unread'] as const) expect(call(review), review).not.toContain('turned off')
   // Sans réglage passé (lecture absente) : rien non plus.

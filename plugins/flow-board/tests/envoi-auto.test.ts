@@ -425,6 +425,42 @@ test('Une erreur de quota en fin de tour met l’auto en pause « quota atteint 
   expect(w.stored()!.runs[0]!.waitsUser).toEqual({ since: expect.any(Number), kind: 'step' })
 })
 
+// Un manager en auto dont le login avait expiré restait arrêté sans que la personne le sache.
+test('Un login expiré dans le fil principal du manager en auto : « /login attendu » notifié une fois par expiration ; rien pour un spécialiste', { timeoutMs: 30000 }, async ($, on) => {
+  on('classic.Stop', () => ({}))
+  const { clock, ...w } = await specDone($, on, { isDone: false })
+  const fail = async (extra: Record<string, unknown> = {}) => {
+    await ($ as any).classic.StopFailure({ session_id: 'sa', transcript_path: '/t', cwd: '', hook_event_name: 'StopFailure', error: 'authentication_failed', ...extra })
+    await settle(clock, 1)
+  }
+  const logins = () => w.notices.filter(n => n.includes('/login attendu'))
+  await fail({ agent_id: 'a1' })
+  expect(logins()).toEqual([])
+  await fail()
+  expect(logins()).toEqual(['Mission Boutique : /login attendu'])
+  // La même expiration : pas de nouvelle notification.
+  await fail()
+  expect(logins()).toHaveLength(1)
+  // Un tour réussi depuis : l'expiration suivante se notifie de nouveau.
+  await ($ as any).classic.Stop({ session_id: 'sa', transcript_path: '/t', cwd: '', hook_event_name: 'Stop' })
+  await fail()
+  expect(logins()).toHaveLength(2)
+  // Le login expiré n'éteint pas l'auto (seuls rate_limit et billing_error le mettent en pause).
+  expect(autoOf(w)?.offAt).toBeUndefined()
+})
+
+test('Un login expiré du manager hors auto (auto en pause) : pas de notification « /login attendu »', { timeoutMs: 30000 }, async ($, on) => {
+  const { clock, ...w } = await specDone($, on, { isDone: false })
+  // D'abord l'effet : un échec de quota du même fil principal met l'auto en pause, et le dit.
+  await ($ as any).classic.StopFailure({ session_id: 'sa', transcript_path: '/t', cwd: '', hook_event_name: 'StopFailure', error: 'rate_limit' })
+  await settle(clock, 1)
+  expect(autoOf(w)).toMatchObject({ offWhy: 'quota atteint' })
+  expect(w.notices).toContain('Mission Boutique : auto en pause (quota atteint)')
+  await ($ as any).classic.StopFailure({ session_id: 'sa', transcript_path: '/t', cwd: '', hook_event_name: 'StopFailure', error: 'authentication_failed' })
+  await settle(clock, 1)
+  expect(w.notices.filter(n => n.includes('/login attendu'))).toEqual([])
+})
+
 test('La mission effacée par une autre discussion : rien ne part ensuite', { timeoutMs: 30000 }, async ($, on) => {
   const { clock, ...w } = await specDone($, on)
   // D'abord l'effet : la spec finie, la suite part ; son skill se charge, puis sa phase se finit à son tour.
@@ -1410,37 +1446,11 @@ test('une coupure du COO datée pendant la pause coupe encore l’auto qui en a 
   expect(isCutDue(run(resumed), 'coupé par le COO', T0 + 500)).toBe(false)
 })
 
-test('Le repli « Fable indisponible » en cadrage, mode auto allumé : la pause « quota atteint » joue comme avant, et le cadrage, l’auto en pause, repart sur Opus en high au moins', { timeoutMs: 30000 }, async ($, on) => {
-  const steps: { model: string; effort?: string }[] = []
-  const answer = stoppedStep(stepUsage('claude-opus-5-5'))
-  on('session.model', () => ({ value: 'claude-opus-5-5' }))
-  on('turn.step', async function* (_$: unknown, e: any) {
-    steps.push({ model: e.model, effort: e.effort })
-    return yield* answer(_$, e)
-  })
-  const { clock, ...w } = await specDone($, on, { isDone: false })
-  // La spec en cours, l'auto envoyant d'ici : la requête part sur Fable, en high.
-  await $.turn.start({ text: 'x', turnId: 't9' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'medium', turnId: 't9' })
-  await ($ as any).classic.StopFailure({ session_id: 'sa', transcript_path: '/t', cwd: '', hook_event_name: 'StopFailure', error: 'rate_limit' })
-  await settle(clock, 1)
-  expect(autoOf(w)).toMatchObject({ offWhy: 'quota atteint' })
-  await $.turn.complete({ answer: '', durationMs: 10, isAborted: false, turnId: 't9', reason: 'error' })
-  await settle(clock, 1)
-  await playStep($, { model: 'claude-opus-5-5', effort: 'medium' })
-  expect(steps).toEqual([
-    { model: 'fable', effort: 'high' },
-    { model: 'claude-opus-5-5', effort: 'high' },
-  ])
-  // Un cadrage n'est jamais relancé : aucun message de reprise.
-  expect(w.prompts.filter(p => p.text.startsWith('Fable indisponible'))).toEqual([])
-})
-
-// ─── Le cadrage en auto : Fable 5.2 high quand l'auto de la mission envoie d'ici ──────────────────
+// ─── Le cadrage en auto : le rôle « cadrage en auto » quand l'auto de la mission envoie d'ici ──────────────────
 //
-// Pendant la fenêtre du cadrage, chaque requête de la discussion part sur Fable 5.2 en high exact quand l'auto
-// de la mission envoie d'ici (l'état qui met le bloc « mode auto » dans sa consigne), en medium exact sinon ;
-// Fable éteint par le repli, un cadrage dont l'auto envoie d'ici part en Opus xhigh au moins.
+// Pendant la fenêtre du cadrage, chaque requête de la discussion part à l'effort du rôle `cadrage-auto` au moins quand
+// l'auto de la mission envoie d'ici (l'état qui met le bloc « mode auto » dans sa consigne), à celui de `cadrage-manuel`
+// sinon.
 
 /** Les requêtes que le mod envoie (modèle, effort), la session sur Opus. */
 const sentSteps = (on: any) => {
@@ -1472,7 +1482,7 @@ const FRAMING_STATES: [string, ($: any, on: any) => Promise<unknown>][] = [
     await settle(w.clock, 1)
   }],
   ['en pause (plus rien ne peut avancer sans toi)', ($, on) => stuckOn($, on)],
-  ['en pause (quota atteint), Fable permis', async ($, on) => {
+  ['en pause (quota atteint)', async ($, on) => {
     const w = await specDone($, on, { isAuto: false, isDone: false })
     await forgeAuto($, w, { onAt: T0 + 1_000, onBy: 'sa', offAt: T0 + 2_000, offWhy: 'quota atteint' })
     expect(await bandText($)).toMatch(/⚡\sAuto\sen\spause\s:\squota\satteint/)
@@ -1492,25 +1502,25 @@ const FRAMING_STATES: [string, ($: any, on: any) => Promise<unknown>][] = [
 ]
 
 for (const [label, setup] of FRAMING_STATES) {
-  test(`Cadrage, auto ${label} : la requête part sur Fable 5.2 en medium exact`, { timeoutMs: 40000 }, async ($, on) => {
+  test(`Cadrage, auto ${label} : la requête part à l’effort du cadrage en manuel, au moins`, { timeoutMs: 40000 }, async ($, on) => {
     const steps = sentSteps(on)
     await setup($, on)
     await opusStep($)
-    expect(steps).toEqual([{ model: 'fable', effort: 'medium' }])
-    expect(await bandText($)).toMatch(/modèle\s:\sFable\s5\.2\smedium,\scadrage(?!\sen\sauto)/)
+    expect(steps).toEqual([{ model: 'claude-opus-5-5', effort: 'high' }])
+    expect(await bandText($)).toMatch(/effort\s:\shigh,\scadrage(?!\sen\sauto)/)
   })
 }
 
-test('Cadrage, auto allumé qui envoie d’ici : la requête part sur Fable 5.2 en high exact, et le bandeau le dit', { timeoutMs: 40000 }, async ($, on) => {
+test('Cadrage, auto allumé qui envoie d’ici : la requête part en xhigh au moins, et le bandeau le dit', { timeoutMs: 40000 }, async ($, on) => {
   const steps = sentSteps(on)
   await specDone($, on, { isDone: false })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'xhigh' })
+  await playStep($, { model: 'claude-opus-5-5', effort: 'max' })
   await opusStep($)
-  expect(steps).toEqual([{ model: 'fable', effort: 'high' }, { model: 'fable', effort: 'high' }])
-  expect(await bandText($)).toMatch(/modèle\s:\sFable\s5\.2\shigh,\scadrage\sen\sauto/)
+  expect(steps).toEqual([{ model: 'claude-opus-5-5', effort: 'max' }, { model: 'claude-opus-5-5', effort: 'xhigh' }])
+  expect(await bandText($)).toMatch(/effort\s:\sxhigh,\scadrage\sen\sauto/)
 })
 
-test('L’auto allumé en cours de cadrage fait passer les requêtes suivantes en high ; sa pause les ramène en medium, et le bandeau suit à chaque dessin', { timeoutMs: 40000 }, async ($, on) => {
+test('L’auto allumé en cours de cadrage fait passer les requêtes suivantes en xhigh ; sa pause les ramène en high, et le bandeau suit à chaque dessin', { timeoutMs: 40000 }, async ($, on) => {
   const steps = sentSteps(on)
   const w = await specDone($, on, { isAuto: false, isDone: false })
   await opusStep($)
@@ -1519,7 +1529,7 @@ test('L’auto allumé en cours de cadrage fait passer les requêtes suivantes e
   await settle(w.clock, 1)
   await turnEnd($, w.clock, 'consigne')
   await opusStep($)
-  expect(await bandText($)).toMatch(/modèle\s:\sFable\s5\.2\shigh,\scadrage\sen\sauto/)
+  expect(await bandText($)).toMatch(/effort\s:\sxhigh,\scadrage\sen\sauto/)
   // /clear : la discussion change d'id, l'auto est en pause « discussion changée ».
   await $.session.end({ reason: 'clear' } as any)
   w.ids.now = 'sa-apres-clear'
@@ -1528,13 +1538,13 @@ test('L’auto allumé en cours de cadrage fait passer les requêtes suivantes e
   expect(await bandText($)).not.toMatch(/cadrage\sen\sauto/)
   await opusStep($)
   expect(steps).toEqual([
-    { model: 'fable', effort: 'medium' },
-    { model: 'fable', effort: 'high' },
-    { model: 'fable', effort: 'medium' },
+    { model: 'claude-opus-5-5', effort: 'high' },
+    { model: 'claude-opus-5-5', effort: 'xhigh' },
+    { model: 'claude-opus-5-5', effort: 'high' },
   ])
 })
 
-test('Le repli « Fable indisponible » d’un cadrage dont l’auto, rallumé, envoie d’ici : Opus xhigh au moins', { timeoutMs: 40000 }, async ($, on) => {
+test('Cadrage en auto, quota atteint : la pause ramène à l’effort du cadrage en manuel, le rallumage à celui du cadrage en auto', { timeoutMs: 40000 }, async ($, on) => {
   const steps = sentSteps(on)
   const w = await specDone($, on, { isDone: false })
   await $.turn.start({ text: 'x', turnId: 't9' })
@@ -1543,9 +1553,9 @@ test('Le repli « Fable indisponible » d’un cadrage dont l’auto, rallumé, 
   await settle(w.clock, 1)
   await $.turn.complete({ answer: '', durationMs: 10, isAborted: false, turnId: 't9', reason: 'error' })
   await settle(w.clock, 1)
-  // La pause « quota atteint » : sans l'auto, high au moins, comme avant.
+  // La pause « quota atteint » : sans l'auto, high au moins.
   await opusStep($)
-  // Deux clics le rallument : le cadrage repart sur Opus en xhigh au moins.
+  // Deux clics le rallument : xhigh au moins.
   await press($, 'auto-on')
   await press($, 'auto-confirm')
   await settle(w.clock, 1)
@@ -1553,20 +1563,19 @@ test('Le repli « Fable indisponible » d’un cadrage dont l’auto, rallumé, 
   await opusStep($)
   await playStep($, { model: 'claude-opus-5-5', effort: 'max' })
   expect(steps).toEqual([
-    { model: 'fable', effort: 'high' },
+    { model: 'claude-opus-5-5', effort: 'xhigh' },
     { model: 'claude-opus-5-5', effort: 'high' },
     { model: 'claude-opus-5-5', effort: 'xhigh' },
     { model: 'claude-opus-5-5', effort: 'max' },
   ])
-  expect(await bandText($)).not.toMatch(/Fable\s5\.2/)
 })
 
-test('Un /model tapé pendant un cadrage en auto garde son effet : high au moins sur le modèle choisi, sans réécriture du modèle', { timeoutMs: 40000 }, async ($, on) => {
+test('Un /model tapé pendant un cadrage en auto ne suspend que le modèle : l’effort du rôle reste un minimum, sur le modèle choisi', { timeoutMs: 40000 }, async ($, on) => {
   const steps = sentSteps(on)
   on('classic.PostModelSwitch', () => ({}))
   await specDone($, on, { isDone: false })
   await ($ as any).classic.PostModelSwitch({ session_id: 'sa', transcript_path: '/t', cwd: '', hook_event_name: 'PostModelSwitch', from_model: 'claude-opus-5-5', to_model: 'claude-opus-5-5', requested_model: 'opus', source: 'command', context_tokens: 0 })
   await opusStep($)
-  expect(steps).toEqual([{ model: 'claude-opus-5-5', effort: 'high' }])
-  expect(await bandText($)).toMatch(/effort\s:\shigh,\scadrage(?!\sen\sauto)/)
+  expect(steps).toEqual([{ model: 'claude-opus-5-5', effort: 'xhigh' }])
+  expect(await bandText($)).toMatch(/effort\s:\sxhigh,\scadrage\sen\sauto/)
 })

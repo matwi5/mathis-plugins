@@ -2,21 +2,31 @@
 // parcours trop longs avaient été coupés à l'affichage puis redonnés ; la règle « Court » n'avait
 // pas de borne. Les tests du côté du mod sont dans compte-rendu.test.ts ; celui-ci lit le skill.
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 const skill = readFileSync(new URL('../skills/compte-rendu/SKILL.md', import.meta.url), 'utf8')
 
-// Les tickets de jugement (en xhigh le temps du ticket) : nommés au rapport avec le coût de leurs groupes, d'après
+// Les tickets de jugement (à l'effort de leur rôle le temps du ticket) : nommés au rapport avec le coût de leurs groupes, d'après
 // le récap d'une mission de stats-board ; jamais le coût d'un ticket seul ; sans stats-board, coût non disponible.
 test('le compte rendu nomme les tickets de jugement et donne le coût de leurs groupes', () => {
   const sources = skill.slice(skill.indexOf('## 1. Rassembler les faits'), skill.indexOf('## 2. Rédiger'))
   for (const part of ['ligne « Judgement tickets »', 'charge le skill `stats-board:recap`', 'Le coût est celui du groupe, jamais d\'un ticket seul', 'Sans le plugin stats-board (le skill absent), le rapport nomme ces tickets et dit que le coût n\'est pas disponible'])
     assert.ok(sources.includes(part), `absent : « ${part} »`)
   const decided = skill.slice(skill.indexOf('## Décidé sans toi'), skill.indexOf('## Ce qui s\'est mal passé'))
-  assert.ok(decided.includes('Tickets de jugement, traités en xhigh le temps du ticket (sur Fable 5.2 high dans un groupe parti par « ↗ Fable ») : <id> (groupe <G>, <xhigh ou Fable 5.2 high>)'), 'la ligne des tickets de jugement manque à « Décidé sans toi »')
+  assert.ok(decided.includes('Tickets de jugement, traités en <l\'effort relevé que donnent les faits> le temps du ticket (sur Fable dans un groupe parti par « ↗ Fable » ou par un rôle réglé sur Fable) : <id> (groupe <G>, <cet effort, ou Fable>)'), 'la ligne des tickets de jugement manque à « Décidé sans toi »')
   assert.ok(decided.includes('(coût du groupe, pas du ticket)'), 'le coût n’est pas dit par groupe')
+})
+
+test('le compte rendu nomme les tickets de design juste après ceux de jugement, sans coût', () => {
+  const sources = skill.slice(skill.indexOf('## 1. Rassembler les faits'), skill.indexOf('## 2. Rédiger'))
+  assert.ok(sources.includes('ligne « Design tickets », les tickets « Design : oui »'), 'la ligne des faits n’est pas nommée')
+  assert.ok(sources.includes('leur coût ne se donne pas'), 'le coût des tickets de design n’est pas écarté')
+  const decided = skill.slice(skill.indexOf('## Décidé sans toi'), skill.indexOf('## Ce qui s\'est mal passé'))
+  const judged = decided.indexOf('« Tickets de jugement, traités en')
+  const designed = decided.indexOf('« Tickets de design, traités en <l\'effort relevé que donnent les faits> au moins le temps du ticket')
+  assert.ok(judged >= 0 && designed > judged, 'la ligne des tickets de design manque après celle des tickets de jugement')
 })
 
 // Une obligation du compte rendu décidée par la personne (un coût, un bilan, une question à lui poser) avait été
@@ -40,6 +50,17 @@ test('le skill et le README disent la borne et les sections non comptées de dep
   assert.ok(skill.includes(`Le rapport entier tient en ${max} lignes au plus, titres compris : ses lignes non vides, hors des sections ${sections.map(s => `« ${s} »`).join(' et ')}`), 'le skill ne dit pas la règle du code')
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8').split('\n').find(l => l.startsWith('- sections fixes : '))
   assert.ok(readme.includes(`le tout tient en ${max} lignes au plus, hors des lignes de « ${sections[0]} »`) && readme.includes(`et de « ${sections[1]} », lignes non vides et titres compris`), 'le README ne dit pas la règle du code')
+})
+
+// Les deux scripts de compte, cités à leur place par leur chemin dans le plugin installé, et présents.
+test('le skill fait compter le rapport et les états du tri par leurs scripts, et prend un fait tiers de la spec', () => {
+  const court = skill.split('\n').find(l => l.startsWith('- **Court.**'))
+  const tri = skill.split('\n').find(l => l.startsWith('- le partage d\'un tri, `tri.md`'))
+  for (const [line, name] of [[court, 'rapport-lignes'], [tri, 'tri-etats']]) {
+    assert.ok(line.includes(`node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.mjs"`), `${name}.mjs n'est pas cité`)
+    assert.ok(existsSync(new URL(`../scripts/${name}.mjs`, import.meta.url)))
+  }
+  assert.ok(skill.includes('se reprend de la spec ou des décisions du cadrage, avec leurs réserves, jamais de la demande telle qu\'elle a été donnée'))
 })
 
 test('le compte rendu a une borne chiffrée, et « Trouvé » se range par thème', () => {
@@ -229,7 +250,7 @@ test('le compte rendu a une section « Contexte et coût », entre « Pistes » 
 
 // Les choix tranchés par une case d'autonomie (« Réglage : <case> : … ») : un groupe à part, juste après la zone sensible,
 // avec la question entière et les options écartées lues dans le fichier de décisions ; les phrases des fichiers chargés
-// partout fusionnées sans relecture (case « Relecture après la fusion »), sous un titre à part, à relire avant la livraison.
+// partout ou des règles d'une mission, fusionnées sans relecture (case « Relecture après la fusion »), sous un titre à part, à relire avant la livraison.
 test('le compte rendu range à part les choix des cases d’autonomie et liste les phrases fusionnées sans relecture', () => {
   const decided = skill.slice(skill.indexOf('## Décidé sans toi'), skill.indexOf('## Ce qui s\'est mal passé'))
   for (const part of ['sous leur propre sous-titre « Tranché par réglage »', 'dont le texte commence par « Réglage : » (ou « Zone sensible : Réglage : » pour un choix sensible, rangé là seulement)', 'recopie la question entière et les options écartées, lues dans le `DECISIONS.md` de la mission à son entrée « acceptée par réglage (<case>) »'])
@@ -247,7 +268,7 @@ test('le compte rendu range à part les choix des cases d’autonomie et liste l
   assert.ok(sources.includes('(la zone sensible en tête, puis « Tranché par réglage », puis une origine par groupe)'), 'les faits ne nomment pas le groupe des cases')
 })
 
-// Chaque phrase ajoutée ou retirée d'un fichier chargé dans toutes les sessions, case cochée ou non, relue ou non :
+// Chaque phrase ajoutée ou retirée d'un fichier chargé dans toutes les sessions ou des règles d'une mission, case cochée ou non, relue ou non :
 // une section fixe juste après « Phrases fusionnées sans relecture », relue sur le diff de la mission limité à ces chemins.
 test('le compte rendu cite toujours les phrases changées des règles communes, dans leur section fixe', () => {
   const order = ['## Décidé sans toi', '## Phrases fusionnées sans relecture', '## Phrases changées des règles communes', '## Ce qui s\'est mal passé']
@@ -259,7 +280,8 @@ test('le compte rendu cite toujours les phrases changées des règles communes, 
   for (const part of [
     '- <fichier> : « <phrase ajoutée> » (ajoutée) ; « <phrase retirée> » (retirée).',
     'Toujours, que la case « Relecture après la fusion » soit cochée ou non et que tu aies relu ces phrases ou non',
-    "`git diff <base>..HEAD -- config/rules ':(glob)**/CLAUDE.md'`",
+    "`git diff <base>..HEAD -- config/rules ':(glob)**/CLAUDE.md' ':(glob)**/reference/regles-mission.md'`",
+    "ou des règles d'une mission de flow-board",
     "`git rev-list -1 --first-parent --before='<début de la mission> UTC' HEAD`, la date entre apostrophes avec sa zone",
     "Ces lignes comptent dans les 60 lignes du rapport : au-delà d'une dizaine de phrases, regroupe-les par fichier",
     'Aucune phrase changée : « Rien. ».',

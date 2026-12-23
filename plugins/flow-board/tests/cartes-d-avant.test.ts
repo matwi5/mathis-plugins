@@ -8,7 +8,7 @@ import { newRun } from '../hooks/model.ts'
 import { emptyWaitlist, pistesOf, type Piste, type Waitlist } from '../hooks/pistes.ts'
 import { retroCard } from '../hooks/retro-coo.ts'
 import type { Run } from '../types'
-import { COO, PANE, PLUGIN, TOOL, openCoo, seatOf, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { COO, PANE, PLUGIN, TOOL, openCoo, seatOf, seedBoard, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
 import { allTexts, findAny, pressAny } from './page-coo.ts'
 
 // Les cartes d'avant la mise à jour : l'ancien état des cartes d'une discussion (`cooCards`, dans son état) passe dans
@@ -89,7 +89,8 @@ const cooHere = async ($: any, on: any, now: number, runs: Run[] = [], cards?: u
   const w = world(on)
   w.ids.now = 'session-COO'
   if (cards) putCards(w, cards)
-  writeBoard(w, b => ({ ...b, runs }))
+  if (runs.length > 0) writeBoard(w, b => ({ ...b, runs }))
+  else seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   await settle(clock, 6)

@@ -5,7 +5,7 @@ Marketplace de plugins Claude Code (`plugins/`), règles communes à importer da
 ## Commandes
 
 ```bash
-scripts/check.sh <plugin>...                # tous les contrôles d'un plugin, arrêtés au premier échec (scripts\check.cmd sous Windows)
+scripts/check.sh <plugin>...                # tous les contrôles d'un plugin, arrêtés au premier échec, sauf l'arbre « Architecture » signalé et en échec à la fin (scripts\check.cmd sous Windows)
 scripts/check.sh --fix <plugin>...          # réécrit l'arbre « Architecture » du README (hooks/ et tests/), commentaires gardés
 claude plugin validate .                    # la marketplace et ses entrées
 git config core.hooksPath scripts/hooks     # installe le hook pre-commit (validate et tests des plugins touchés)

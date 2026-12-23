@@ -74,10 +74,10 @@ export type HeadedState = Omit<RangementState, 'postponed'>
  * d'une relecture réussie (fichier de coordination relu) ; alors seulement les remises demandées levées se lèvent, la
  * tête se note pour le jugement de fin de tour, les remises qui ne sont plus dues s'oublient, et le bloc « Projet » se
  * met à jour (à l'heure `at`). Une lecture ratée ne note aucune tête (la fin de ce tour ne juge rien : jamais la tête
- * d'un relevé plus ancien) et ne change rien des remises. `isClick` : un tour d'un clic ou d'une livraison, sans tâche en
- * tête (ni tête notée), le reste comme ailleurs.
+ * d'un relevé plus ancien) et ne change rien des remises. `isClick` : un tour d'un clic, ou pendant une livraison ouverte
+ * ou illisible, ou l'ouverture du COO par un bouton (`'opening'`), sans tâche en tête (ni tête notée), le reste comme ailleurs.
  */
-export const headedNow = (s: CooStatement, state: HeadedState, root: unknown, isRead: boolean, at = 0, isClick = false): Headed => {
+export const headedNow = (s: CooStatement, state: HeadedState, root: unknown, isRead: boolean, at = 0, isClick: boolean | 'opening' = false): Headed => {
   if (isRead && isLiftAsked) {
     postponedSessions.clear()
     postponedMissions.clear()
@@ -130,6 +130,12 @@ export const judgeHead = (snap: HeadSnapshot, fresh: HeadFresh, tidy: TidyUp | n
   return verdict
 }
 
+/** Le compte du rangement tiré d'une relecture fraîche hors d'une fin de tour (le clic de la case « Livrer sans dépôt distant »), à l'heure `at` ; ni la tête ni le jugement ne changent. */
+export const noteTidyUp = (tidy: TidyUp, at: number): void => {
+  tidyUp = tidy
+  tidyUpAt = at
+}
+
 /** Le dernier jugement de fin de tour (null : aucun). */
 export const verdictNow = (): 'done' | 'not-done' | null => verdict
 
@@ -138,8 +144,8 @@ export const tidyUpNow = (): TidyUp | null => tidyUp
 
 /**
  * Ce que le bloc « Projet » montre du rangement : le compte tiré des listes que la surveillance tient à jour (`live`, relevées à
- * l'heure `liveAt` ; null quand le fichier de coordination n'est pas relu), sauf quand un relevé ou une fin de tour a
- * relu plus tard (la fin du tour arrivée avant la surveillance suivante) ; sans l'un ni l'autre, rien.
+ * l'heure `liveAt` ; null quand le fichier de coordination n'est pas relu), sauf quand un relevé, une fin de tour ou un clic
+ * de la case « Livrer sans dépôt distant » a relu plus tard (avant la surveillance suivante) ; sans l'un ni l'autre, rien.
  */
 export const tidyUpShown = (live: TidyUp | null, liveAt: number): TidyUp | null => (tidyUp !== null && (live === null || tidyUpAt > liveAt) ? tidyUp : live)
 
@@ -154,3 +160,6 @@ export const resetRangementMemory = (): void => {
   tidyUp = null
   tidyUpAt = 0
 }
+
+/** Le champ `tidyUp` du relevé de la vue, absent sans compte. */
+export const withTidyUp = (t: TidyUp | null): { tidyUp?: TidyUp } => (t === null ? {} : { tidyUp: t })

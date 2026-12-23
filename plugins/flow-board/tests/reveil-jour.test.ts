@@ -403,6 +403,16 @@ test('réveil refusé, référence du manager relue : sa ligne de ListAgents d�
   expect(r).toContain(`« ${reopenNotice(b.title)} »`)
 })
 
+test('réveil refusé, la mission a noté son numéro : la consigne cite les deux titres de sa discussion ; le reste ne change pas', { timeoutMs: 30000 }, async ($, on) => {
+  const b = { ...missionB(), shortNumber: { n: 51, at: T0 + 20 } }
+  const { w } = await seeded($, on, b)
+  w.deliver.ok = false
+  const r = String(((await $.tool.call({ tool: TOOL, set: [{ id: 't1', status: 'done' }] } as any)) as any).result)
+  expect(w.sends).toEqual([{ to: 'session-B', text: DAY_WAKE_TEXT }])
+  expect(r).toContain(`send with SendMessage, to the session of ListAgents titled « M51 Mission B », or, if there is none, the one titled « Mission B » (never a session whose title starts with either of them followed by « · » or « > »), exactly this text and nothing else: « ${DAY_WAKE_TEXT} »`)
+  expect(r).toContain(`« ${reopenNotice(b.title)} »`)
+})
+
 test('réveil refusé, référence relue hors forme : la consigne ne désigne la session que par le titre', { timeoutMs: 30000 }, async ($, on) => {
   const b = missionB()
   const { w } = await seeded($, on, b)
@@ -935,6 +945,8 @@ test('mission réveillée, plus aucune retenue : la ligne du réveil et « No ot
 
 test('sans message de réveil, la réponse ne change pas : autre message, message tapé, réveil du COO, appel d’un spécialiste', { timeoutMs: 30000 }, async ($, on) => {
   await heldB($, on)
+  // La première réponse d'une discussion sans message porte aussi la note des rôles (`roles-note.test.ts`) : elle est dite d'abord.
+  await flowSays($)
   const plain = await flowSays($)
   expect(plain).not.toContain(WOKEN_LINE)
   for (const sent of [

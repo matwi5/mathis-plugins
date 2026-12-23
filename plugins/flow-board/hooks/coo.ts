@@ -8,7 +8,7 @@
 import type { Board, Liveness, Relay, Run, TicketGroup, WaitsUser } from '../types'
 import { currentPhase, shownGroupId, mayBeReopened } from './basics.ts'
 import { C, SKILLS } from './catalog.ts'
-import { COO_EFFORT, effortSent } from './effort.ts'
+import { DEFAULT_ROLES, EFFORT_LEVELS, cooSetting, effortSent, type LeadEffort } from './effort.ts'
 import { asciiJson, consentDay, isGroupId, isOwnBranch, isSafeId, neutralInPrompt, neutralLine, shellQuote } from './closing.ts'
 import { isClosedLink } from './link.ts'
 import { withRelay } from './relay.ts'
@@ -25,7 +25,9 @@ import { PISTE_STATE_FR, WAITLIST_REPO_FILE, type Piste, type PisteRefusal, type
 import { isPairDead, type NightBlock, type NightMissionView, type NightMorning, type NightReopen, type NightStop } from './night.ts'
 import type { CooNumbers } from './numbers.ts'
 import type { AutonomyCaseId, AutonomyCases } from './autonomy-setting.ts'
+import type { CooRoles } from './roles-view.tsx'
 import { isHandOpenedNeverAuto, type DefaultModeState } from './default-mode-setting.ts'
+import type { NoRemoteState } from './no-remote-setting.ts'
 import { roadNodes } from './road.ts'
 import type { RoadNode } from './svg.ts'
 import { untitledIds, type RoadmapTitles } from './titles.ts'
@@ -148,11 +150,13 @@ export const REPORT_PAUSED = 'Rapport prêt, mission en pause : reprends-la pour
 /**
  * La carte de livraison : `ready` (des rapports validés, rien ne part avant le clic « ▶ Livrer »), `running`
  * (une étape lancée, son issue attendue), `failed` (une étape échouée, la suite arrêtée), `paused` (l'étape
- * suivante attend un clic, après un rechargement), `unread` (l'état ne se lit pas : rien ne part). `isArmed` :
+ * suivante attend un clic, après un rechargement ou un `origin` apparu), `unread` (l'état ne se lit pas : rien ne part). Des
+ * rapports validés, mais rien que ce bouton puisse livrer, donc sans lui : `by-hand` (sans dépôt distant, la case « Livrer sans
+ * dépôt distant » pas lue cochée : la personne tape les commandes dans la mission), `no-git` (pas un dépôt git). `isArmed` :
  * ce processus enchaîne lui-même l'étape suivante.
  */
 export type CooDelivery = {
-  state: 'ready' | 'running' | 'failed' | 'paused' | 'unread'
+  state: 'ready' | 'by-hand' | 'no-git' | 'running' | 'failed' | 'paused' | 'unread'
   missions: string[]
   commits: { mission: string | null; lines: string[] }[]
   /** Les missions pas finies à groupes déjà confiés : la carte recommande d'attendre. */
@@ -163,12 +167,30 @@ export type CooDelivery = {
   step?: string
   /** Les commits qui partiront au-delà de ceux que la carte liste. */
   more?: number
+  /** Sans dépôt distant auquel comparer : la mission depuis le début de laquelle les commits sont comptés. */
+  since?: string
   /** Ce que la carte montre (missions, branche relevée) : le clic « ▶ Livrer » ne vaut que pour elle. */
   key?: string
   /** L'étape nommée (`step`) est le rangement : le tableau de bord la mène et en rend l'issue, sa sortie est « ✕ Finir sans ranger ». */
   isTidy?: boolean
   isArmed: boolean
+  /**
+   * Livraison sans dépôt distant, déclarée par la personne. Lancée : un `origin` là, ou pas relu, arrête aussi son
+   * enchaînement. Prête : le relevé redit de ne jamais relier ni pousser ce dossier.
+   */
+  isNoRemote?: boolean
+  /** Livraison lancée sans dépôt distant, une étape que Claude mène attend un départ, et la mesure gardée dit « distant » : rien d'autre ne part. */
+  isOriginBack?: boolean
 }
+
+/**
+ * Les états de la carte de livraison qui retiennent la tâche en tête du relevé : une livraison ouverte, ou un état
+ * illisible (une livraison est peut-être en cours). Nommés un à un : un état ajouté plus tard ne la retient pas de lui-même.
+ */
+const HEAD_HOLDERS: ReadonlySet<CooDelivery['state']> = new Set(['running', 'failed', 'paused', 'unread'])
+
+/** Cette carte de livraison retient la tête du relevé ; des rapports validés qui attendent (`ready`, `by-hand`, `no-git`) et aucune carte, non. */
+export const holdsHead = (delivery: CooDelivery | undefined): boolean => delivery !== undefined && HEAD_HOLDERS.has(delivery.state)
 
 /**
  * Une réponse donnée chez le COO qui ne s'applique pas encore : la mission n'est ouverte dans aucune
@@ -226,10 +248,20 @@ export type CooStatement = {
    * n'est pas rendue ; la vue du COO le pose toujours.
    */
   defaultMode?: DefaultModeState
+  /**
+   * La déclaration « Livrer sans dépôt distant » relue à l'instant (`no-remote-store.ts`), posée par la vue du COO dans un
+   * projet « sans distant » seulement : absente, la section « Livraison » de la page « Réglages » n'est pas rendue.
+   */
+  noRemote?: NoRemoteState
+  /**
+   * Le modèle et l'effort de chaque rôle relus à l'instant (`roles-view.tsx`), posés par la vue du COO : absents, la section
+   * « Modèles et efforts » de la page « Réglages » n'est pas rendue.
+   */
+  roles?: CooRoles
   waits: CooWait[]
   /** Les rapports des missions à leur compte rendu, à lire et valider ici. */
   reports?: CooReport[]
-  /** La livraison : à lancer (« ▶ Livrer »), en cours, arrêtée ou à reprendre. */
+  /** La carte de livraison, dans un des états de `CooDelivery` ; absente quand rien n'est à livrer, ou que le fichier de coordination ne se lit pas. */
   delivery?: CooDelivery
   /** Les décisions des missions et leurs oppositions, relevées à l'instant. */
   decisions?: CooDecisions
@@ -254,6 +286,8 @@ export type CooStatement = {
   outside?: OutsideCommits[]
   /** L'effort choisi dans la discussion du COO, relevé sur sa dernière requête (avant la règle du COO) ; null s'il n'est pas connu. */
   effort: string | null
+  /** La règle du rôle « COO », d'après le réglage relu pour ce relevé ; absente : celle de son défaut. */
+  cooRule?: LeadEffort
   /** `BRIEF.md` à la racine du projet ; null quand la lecture n'a pas répondu. */
   hasBrief: boolean | null
   /** La feuille de route du projet, relue par le mod ; absente quand elle n'a pas été relue. */
@@ -1034,19 +1068,26 @@ const deliveryLine = (d: CooDelivery): string => {
   const missions = d.missions.map(m => neutralQuoted(m, 80)).join(', ')
   if (d.state === 'unread') return '- Delivery: its state could not be read, so nothing runs; tell the user.'
   if (d.state === 'ready')
-    return `- Delivery ready for ${missions}: the user starts it with « ▶ Livrer » on the delivery card of the Coordination view, never by a message (you never run /project:version, /project:push or /project:pr yourself here)${waitHint(d)}.`
+    return `- Delivery ready for ${missions}: the user starts it with « ▶ Livrer » on the delivery card of the Coordination view, never by a message (you never run /project:version, /project:push or /project:pr yourself here)${waitHint(d)}.${d.isNoRemote ? " This project delivers without a remote of its working folder, as the user declared in « Réglages »: its steps follow the project's CLAUDE.md; never add a remote to this folder, never push it." : ''}`
+  if (d.state === 'by-hand')
+    return `- Delivery by hand for ${missions}: this project has no remote, and the user has not ticked « Livrer sans dépôt distant » (page « Réglages »), so the delivery card has no « ▶ Livrer ». The card tells the user to type /project:version, then /project:push, in the discussion of each mission (never here: typed here, they close no mission). You never run them yourself.`
+  if (d.state === 'no-git')
+    return `- No delivery for ${missions}: this project is not a git repository, so /project:version and /project:push cannot run; the delivery card says so and has no « ▶ Livrer ».`
   const step = d.step ? neutralQuoted(d.step, 40) : 'its next step'
+  const origin = d.isOriginBack ? ' A remote named « origin » is now in the working folder: no other step you lead runs while it is there, whatever the user clicks; tell the user, and never remove it yourself.' : ''
   // Le rangement : le tableau de bord le mène et en rend l'issue ; Claude n'en rend jamais.
   if (d.isTidy) {
     if (d.state === 'failed') return `- Delivery shipped for ${missions}, its last step « rangement » (tidy-up) stopped: tell the user; the card offers « ↻ Réessayer » or « ✕ Finir sans ranger ».`
     return `- Delivery shipped for ${missions}: its last step, « rangement » (tidy-up), is run by the dashboard itself, which sends you its tasks one message at a time, checks each at the end of your turn and renders its outcome; do each task fully, and never report it with the flow tool${d.isArmed ? '' : '; it is not running now and waits for the user’s « ▶ Reprendre à rangement » or « ✕ Finir sans ranger » on the card'}.`
   }
   if (d.state === 'running')
-    return `- Delivery under way for ${missions}: step ${step} runs; when it ends, report its outcome with the flow tool, {"delivery": {"step": "<version|push|pr|project>", "ok": true or false, "detail": "<what it did: the version set, where it pushed, the PR address; or why it failed>"}}; the dashboard runs the next step only on success${d.isArmed ? '' : ' and a click of the user (« ▶ Reprendre »)'}.`
-  if (d.state === 'failed') return `- Delivery stopped at ${step} for ${missions}: tell the user; the card offers « ↻ Réessayer » (that step only) or « ✕ Abandonner ».`
+    return `- Delivery under way for ${missions}: step ${step} runs; when it ends, report its outcome with the flow tool, {"delivery": {"step": "<version|push|pr|project>", "ok": true or false, "detail": "<what it did: the version set, where it pushed, the PR address; or why it failed>"}}; the dashboard runs the next step only on success${d.isArmed ? '' : ' and a click of the user (« ▶ Reprendre »)'}.${origin}`
+  if (d.state === 'failed') return `- Delivery stopped at ${step} for ${missions}: tell the user; the card offers « ↻ Réessayer » (that step only) or « ✕ Abandonner ».${origin}`
+  // Reste la livraison en pause : un état ajouté sans sa ligne ne compile pas.
+  d.state satisfies 'paused'
   return d.isArmed
-    ? `- Delivery under way for ${missions}: the next step, ${step}, starts by itself once you are idle.`
-    : `- Delivery interrupted for ${missions} (reload, or a step checked): the next step, ${step}, waits for the user's « ▶ Reprendre » on the card.`
+    ? `- Delivery under way for ${missions}: the next step, ${step}, starts by itself once you are idle.${origin}`
+    : `- Delivery interrupted for ${missions} (reload, ${d.isNoRemote ? 'a step checked, or a remote « origin » that appeared or could not be read again' : 'or a step checked'}): the next step, ${step}, waits for the user's « ▶ Reprendre » on the card.${origin}`
 }
 
 /** Les entrées d'une feuille de route lue ; aucune quand elle manque, ne se lit pas ou est hors format. */
@@ -1467,8 +1508,11 @@ export const statementText = (s: CooStatement): string => {
     for (const o of s.outside!) lines.push(`- ⚠ main a reçu ${o.count} commit(s) hors mission sur des fichiers du groupe ${shownGroupId(o.group)} de ${neutralQuoted(o.mission, 80)} (mission id ${neutralQuoted(o.missionId, 40)}).`)
   }
   if (s.night?.blocks && s.night.id !== undefined) lines.push(...nightLines(s.night.until, s.night.id, s.night.blocks, s.missions, s.night.reopens ?? {}))
-  const sent = s.effort === null ? null : effortSent(COO_EFFORT, s.effort)
-  lines.push(`Effort chosen in this discussion: ${s.effort === null ? 'unknown (ask the user once)' : s.effort}${sent !== null && sent !== s.effort ? `; the mod sends its requests in ${sent} (COO rule)` : ''}.`)
+  const rule = s.cooRule ?? cooSetting(DEFAULT_ROLES).rule
+  const sent = s.effort === null ? null : effortSent(rule, s.effort)
+  // Un xhigh ou un max laissé : l'effort du rôle, que le point d'ouverture du COO cite (skill du COO).
+  const isLeft = s.effort !== null && sent === s.effort && EFFORT_LEVELS.has(s.effort) && s.effort !== rule.level
+  lines.push(`Effort chosen in this discussion: ${s.effort === null ? 'unknown (ask the user once)' : s.effort}${sent !== null && sent !== s.effort ? `; the mod sends its requests in ${sent} (COO rule)` : ''}.${rule.how === 'session' ? ` The COO role is set to ${rule.level}, suspended for the effort: the one the user typed here wins, until « ↩ Réglage du rôle » in the banner.` : isLeft ? ` The COO role is set to ${rule.level}; the mod leaves this higher effort as is.` : ''}`)
   lines.push(`BRIEF.md at the project root: ${s.hasBrief === null ? 'unknown' : s.hasBrief ? 'present' : 'missing (offer to write it with the user, never invent a goal)'}.`)
   lines.push(archiveLine(s.archive))
   if (s.roadmap) lines.push(...roadmapLines(s.roadmap))
@@ -1695,7 +1739,7 @@ const defaultModeLine = (state: DefaultModeState | undefined): string | null => 
   const tail = "Only the user's click in that page writes this setting: never write it yourself."
   const body =
     state === 'auto'
-      ? 'auto. On a ready card written "auto", on a retro card and on a « Pistes de rétro » card, « Lancer en auto » comes first; a card you wrote "manual" keeps « Lancer en manuel » first; an xhigh card only has « Lancer en manuel ».'
+      ? 'auto. On a ready card written "auto", on a retro card and on a « Pistes de rétro » card, « Lancer en auto » comes first; a card you wrote "manual" keeps « Lancer en manuel » first; an xhigh card you wrote only has « Lancer en manuel » (a retro card and a « Pistes de rétro » card keep both buttons).'
       : state === 'manual'
         ? 'manual. « Lancer en manuel » comes first on every ready card, whatever its mode: never tell the user that a card puts auto first. Keep writing "auto" unless something calls for manual.'
         : state === 'never'

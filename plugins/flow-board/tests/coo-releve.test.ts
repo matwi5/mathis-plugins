@@ -106,6 +106,23 @@ test('un budget gardé en texte par le registre (« 32000 ») part tel quel : le
   const text = statementText(cooStatement(board(), { now: NOW, effort: '32000' }))
   expect(text).toMatch(/Effort chosen in this discussion: 32000\./)
   expect(text).not.toMatch(/the mod sends its requests in/)
+  expect(text).not.toMatch(/The COO role is set to/)
+})
+
+test('un effort choisi plus haut que celui du rôle, laissé par le mod : le relevé donne celui du rôle, que le COO cite', () => {
+  const told = (effort: string, level: 'medium' | 'xhigh') => statementText({ ...cooStatement(board(), { now: NOW, effort }), cooRule: { level, rule: 'coo', how: 'medium' } })
+  expect(told('xhigh', 'medium')).toMatch(/Effort chosen in this discussion: xhigh\. The COO role is set to medium; the mod leaves this higher effort as is\./)
+  expect(told('max', 'xhigh')).toMatch(/Effort chosen in this discussion: max\. The COO role is set to xhigh;/)
+  expect(told('xhigh', 'xhigh')).not.toMatch(/The COO role is set to/)
+  expect(told('medium', 'medium')).not.toMatch(/The COO role is set to/)
+})
+
+test('un effort tapé chez le COO : le relevé dit la suspension et donne encore l’effort du rôle', () => {
+  const told = (effort: string) => statementText({ ...cooStatement(board(), { now: NOW, effort }), cooRule: { level: 'medium', rule: 'coo', how: 'session' } })
+  for (const effort of ['xhigh', 'low']) {
+    expect(told(effort)).toMatch(new RegExp(`Effort chosen in this discussion: ${effort}\\. The COO role is set to medium, suspended for the effort: `))
+    expect(told(effort)).not.toMatch(/the mod sends its requests in/)
+  }
 })
 
 test('un groupe encore confié dont le worker a laissé son compte rendu final au relais : « reported », jamais « working »', () => {

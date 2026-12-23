@@ -306,7 +306,10 @@ def uses(mask_text, ranges):
             if i > 0 and mask_text[i - 1] == "." and not mask_text[max(0, i - 3):i] == "...":
                 continue
             after = mask_text[m.end():m.end() + 4].lstrip(" \t")
-            before = mask_text[:i].rstrip(" \t")[-1:] or "\n"
+            head = i  # sans copier ce qui précède : une copie par mot rendait la lecture quadratique (23 s sous Windows)
+            while head > 0 and mask_text[head - 1] in " \t":
+                head -= 1
+            before = mask_text[head - 1:head] or "\n"
             if re.match(r"\??:(?!:)", after) and before in "{,;(\n":
                 continue
             if is_method_declaration(mask_text, m.start(), m.end()):
@@ -800,6 +803,7 @@ def main(argv):
 if __name__ == "__main__":
     try:
         sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     except Exception:
         pass
     sys.exit(main(sys.argv[1:]))

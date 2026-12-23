@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { codeReviewSkill, criteria, isGroupId, isSafeSkillPath, isSafePath, isSafeRange, isTicketId, readTicket, render, ConsignesError } from '../scripts/consignes.mjs'
+import { codeReviewSkill, criteria, isGroupId, isSafeSkillPath, isSafePath, isSafeRange, isTicketId, readTicket, render, securityZones, ConsignesError } from '../scripts/consignes.mjs'
 import { CORPUS, NON_TEXT } from './corpus.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/consignes.mjs', import.meta.url))
@@ -78,6 +78,7 @@ test('sans invariant : un fichier conforme au gabarit, sans trou ni ligne entre 
     assert.ok(!text.includes('Passe « bogues »'), 'une ligne d’invariant sans invariant')
     assert.ok(!text.includes('Relecture du fond'), 'une ligne de lecteur sans lecteur')
     assert.ok(!text.includes("D'autres missions"), 'une ligne de chemins sans --chemins')
+    assert.ok(!text.includes('Zones de sécurité'), 'une ligne de zones sans --zones-securite')
     assert.match(out.stdout, /consignes-05\.md/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -96,6 +97,8 @@ test('avec invariant, lecteur, chemins, tickets faits et choix de la session : c
     const text = readFileSync(join(dir, 'c.md'), 'utf8')
     assert.match(text, /^# Consignes de la revue : ticket 06 « Sensible »\n/)
     assert.ok(text.includes("« un fichier de totaux n'est jamais réécrit vide »"), 'l’invariant manque')
+    // La passe « bogues » d'un ticket qui a un invariant liste tous les écrivains d'une donnée gardée.
+    assert.ok(text.includes('pour chaque constat sur un chemin qui écrit une donnée gardée, elle donne la liste de tous les écrivains de ce champ, par une recherche citée (la commande et son résultat), et lesquels portent le même défaut'), 'la liste des écrivains manque')
     assert.ok(!text.includes('« «'), 'des guillemets doublés')
     assert.match(text, /le lecteur visé : Mathis\./)
     assert.ok(text.includes("- D'autres missions commitent sur la branche : seulement `git diff refs/worktree/flow-board/06^..refs/worktree/flow-board/06 -- scripts CLAUDE.md`."))
@@ -1029,5 +1032,90 @@ test('les consignes du projet qui sont un lien, un dossier, illisibles ou trop g
     rmSync(dir, { recursive: true, force: true })
     rmSync(job, { recursive: true, force: true })
     rmSync(outside, { recursive: true, force: true })
+  }
+})
+
+// Revue de sécurité désactivée : la passe « bogues » d'un ticket sensible reçoit les zones de la section 1 de la
+// méthode de sécurité. Les sessions les recopiaient à la main ; `--zones-securite` les écrit d'après la méthode
+// de son propre plugin, jamais d'un chemin reçu.
+const METHOD = readFileSync(new URL('../reference/revue-securite.md', import.meta.url), 'utf8')
+
+test('--zones-securite écrit les zones de la section 1 de la méthode de sécurité dans les consignes d’un ticket', () => {
+  const dir = project()
+  try {
+    const out = run(dir, 'travail/chantier/issues/05-outil.md', 'a..b', 'c.md', '--zones-securite', '--chemins', 'scripts')
+    assert.equal(out.status, 0, out.stderr)
+    const text = readFileSync(join(dir, 'c.md'), 'utf8')
+    const line = text.split('\n').find(l => l.startsWith('- Zones de sécurité'))
+    assert.ok(line, 'la ligne des zones manque')
+    assert.ok(line.includes('(la revue de sécurité est désactivée pour le projet : aucun relecteur de sécurité ne tourne)'), line)
+    assert.ok(line.includes('la passe « bogues » signale comme Important un défaut dans l\'une de ces zones'), line)
+    assert.ok(line.endsWith(`: ${securityZones(METHOD)}.`), line)
+    // La liste vient du texte de la méthode : la première zone, et la phrase de ce qui n'en fait pas partie.
+    assert.ok(line.includes(': secrets et jetons (masquage compris), dépendances et code tiers lancé, publication'), line)
+    assert.ok(line.includes('En dehors : un fichier sous `~/.claude` écrit par une autre session du compte n\'est pas une entrée hostile'), line)
+    assert.ok(!line.includes('Une valeur relue'), 'la liste déborde sur la phrase suivante de la méthode')
+    // L'option ne prend pas l'argument qui la suit : --chemins reste rempli.
+    assert.ok(text.includes('-- scripts`.'), 'l’option a mangé l’argument suivant')
+    assert.ok(!/<[^>\n]+>/.test(text))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sans --zones-securite, la sortie est celle d’avant ; l’option est refusée pour la revue d’un groupe et de sécurité', () => {
+  const dir = project()
+  try {
+    assert.equal(run(dir, 'travail/chantier/issues/05-outil.md', 'a..b', 'sans.md').status, 0)
+    assert.equal(run(dir, 'travail/chantier/issues/05-outil.md', 'a..b', 'avec.md', '--zones-securite').status, 0)
+    const without = readFileSync(join(dir, 'sans.md'), 'utf8')
+    const lines = readFileSync(join(dir, 'avec.md'), 'utf8').split('\n')
+    // La sortie d'avant, à la seule ligne des zones près.
+    assert.equal(lines.filter(l => !l.startsWith('- Zones de sécurité')).join('\n'), without)
+    assert.equal(lines.filter(l => l.startsWith('- Zones de sécurité')).length, 1)
+    for (const mode of ['--groupe', '--securite']) {
+      const out = run(dir, mode, 'J', 'a..abc1234', 'g.md', 'travail/chantier/issues/05-outil.md', '--zones-securite')
+      assert.equal(out.status, 1, mode)
+      assert.match(out.stderr, /^ÉCHEC : --zones-securite ne vaut que pour la revue d'un ticket/)
+      assert.equal(existsSync(join(dir, 'g.md')), false)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('securityZones : une section 1 absente, ou sans sa liste, lève ; la liste s’arrête au titre suivant', () => {
+  assert.throws(() => securityZones('# Méthode\n\n## 2. Autre\n\nune zone de cette liste : a. En dehors : b. Fin.\n'), /section 1 .* introuvable/)
+  assert.throws(() => securityZones('# Méthode\n\n## 1. Quand\n\nRien ici.\n\n## 2. Autre\n\nune zone de cette liste : a. En dehors : b.\n'), /sans sa liste de zones/)
+  assert.equal(securityZones('## 1. Quand\n\nune zone de cette liste : a, b ; c. En dehors : d\nsur deux lignes. Suite.\n'), 'a, b ; c. En dehors : d sur deux lignes')
+  assert.equal(securityZones('## 1. Quand\r\n\r\nune zone de cette liste : a. En dehors : b.\r\n### Critère\r\nx\r\n'), 'a. En dehors : b')
+})
+
+test('de bout en bout : une méthode de sécurité sans section 1 fait échouer --zones-securite, sans fichier ni dossier du relecteur', () => {
+  const root = sandbox()
+  try {
+    const flowBoard = join(root, 'flow-board')
+    for (const file of ['scripts/consignes.mjs', 'scripts/snapshot.mjs', 'reference/consignes-revue.md']) {
+      mkdirSync(join(flowBoard, dirname(file)), { recursive: true })
+      writeFileSync(join(flowBoard, file), readFileSync(new URL(`../${file}`, import.meta.url)))
+    }
+    writeFileSync(join(flowBoard, 'reference', 'revue-securite.md'), '# Méthode\n\n## 2. Périmètre\n\nRien.\n')
+    const dir = project()
+    const job = realpathSync(mkdtempSync(join(tmpdir(), 'zones-job-')))
+    try {
+      const out = spawnSync(process.execPath, [join(flowBoard, 'scripts', 'consignes.mjs'), 'travail/chantier/issues/05-outil.md', 'a..b', 'c.md', '--zones-securite', '--relecteur', '05'], { cwd: dir, encoding: 'utf8', env: envOf(job) })
+      assert.equal(out.status, 1, out.stdout)
+      assert.match(out.stderr, /^ÉCHEC : section 1 de la méthode de la revue de sécurité \(revue-securite\.md\) introuvable/)
+      assert.equal(existsSync(join(dir, 'c.md')), false)
+      assert.deepEqual(readdirSync(job), [])
+      // La même copie, sans l'option : la méthode n'est pas lue, le fichier s'écrit.
+      const plain = spawnSync(process.execPath, [join(flowBoard, 'scripts', 'consignes.mjs'), 'travail/chantier/issues/05-outil.md', 'a..b', 'c.md'], { cwd: dir, encoding: 'utf8', env: envOf() })
+      assert.equal(plain.status, 0, plain.stderr)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(job, { recursive: true, force: true })
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

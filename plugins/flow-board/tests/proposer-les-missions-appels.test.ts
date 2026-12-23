@@ -2,7 +2,7 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 
-import { TOOL, openCoo, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { TOOL, openCoo, seedBoard, settle, start, world, type World } from './monde-coordination.ts'
 import { storageMode } from './stockage.ts'
 
 // Les appels de l'outil flow que dicte la section « Proposer les missions » du skill du COO (skills/coo/SKILL.md), rejoués
@@ -44,7 +44,7 @@ const cooHere = async ($: any, on: any, roadmap: string) => {
   const w = world(on)
   w.ids.now = 'session-COO'
   w.files[ROADMAP_FILE] = roadmap
-  writeBoard(w, b => b)
+  seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   await settle(clock, 6)

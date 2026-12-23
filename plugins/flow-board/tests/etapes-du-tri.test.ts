@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { activeRun } from '../hooks/basics.ts'
-import { SKILLS } from '../hooks/catalog.ts'
+import { SKILLS, hintOf as stepHint } from '../hooks/catalog.ts'
+import { DEFAULT_ROLES } from '../hooks/effort.ts'
 import { applyReport, applySkill, emptyBoard, newRun, suggestionsFor } from '../hooks/model.ts'
 import type { Board, Run } from '../types'
 
@@ -27,8 +28,8 @@ test('l’étape « Conséquences sensibles » du tri est celle des parcours de 
 })
 
 test('la Recommandation du tri cherche et cite les décisions comme l’Arbre des décisions des cadrages, mot pour mot', () => {
-  const tree = SKILLS['grill-with-docs']!.steps.find(s => s.id === 'tree')!.hint
-  const recommend = SKILLS.triage!.steps.find(s => s.id === 'recommend')!.hint
+  const tree = stepHint(SKILLS['grill-with-docs']!.steps.find(s => s.id === 'tree')!, true, DEFAULT_ROLES)
+  const recommend = stepHint(SKILLS.triage!.steps.find(s => s.id === 'recommend')!, true, DEFAULT_ROLES)
   const where = tree.slice(tree.indexOf('search its term in ') + 'search its term in '.length, tree.indexOf(' and cite in the question '))
   const cite = tree.slice(tree.indexOf('cite in the question ') + 'cite in the question '.length)
   expect(where.startsWith('every decision file')).toBe(true)
@@ -142,6 +143,8 @@ test('la consigne rendue au chargement de /triage porte les consignes de cadrage
   expect([...order].sort((a, b) => a - b)).toEqual(order)
   // La recherche des décisions déjà prises, avant de recommander.
   expect(hintOf('recommend', 'grill')).toContain("before recommending, search the decisions already taken: the entry's term in every decision file of the project (those its CLAUDE.md names, not only this mission's)")
+  expect(hintOf('recommend', 'grill')).toContain('none of these searches puts a word of an entry in a shell command, and a sensitive « corrige » row also has the search of the common nouns of its object')
+  expect(hintOf('recommend', 'grill')).toContain('a recommendation against a decision found says so, and with local files its row becomes a « question »')
   expect(hintOf('recommend', 'grill')).not.toContain('then wait')
   // La lecture de la fonction nommée et la question du cycle de vie, pour une entrée sensible.
   expect(hintOf('verify', 'recommend')).toContain('for an entry in a sensitive area, read the function it names and the paths that write, merge, erase its data or read it to make a decision, and ask its lifecycle question')

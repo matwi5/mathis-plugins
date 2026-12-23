@@ -5,7 +5,9 @@ un faux `~/.claude` et un faux dossier temporaire : python3 -m unittest discover
 
 import io
 import json
+import ntpath
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -13,7 +15,7 @@ import time
 import types
 import unittest
 from contextlib import redirect_stdout
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -96,6 +98,7 @@ class CleanTest(Essai):
         self.assertEqual(len(report.kept), 4)
         self.assertNeighboursKept()
 
+    @unittest.skipIf(os.name == "nt", "dossier fermé en écriture par ses droits : sans effet sous Windows")
     def test_une_suppression_qui_echoue_s_arrete_et_dit_ce_qui_reste(self):
         self.agents.chmod(0o555)
         report = sonde.clean(self.folder, self.home)
@@ -253,6 +256,59 @@ class FinishTest(Essai):
         with self.assertRaises(sonde.SondeError):
             self.run_finish(self.args(apres_session=False, nettoyer="sonde-abcd1234", journaux=None, claude=None),
                             panes=f"%1 {self.folder}\n")
+
+
+class WindowsGuardTest(unittest.TestCase):
+    """Les gardes avec les chemins de Windows, joués sur tout poste (`os.path` remplacé par `ntpath`) : ce qui vit
+    dans un sous-dossier du dossier jetable bloque le nettoyage. Avant, rien n'y était vu, et les restes d'une
+    session vivante partaient (relevé Windows du 21/12/2026)."""
+
+    FOLDER = PureWindowsPath("C:\\T\\sonde-abcd1234")
+    INSIDE = ("C:\\T\\sonde-abcd1234", "C:\\T\\sonde-abcd1234\\", "C:\\T\\sonde-abcd1234\\sous", "C:/T/sonde-abcd1234/sous",
+              "c:\\t\\SONDE-abcd1234\\sous")
+    OUTSIDE = ("C:\\T", "C:\\T\\sonde-abcd12345", "C:\\T\\autre\\sonde-abcd1234", "D:\\T\\sonde-abcd1234", "")
+
+    def setUp(self):
+        # Avant de remplacer `os.path` : `tempfile` y chercherait son dossier, et le créerait hors de TMPDIR.
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name)
+        for name, value in (("path", ntpath), ("sep", "\\")):
+            patch = mock.patch.object(sonde.os, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def panes(self, path):
+        with mock.patch.object(sonde.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=f"%7 {path}\n", stderr="")):
+            return len(sonde.busy_panes("tmux", self.FOLDER, own="%1"))
+
+    def listed(self, path):
+        with mock.patch.multiple(sonde, background_state=lambda folder: ("aucun", None), log_line=lambda *a: None,
+                                 read_agents=lambda claude: ([{"id": "12345678", "cwd": path, "state": "working"}], None)):
+            return len(sonde.listed_sessions("claude", self.FOLDER, None)[0])
+
+    def test_un_volet_et_une_session_d_un_sous_dossier_sont_vus(self):
+        for paths, count in ((self.INSIDE, 1), (self.OUTSIDE, 0)):
+            for path in paths:
+                with self.subTest(path=path):
+                    self.assertEqual((self.panes(path), self.listed(path)), (count, count))
+
+    def test_ce_qui_autorise_une_suppression_ne_s_elargit_pas(self):
+        self.assertTrue(sonde.within("C:\\T\\sonde-abcd1234", self.FOLDER))
+        self.assertFalse(sonde.within("C:\\T\\sonde-abcd1234\\sous", self.FOLDER))
+
+    def test_un_second_registre_sous_le_meme_id_court_dans_un_sous_dossier_fait_refuser(self):
+        twin = f"{SESSION[:8]}-9999-8888-7777-666655554444"
+        (self.home / "projects" / sonde.project_dir_name(self.FOLDER) / SESSION).mkdir(parents=True)
+        agents = self.home / "flow-board" / "agents"
+        agents.mkdir(parents=True)
+        self.assertEqual(sonde.background_session(self.FOLDER, self.home, SESSION[:8]), (SESSION, None))
+        (agents / f"{SESSION}.json").write_text(json.dumps({"root": "C:\\T\\sonde-abcd1234\\sous"}), encoding="utf-8")
+        self.assertEqual(sonde.background_session(self.FOLDER, self.home, SESSION[:8]), (SESSION, None))
+        (agents / f"{twin}.json").write_text(json.dumps({"root": "C:\\T\\sonde-abcd1234\\sous"}), encoding="utf-8")
+        session, reason = sonde.background_session(self.FOLDER, self.home, SESSION[:8])
+        self.assertIsNone(session)
+        self.assertIn("2 sessions de ce dossier", reason)
 
 
 class LaunchFolderTest(Essai):
@@ -683,7 +739,7 @@ class CommandTest(unittest.TestCase):
         jetable = sonde.session_command(folder=Path("/T/sonde-abcd1234"), clean_name=Path("/T/sonde-abcd1234"), keep=False, **common)
         script = jetable[-1]
         self.assertIn("--apres-session", script)
-        self.assertIn("--nettoyer /T/sonde-abcd1234", script)
+        self.assertIn(f"--nettoyer {shlex.quote(str(Path('/T/sonde-abcd1234')))}", script)
         self.assertIn("read _", script)
         kept = sonde.session_command(folder=Path("/T/sonde-abcd1234"), clean_name=Path("/T/sonde-abcd1234"), keep=True, **common)
         self.assertIn("--garder", kept[-1])

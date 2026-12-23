@@ -254,6 +254,26 @@ export function count(run: Run) {
         self.assertIn("x", deplace.uses(text, [(0, len(text))]))
         self.assertLess(time.monotonic() - started, 10)
 
+    def test_la_lecture_des_usages_ne_recopie_pas_ce_qui_precede_chaque_mot(self):
+        # Une copie par mot de tout ce qui le précède : 1 s sur le Mac pour le module du test d'avant, 23 s sur le
+        # PC Windows (relevé du 21/12/2026). Le compte des signes copiés ne dépend pas du poste.
+        class Counted(str):
+            copied = 0
+
+            def __getitem__(self, key):
+                part = super().__getitem__(key)
+                Counted.copied += len(part)
+                return part
+
+        sys.path.insert(0, str(SCRIPT.parent))
+        try:
+            import deplace
+        finally:
+            sys.path.pop(0)
+        text = Counted("export const a = (x: number) => x + 1\n" * 500)
+        self.assertIn("x", deplace.uses(text, [(0, len(text))]))
+        self.assertLess(Counted.copied, 20 * len(text))
+
     def test_un_import_renomme_du_nom_deplace_dans_la_cible_est_refuse(self):
         self.write("hooks/link.ts", "import { title as t } from './model.ts'\n\nexport const linked = t\n")
         self.assertRefused(["hooks/model.ts", "hooks/link.ts", "title"], "title : importé sous un autre nom dans hooks/link.ts")

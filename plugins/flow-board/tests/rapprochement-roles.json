@@ -1,0 +1,22 @@
+{
+  "a-lire": "Les cas du rapprochement de deux entrées d'un rôle (poste, reçue). « attendu » : l'entrée qui vaut, ou null quand aucune ne vaut (le rôle prend son défaut). « cas » : communs à flow-board et à la synchro, qui départagent de la même façon ; lus par rapprochement-roles.test.mjs, et faits pour l'être aussi par la suite Python. « cas-flow-board » : une entrée écartée d'un côté, que flow-board met au défaut et que la synchro laisse de côté à sa façon ; lus par flow-board seul.",
+  "maintenant": "2026-12-22T12:00:00.000Z",
+  "cas": [
+    { "nom": "aucune entrée", "role": "coo", "poste": null, "recu": null, "attendu": null },
+    { "nom": "le poste seul", "role": "coo", "poste": { "at": "2026-12-20T10:00:00.000Z", "model": "sonnet", "effort": "high" }, "recu": null, "attendu": { "at": "2026-12-20T10:00:00.000Z", "model": "sonnet", "effort": "high" } },
+    { "nom": "la reçue seule", "role": "ticket-design", "poste": null, "recu": { "at": "2026-12-20T10:00:00.000Z", "effort": "xhigh" }, "attendu": { "at": "2026-12-20T10:00:00.000Z", "effort": "xhigh" } },
+    { "nom": "la plus récente gagne, le poste", "role": "coo", "poste": { "at": "2026-12-20T10:00:00.001Z", "model": "sonnet", "effort": "high" }, "recu": { "at": "2026-12-20T10:00:00.000Z", "model": "haiku", "effort": "low" }, "attendu": { "at": "2026-12-20T10:00:00.001Z", "model": "sonnet", "effort": "high" } },
+    { "nom": "la plus récente gagne, la reçue", "role": "coo", "poste": { "at": "2026-12-20T10:00:00.000Z", "default": true }, "recu": { "at": "2026-12-21T09:00:00.000Z", "model": "haiku", "effort": "low" }, "attendu": { "at": "2026-12-21T09:00:00.000Z", "model": "haiku", "effort": "low" } },
+    { "nom": "un retour au défaut plus récent gagne", "role": "relance-bug", "poste": { "at": "2026-12-21T09:00:00.000Z", "default": true }, "recu": { "at": "2026-12-20T10:00:00.000Z", "choice": "fable" }, "attendu": { "at": "2026-12-21T09:00:00.000Z", "default": true } },
+    { "nom": "à date égale, le retour au défaut gagne, au poste", "role": "coo", "poste": { "at": "2026-12-20T10:00:00.000Z", "default": true }, "recu": { "at": "2026-12-20T10:00:00.000Z", "model": "fable", "effort": "high" }, "attendu": { "at": "2026-12-20T10:00:00.000Z", "default": true } },
+    { "nom": "à date égale, le retour au défaut gagne, reçu", "role": "coo", "poste": { "at": "2026-12-20T10:00:00.000Z", "model": "fable", "effort": "high" }, "recu": { "at": "2026-12-20T10:00:00.000Z", "default": true }, "attendu": { "at": "2026-12-20T10:00:00.000Z", "default": true } },
+    { "nom": "à date égale, le premier texte clés triées gagne : l'effort avant le modèle", "role": "coo", "poste": { "model": "haiku", "effort": "xhigh", "at": "2026-12-20T10:00:00.000Z" }, "recu": { "at": "2026-12-20T10:00:00.000Z", "model": "sonnet", "effort": "high" }, "attendu": { "at": "2026-12-20T10:00:00.000Z", "model": "sonnet", "effort": "high" } },
+    { "nom": "à date égale et même effort, le modèle départage", "role": "coo", "poste": { "at": "2026-12-20T10:00:00.000Z", "model": "sonnet", "effort": "high" }, "recu": { "at": "2026-12-20T10:00:00.000Z", "model": "opus", "effort": "high" }, "attendu": { "at": "2026-12-20T10:00:00.000Z", "model": "opus", "effort": "high" } },
+    { "nom": "à date égale, le bouton : fable avant xhigh", "role": "relance-bug", "poste": { "at": "2026-12-20T10:00:00.000Z", "choice": "xhigh" }, "recu": { "at": "2026-12-20T10:00:00.000Z", "choice": "fable" }, "attendu": { "at": "2026-12-20T10:00:00.000Z", "choice": "fable" } },
+    { "nom": "un jour pile dans le futur passe", "role": "coo", "poste": { "at": "2026-12-23T12:00:00.000Z", "model": "sonnet", "effort": "low" }, "recu": { "at": "2026-12-20T10:00:00.000Z", "model": "opus", "effort": "high" }, "attendu": { "at": "2026-12-23T12:00:00.000Z", "model": "sonnet", "effort": "low" } }
+  ],
+  "cas-flow-board": [
+    { "nom": "plus d'un jour dans le futur : aucune ne vaut", "role": "coo", "poste": { "at": "2026-12-23T12:00:00.001Z", "model": "sonnet", "effort": "low" }, "recu": { "at": "2026-12-20T10:00:00.000Z", "model": "opus", "effort": "high" }, "attendu": null },
+    { "nom": "une valeur hors des listes : aucune ne vaut", "role": "coo", "poste": { "at": "2026-12-20T10:00:00.000Z", "model": "sonnet", "effort": "low" }, "recu": { "at": "2026-12-19T10:00:00.000Z", "model": "opus", "effort": "max" }, "attendu": null }
+  ]
+}

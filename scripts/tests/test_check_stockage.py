@@ -84,10 +84,18 @@ class FirstPassTest(PluginFixture):
 
         def fake_run(argv, *_):
             return 0, "9.9.9 (Claude Code)\n"
+        # La vraie `plugin_tests` prend le tour de la file d'attente : sur un fichier du test, jamais celui du
+        # poste, et l'état « tour déjà pris » remis à zéro à la fin.
         with mock.patch.object(check, "step", fake_step), mock.patch.object(check, "run", fake_run), \
                 mock.patch.object(check, "shown_dir", lambda p: "plugins/flow-board"), \
-                mock.patch.object(check, "tool", lambda name: name):
-            call()
+                mock.patch.object(check, "tool", lambda name: name), \
+                mock.patch.object(check, "QUEUE_LOCK", self.tmp / "check-suites.lock"), \
+                mock.patch.object(check, "QUEUE_HANDLE", None):
+            try:
+                call()
+            finally:
+                if check.QUEUE_HANDLE is not None:
+                    check.QUEUE_HANDLE.close()
         return seen
 
     def test_suite_complete_hors_de_claude(self):

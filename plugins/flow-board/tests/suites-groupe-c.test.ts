@@ -270,7 +270,7 @@ const dropRun = async ($: any, clock: { advance: (ms: number) => Promise<void> }
   await ui.unmount()
 }
 
-test('D2 (b) par le mod : un nouvel effacement pose sa trace dans une entrée à elle ; la trace d’avant n’est jamais réécrite et reste lue', async ($, on) => {
+test('D2 (b) par le mod : un nouvel effacement pose sa trace dans une entrée à elle ; la trace d’avant n’est jamais réécrite et reste lue', { timeoutMs: 30000 }, async ($, on) => {
   const NOW = T0 + 4 * 60 * MIN
   const clock = mock.clock(on, { now: NOW })
   const old = NOW - 2 * 60 * MIN

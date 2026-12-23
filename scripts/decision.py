@@ -10,7 +10,10 @@ exemple :
 
     **Q1** : « oui, l'option 1 ».
 
-Un fichier mal formé est refusé avant tout verrou et toute écriture, toutes ses erreurs dites en une fois.
+Un fichier mal formé est refusé avant tout verrou et toute écriture, toutes ses erreurs dites en une fois. Une
+série qui dit « aujourd'hui » (casse ignorée) hors bloc de code et hors ligne citée (« > »), sans aucun renvoi
+au code que relit `renvois.py` (paire « `nom` (`chemin`) » ou renvoi `chemin:ligne`), est écrite et commitée comme les autres, puis un
+avertissement nomme ses lignes et la forme attendue ; le code de sortie ne change pas.
 
     python3 scripts/decision.py <DECISIONS.md> <fichier de la série> -m <message>
     python3 scripts/decision.py <DECISIONS.md> <fichier de la série> -F <fichier du message>
@@ -145,6 +148,7 @@ except ImportError:  # Windows
 # chemin ajouté à la main (un lancement par `python3 -I` n'ajoute pas le dossier du script).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check import DECISIONS_FILE, SERIES_TITLE  # noqa: E402
+from renvois import has_reference, paragraphs  # noqa: E402
 
 USAGE = [line.strip() for line in __doc__.splitlines() if line.strip().startswith("python3 scripts/")]
 LOCK_NAME = "decisions.lock"
@@ -174,6 +178,36 @@ CREATED_TITLE = "# Décisions — {}"
 CREATED_MODE = "100644"
 # Le code d'une création ratée et défaite : fichier retiré, et dossiers créés par ce lancement s'ils sont vides.
 UNDONE = 4
+
+
+# Une phrase qui décrit le comportement d'aujourd'hui : le mot « aujourd'hui » (apostrophe droite ou
+# typographique, casse ignorée), reconnu à sa forme, sans juger son sens ; ni un bloc de code ni une ligne citée
+# (« > ») ne sont lus (`unreferenced_today`).
+TODAY = re.compile(r"aujourd['’]hui", re.I)
+TODAY_WARNING = ("Avertissement : la série décrit le comportement d'aujourd'hui sans renvoi au code ({lines} du "
+                 "fichier de la série) : nommer la fonction et son fichier, relus dans le code, par la paire "
+                 "« `nom` (`chemin`) » (conseillée : un numéro de ligne se périme), ou par un renvoi "
+                 "`chemin:ligne` ; la série est écrite et commitée telle quelle.")
+
+
+def unreferenced_today(path):
+    """Les numéros, dans le fichier de la série, des lignes de son corps qui portent « aujourd'hui » hors bloc de
+    code et hors ligne citée (« > »), quand ce corps ne porte, hors de ces mêmes blocs et lignes, aucun renvoi
+    que `renvois.py` relit (`has_reference` : un renvoi `chemin:ligne` qui n'est pas l'hôte d'une adresse, ou
+    une paire « `nom` (`chemin`) » au second terme en forme de chemin ; les blocs de code lus par sa
+    `paragraphs`, une paire coupée par une fin de ligne comprise) ; vide sinon, et vide pour un fichier qui ne
+    se lit pas : l'avertissement ne change rien à ce qui est écrit. Deux faits faux, écrits de mémoire dans une
+    série et dans un critère, avaient fait reprendre une décision."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+    except (OSError, UnicodeDecodeError):
+        return []
+    # Le titre (ligne 1) et les lignes citées deviennent vides : les numéros des autres lignes ne bougent pas.
+    body = "\n".join([""] + ["" if line.lstrip().startswith(">") else line for line in lines[1:]])
+    if has_reference(body):
+        return []
+    return [start + k for start, block in paragraphs(body)
+            for k, line in enumerate(block.split("\n")) if TODAY.search(line)]
 
 
 class DecisionError(Exception):
@@ -711,7 +745,9 @@ def take_index_lock(top, phase):
     lock = index.with_name(index.name + ".lock")
     for _ in range(INDEX_TRIES):
         try:
-            return index, lock, os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            # O_BINARY : sous Windows, un descripteur ouvert sans lui est en mode texte, et chaque octet 0x0A de
+            # l'index y devient 0x0D 0x0A, ce qui rend l'index illisible par git (constaté le 09/12/2026).
+            return index, lock, os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o644)
         except FileExistsError:
             time.sleep(0.1)
     raise DecisionError(f"{lock} est tenu par un autre git depuis plus de {INDEX_TRIES / 10:g} s ; {phase['text']}",
@@ -1117,6 +1153,12 @@ def main(argv):
         print(f"ÉCHEC : {err}", file=sys.stderr)
         return err.code
     print(f"Série {n} : commit {short}" + (f" (fichier créé : {created})" if created else ""))
+    # Après l'écriture et le commit, jamais avant : l'avertissement ne change ni le code de sortie, ni ce qui
+    # est écrit, ni l'ordre des écritures.
+    unreferenced = unreferenced_today(series)
+    if unreferenced:
+        listed = ", ".join(str(n) for n in unreferenced)
+        print(TODAY_WARNING.format(lines=f"ligne{'s' if len(unreferenced) > 1 else ''} {listed}"))
     return 0
 
 

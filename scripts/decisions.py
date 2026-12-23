@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cherche des termes dans tous les fichiers de décisions du dépôt, et rend tous les résultats.
 
-    python3 scripts/decisions.py [--entier] <terme>...
+    python3 scripts/decisions.py [--entier] [--compte] [--fichier <texte>] <terme>...
 
 Avant une question qui touche une règle commune, une clé de réglage ou une décision de conception, la
 recherche dans les fichiers de décisions ne doit rien couper en silence : un `grep … | head -40` avait
@@ -14,7 +14,11 @@ groupées par fichier, chacune avec son numéro, le titre de la série où elle 
 ou « avant la première série ») et les ids de décision qu'elle porte (« Q3 », « R80 », « C7 »), puis le
 compte par fichier et le total. Aucun résultat n'est omis : une ligne de plus de 300 signes est coupée autour
 du terme, avec la marque « … (coupée) », et `--entier` la rend entière. Aucun résultat : « aucune décision
-ne porte « <terme> » », code 0. Lecture seule : le script n'écrit rien, et le terme n'entre dans aucune
+ne porte « <terme> » », code 0. Pour une sortie plus courte sans rien couper (au lieu d'un `| head` ou d'un
+`| tail`, que le hook du dépôt refuse) : `--compte` ne rend que le compte par fichier et le total, et
+`--fichier <texte>` ne garde, parmi les fichiers de décisions que le script liste lui-même, que ceux dont le
+chemin (depuis la racine du dépôt) porte ce texte ; aucun autre fichier n'est ouvert, et un texte qui n'en
+garde aucun le dit, code 0. Lecture seule : le script n'écrit rien, et le terme n'entre dans aucune
 commande. Codes : 0 recherche faite (résultats ou non), 1 git absent ou plus ancien que 2.36, ou dépôt
 introuvable, 2 mauvais arguments.
 """
@@ -28,7 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from decision import DecisionError, check_git_version, git_env, main_clone  # noqa: E402
 
-USAGE = "python3 scripts/decisions.py [--entier] <terme>..."
+USAGE = "python3 scripts/decisions.py [--entier] [--compte] [--fichier <texte>] <terme>..."
 LONG_LINE = 300
 # Ce qui se garde de part et d'autre du terme dans une ligne coupée.
 CONTEXT = 120
@@ -50,11 +54,13 @@ def repo_root(cwd):
     return main_clone(Path(common).resolve()) or Path(top).resolve()
 
 
-def decision_files(root):
-    """Les fichiers de décisions de `root`, dans l'ordre de leurs chemins."""
+def decision_files(root, within=None):
+    """Les fichiers de décisions de `root`, dans l'ordre de leurs chemins ; avec `within`, seulement ceux dont le
+    chemin depuis `root` porte ce texte (un filtre sur cette liste, jamais un chemin ouvert de plus)."""
     files = sorted((root / "travail").glob("*/DECISIONS.md"))
     personal = root / "config" / "personal" / "DECISIONS.md"
-    return ([personal] if personal.is_file() else []) + [f for f in files if f.is_file()]
+    found = ([personal] if personal.is_file() else []) + [f for f in files if f.is_file()]
+    return [f for f in found if within is None or within in f.relative_to(root).as_posix()]
 
 
 def shown(line, match, whole):
@@ -65,12 +71,12 @@ def shown(line, match, whole):
     return ("…" if start else "") + line[start:end] + CUT_MARK
 
 
-def search(root, term, whole):
+def search(root, term, whole, within=None):
     """Les résultats d'un terme : [(chemin relatif, [(numéro, série, ids, ligne rendue)])], fichiers sans
-    résultat omis."""
+    résultat omis ; `within` comme pour `decision_files`."""
     pattern = re.compile(re.escape(term), re.IGNORECASE)
     found = []
-    for path in decision_files(root):
+    for path in decision_files(root, within):
         series, hits = "avant la première série", []
         try:
             text = path.read_bytes().decode("utf-8", "replace")
@@ -89,30 +95,50 @@ def search(root, term, whole):
     return found
 
 
-def report(term, found):
-    """Le texte rendu pour un terme."""
+def report(term, found, count_only=False):
+    """Le texte rendu pour un terme ; avec `count_only`, sans les lignes trouvées (le compte par fichier et le
+    total)."""
     total = sum(len(hits) for _, hits in found)
     if not total:
         return f"« {term} » : aucune décision ne porte « {term} »"
     out = [f"« {term} » : {total} ligne{'s' if total > 1 else ''} dans {len(found)} fichier{'s' if len(found) > 1 else ''}"]
     for path, hits in found:
         out.append(f"{path} ({len(hits)})")
-        for number, series, ids, line in hits:
+        for number, series, ids, line in ([] if count_only else hits):
             tag = f" · {', '.join(dict.fromkeys(ids))}" if ids else ""
             out.append(f"  {number} · {series}{tag} : {line}")
     out.append(f"total « {term} » : {total}")
     return "\n".join(out)
 
 
+def parse(argv, flags):
+    """(options vues parmi `flags`, valeur de `--fichier` ou None, termes) ; None quand `--fichier` n'a pas de
+    valeur (ou une valeur vide)."""
+    seen, within, terms, i = set(), None, [], 0
+    while i < len(argv):
+        if argv[i] in flags:
+            seen.add(argv[i])
+        elif argv[i] == "--fichier":
+            if i + 1 >= len(argv) or not argv[i + 1].strip():
+                return None
+            within = argv[i + 1]
+            i += 1
+        else:
+            terms.append(argv[i])
+        i += 1
+    return seen, within, terms
+
+
 def main(argv):
-    whole = "--entier" in argv
-    terms = [a for a in argv if a != "--entier"]
     if argv[:1] in (["--aide"], ["-h"], ["--help"]):
         print(__doc__)
         return 0
-    if not terms or any(not t.strip() for t in terms):
+    parsed = parse(argv, {"--entier", "--compte"})
+    if parsed is None or not parsed[2] or any(not t.strip() for t in parsed[2]):
         print(USAGE, file=sys.stderr)
         return 2
+    seen, within, terms = parsed
+    whole, count_only = "--entier" in seen, "--compte" in seen
     # `rev-parse --path-format=absolute` demande git 2.31 : la version se contrôle avant (celle de `decision.py`,
     # 2.36 au moins), pour qu'un git trop ancien ou absent ne se dise pas « pas dans un dépôt ».
     try:
@@ -126,13 +152,17 @@ def main(argv):
         print("ÉCHEC : le dossier courant n'est pas dans un dépôt git", file=sys.stderr)
         return 1
     print(f"Fichiers de décisions de {root}")
-    print("\n\n".join(report(term, search(root, term, whole)) for term in terms))
+    if within is not None and not decision_files(root, within):
+        print(f"aucun fichier de décisions n'a « {within} » dans son chemin")
+        return 0
+    print("\n\n".join(report(term, search(root, term, whole, within), count_only) for term in terms))
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     except Exception:
         pass
     sys.exit(main(sys.argv[1:]))

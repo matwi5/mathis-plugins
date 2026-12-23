@@ -15,8 +15,8 @@ Claude Code then omits the window or reports it near 0 %, and neither the payloa
 Max, which keep the limit, see it again as soon as it reaches 1 %.
 
 model (effort) is what the main-thread request in flight, or the last one,
-really used when the flow-board mod rewrote it (a framing sent on Fable 5.2
-medium from an Opus 5.5 high session): the mod records it in its session
+really used when the flow-board mod rewrote it (a framing sent on Opus high
+from a Sonnet medium session): the mod records it in its session
 registry, ~/.claude/flow-board/agents/<session>.json, under main.sent, with
 the session setting it was sent under, as the request starts. It shows only
 while the payload's model.id and effort.level are still that setting, the
@@ -163,13 +163,10 @@ def experiment(model_id):
 
 def model_name(model_id):
     """Display name of a model id: "Fable 5.2" for claude-fable-5-2 (a dated or
-    [1m] suffix left out) and for the mod's "fable" alias, "Opus 5.5" for the
-    mod's "opus" alias (its return to Opus after the framing; OPUS_APP_ID of
-    flow-board's effort.ts, to update with it); None otherwise."""
-    if model_id == "fable":
-        return "Fable 5.2"
-    if model_id == "opus":
-        return "Opus 5.5"
+    [1m] suffix left out), the family alone ("Opus") for a short name the
+    flow-board mod sends (ROLE_MODELS of its roles.ts); None otherwise."""
+    if model_id in ("opus", "sonnet", "haiku", "fable"):
+        return model_id.capitalize()
     m = re.match(r"^claude-([a-z]+)-(\d{1,2})-(\d{1,2})(?!\d)", model_id) if isinstance(model_id, str) else None
     return f"{m.group(1).capitalize()} {m.group(2)}.{m.group(3)}" if m else None
 

@@ -1,5 +1,5 @@
 // Le tri reçoit les consignes d'un cadrage (un choix sensible posé en question, une décision recopiée mot pour
-// mot), sans passer sur Fable 5.2 : il est un cadrage pour les consignes, pas pour le modèle. `/grilling` chargé à
+// mot), sans suivre le rôle du cadrage : il est un cadrage pour les consignes, pas pour le modèle. `/grilling` chargé à
 // l'étape « Approfondir » d'un tri reçoit ces deux règles, et seulement elles : il ne recevait rien.
 
 import { expect, mock, test } from 'claude-code/testing'
@@ -105,9 +105,9 @@ test('rien d’autre ne change : /grilling pendant « Santé du code » ne reço
   expect(await skill($, 'grilling')).toBe('x')
 })
 
-test('une mission en tri ne passe pas sur Fable : règle « other », plancher high, même quand le mod peut réécrire le modèle', () => {
+test('une mission en tri suit le rôle des autres phases, pas celui du cadrage : règle « other », plancher high, en auto aussi', () => {
   const run = { ...activeRun(boardOf('triage'))!, status: 'active' as const }
   expect(run.phases[0]!.status).toBe('active')
-  expect(leadEffort(run, true)).toEqual({ level: 'high', rule: 'other', how: 'floor' })
-  expect(leadEffort(run, true, { isAutoHere: true })).toEqual({ level: 'high', rule: 'other', how: 'floor' })
+  expect(leadEffort(run)).toEqual({ level: 'high', rule: 'other', how: 'floor' })
+  expect(leadEffort(run, { isAutoHere: true })).toEqual({ level: 'high', rule: 'other', how: 'floor' })
 })

@@ -8,18 +8,24 @@
  */
 
 import { read, update, atom } from 'claude-code'
-import type { Board, FlowPhase, Run, SentRequest, SessionRegistry, SyncState, VersionUnit } from '../types'
+import type { Board, FlowPhase, RemoteState, Run, SentRequest, SessionRegistry, SyncState, VersionUnit } from '../types'
 import { PLUGIN, SECURITY_AREAS, SKILLS } from './catalog.ts'
 import { type GroupView, type OutsideHold, VERSION_MANIFESTS, groupPlan, isCooDiscussion, touchedManifests, versionSet, EMPTY_SYNC } from './model.ts'
 import { groupSendSeq, linkedInFlight } from './link.ts'
 import { activeRun, currentPhase, normRoot, shownGroupId } from './basics.ts'
 import { lastCompactionAt } from './registry.ts'
-import { GROUP_ID_FORM_FR, archiveConsent, asciiJson, briefFileName, consentAt, consentDay, groupTitle, groupWorktree, isGroupId, isNotedWorktree, isSafeId, itemsWorktree, legacyHead, linkedPrefix, neutralInPrompt, withOldTitles, neutralLine, shellQuote, systemTempDir } from './closing.ts'
+import { GROUP_ID_FORM_FR, archiveConsent, asciiJson, briefFileName, consentAt, consentDay, groupTitle, groupWorktree, isGroupId, isNotedWorktree, isSafeId, itemsWorktree, linkedPrefix, missionStarts, neutralInPrompt, withOldTitles, neutralLine, shellQuote, systemTempDir } from './closing.ts'
 import { breaksLine, retroTranscriptNote } from './compaction.ts'
-import { type QuotaWindow, isFableStuck, modelName } from './effort.ts'
+import { type QuotaWindow, type RoleSettings, fableStuckModel, isSameModelShown } from './effort.ts'
+import { bugLaunch, itemsLaunch, type OffCardLaunch } from './hors-fiche.ts'
+import { loadRoles, rolesNow } from './roles-store.ts'
+import { reviewAgentFr } from './revues-roles.ts'
+import type { RoleModel } from './roles.ts'
 import { type NightMorning } from './night.ts'
+import { PREVIEW_MAX, type PreviewSince } from './delivery.ts'
 import { INSTRUCTIONS_IN_PROMPT_FR, briefText, itemList, launchHow, securityMethodFr } from './decoupage.ts'
 import type { BriefParts } from './decoupage.ts'
+import { keepLaunchCard } from './approbation.ts'
 import { launchCard, launchCardName, launchCardText } from './fiche-lancement.ts'
 import { PROCEDURE_FILE, REPORTS_SCRIPT_FILE, SUGGEST_RETRY_MS, noteReferences, quietly, reportsScript, sessionRoot } from './socle-session.ts'
 import { nightLogLinesOf, readNight } from './siege-coo.ts'
@@ -134,14 +140,14 @@ export async function retroTail($: any): Promise<string> {
 /** Le texte d'un skill, suivi d'une consigne (vide : tel quel). */
 export const withTail = <R extends { text: string }>(result: R, tail: string): R => (tail === '' ? result : { ...result, text: `${result.text}${tail}` })
 
-/** Le toast du repli, dit une fois (libellé validé par Mathis le 09/11/2026). */
-export const FABLE_OFF_TOAST = 'Fable indisponible : retour sur Opus jusqu’à la fin de la session'
+/** Le toast du repli, dit une fois. */
+export const FABLE_OFF_TOAST = 'Fable indisponible : retour au défaut du rôle jusqu’à la fin de la discussion'
 
-/** Le message que le mod renvoie à un worker Fable arrêté par le repli, à la fin du tour. */
-export const FABLE_RESUME_TEXT = 'Fable indisponible : reprends sur Opus là où tu t’es arrêté'
+/** Le message que le mod renvoie à une discussion arrêtée par le repli, à la fin du tour : un worker Fable, un diagnostic de bug (`isResumedAfterFable`). */
+export const FABLE_RESUME_TEXT = 'Fable indisponible : reprends là où tu t’es arrêté'
 
-/** Le toast quand ce message n'entre pas (refus d'un hook, Stop qui tient, limite de l'hôte) : le worker reste arrêté. */
-export const FABLE_RESUME_REFUSED_TOAST = 'Fable indisponible : le message de reprise n’est pas entré, le worker reste arrêté ; dis-lui de reprendre sur Opus'
+/** Le toast quand ce message n'entre pas (refus d'un hook, Stop qui tient, limite de l'hôte) : la discussion reste arrêtée. */
+export const FABLE_RESUME_REFUSED_TOAST = 'Fable indisponible : le message de reprise n’est pas entré, le worker reste arrêté ; dis-lui de reprendre'
 
 /** Le dernier silence signalé ici pour chaque groupe (clé mission et groupe ; valeur, la date du dernier signal), en mémoire du mod. */
 export const notifiedSilences = new Map<string, number>()
@@ -152,17 +158,17 @@ export const notifiedSilences = new Map<string, number>()
  */
 export const SENT_MARK = `p${Math.random().toString(36).slice(2, 10)}`
 
-/** Deux relevés que la barre d'état montre pareil : même nom de modèle (`fable` et `claude-fable-5-2` : Fable 5.2), même effort, même réglage. */
+/** Deux relevés que la barre d'état montre pareil : même modèle montré (`isSameModelShown`), même effort, même réglage. */
 export const isSameShown = (a: SentRequest | undefined, b: SentRequest): boolean =>
   a !== undefined &&
-  (modelName(a.model) ?? a.model) === (modelName(b.model) ?? b.model) &&
+  isSameModelShown(a.model, b.model) &&
   a.effort === b.effort &&
   a.session.model === b.session.model &&
   a.session.effort === b.session.effort
 
 /**
  * La requête nomme le modèle de la session (`$.session.model()`, l'id complet, comme `e.model`) : seule une telle
- * requête se réécrit sur Fable ; une requête que le moteur a repliée (filtre de sécurité vers Opus 4.8) part
+ * requête se réécrit vers le modèle du rôle ; une requête que le moteur a repliée (filtre de sécurité vers un Opus plus ancien) part
  * telle quelle. Un modèle de la session illisible : non, la requête garde le sien.
  */
 export async function isSessionModel($: any, model: string): Promise<boolean> {
@@ -174,22 +180,22 @@ export async function isSessionModel($: any, model: string): Promise<boolean> {
 }
 
 /**
- * Chez un manager (ni worker, ni le COO), le cadrage fini et la session restée sur un modèle Fable (`isFableStuck`) :
- * le bandeau dit « tape /model opus » (les requêtes du fil principal reviennent seules sur Opus, pas les forks ni
+ * Chez un manager (ni worker, ni le COO), en cadrage ou au suivi de ses groupes, la session restée sur un modèle Fable
+ * (`fableStuckModel`) : le modèle de son rôle, que le bandeau dit de taper (« tape /model opus » ; les requêtes du fil principal reviennent seules sur le modèle de leur rôle, pas les forks ni
  * les agents sans modèle propre, qui suivent la session). Le modèle de la session se relit à
- * chaque appel (un `/model opus` tapé l'éteint sans attendre une requête) ; illisible : non.
+ * chaque appel (un `/model` tapé vers un autre modèle l'éteint sans attendre une requête) ; illisible : null.
  */
-export async function isFableStuckHere($: any, board: Board | null): Promise<boolean> {
-  if (!board || board.delegate || isCooDiscussion(board, await $.clock.now())) return false
+export async function fableStuckHere($: any, board: Board | null, isAutoHere: boolean, roles: RoleSettings): Promise<RoleModel | null> {
+  if (!board || board.delegate || isCooDiscussion(board, await $.clock.now())) return null
   const run = activeRun(board)
-  if (!run) return false
+  if (!run) return null
   let model: unknown
   try {
     model = await $.session.model()
   } catch {
-    return false
+    return null
   }
-  return isFableStuck(run, model)
+  return fableStuckModel(run, model, { isAutoHere }, roles)
 }
 
 /**
@@ -282,13 +288,14 @@ async function writeFresh($: any, dir: string, name: string, text: string): Prom
 }
 
 /**
- * Écrit le brief de chaque groupe lancé (`briefText`), un par groupe (`o.variants` : le Fable sous « ↗ Fable »,
- * l'Opus sinon), et à côté de lui sa fiche de lancement (`launchCard` : le même nom, `.json` à la place de `.md`),
+ * Écrit le brief de chaque groupe lancé (`briefText`), un par groupe (`o.launch` : le Fable quand son rôle de lancement
+ * vaut Fable), et à côté de lui sa fiche de lancement (`launchCard` : le même nom, `.json` à la place de `.md`),
  * avec les mêmes vérifications : rend leurs chemins, ou la raison, en mots, pour laquelle l'un d'eux ne s'est pas
  * écrit (sans la valeur hors forme) ; la demande sans brief revient alors, pour tous (la commande `claude --bg` directe). Un groupe sans envoi noté en
  * forme n'a pas de fiche : son brief ne s'écrit pas non plus. Une fiche dont l'écriture rate laisse son brief, déjà
  * écrit, sans fiche, et les briefs et fiches des groupes d'avant restent aussi (rien n'est supprimé) : le script de
- * lancement refuse un brief sans fiche. L'envoi se lit dans `run`, pas dans les vues.
+ * lancement refuse un brief sans fiche. Le texte d'une fiche écrite se garde dans l'état de la session, à la place de celui
+ * d'un envoi précédent du groupe (`keepLaunchCard`) : l'approbation n'accepte que lui. L'envoi se lit dans `run`, pas dans les vues.
  */
 export async function writeBriefs($: any, run: Run, views: readonly GroupView[], o: BriefParts): Promise<{ paths: { group: string; path: string; isFable: boolean }[]; why?: undefined } | { paths: null; why: string }> {
   const dir = await systemTempDir($)
@@ -302,17 +309,21 @@ export async function writeBriefs($: any, run: Run, views: readonly GroupView[],
   const at = await $.clock.now()
   const paths: { group: string; path: string; isFable: boolean }[] = []
   for (const view of views) {
-    for (const isFable of o.variants(view)) {
-      const name = briefFileName(run.id, view.group.id, at, isFable)
-      const cardName = launchCardName(name)
-      // La fiche d'abord composée : sans elle, aucun brief ne s'écrit pour ce groupe.
-      const card = launchCard(run, view.group.id, o.launch(view), o.isRepo)
-      if (!card) return { paths: null, why: `fiche de lancement du groupe ${shownGroupId(view.group.id)} impossible à composer (envoi non noté ou valeur hors forme)` }
-      const path = name ? await writeFresh($, dir, name, briefText(run, view, views, hasRules, o, isFable)) : null
-      if (!path) return { paths: null, why: `écriture du brief${isFable ? ' Fable' : ''} du groupe ${shownGroupId(view.group.id)} refusée dans le dossier temporaire` }
-      if (!cardName || !(await writeFresh($, dir, cardName, launchCardText(card)))) return { paths: null, why: `écriture de la fiche de lancement du groupe ${shownGroupId(view.group.id)} refusée dans le dossier temporaire` }
-      paths.push({ group: view.group.id, path, isFable })
-    }
+    const launch = o.launch(view)
+    const { isFable } = launch
+    const name = briefFileName(run.id, view.group.id, at, isFable)
+    const cardName = launchCardName(name)
+    // La fiche d'abord composée : sans elle, aucun brief ne s'écrit pour ce groupe.
+    const card = launchCard(run, view.group.id, launch, o.isRepo)
+    if (!card) return { paths: null, why: `fiche de lancement du groupe ${shownGroupId(view.group.id)} impossible à composer (envoi non noté ou valeur hors forme)` }
+    const path = name ? await writeFresh($, dir, name, briefText(run, view, views, hasRules, o, isFable)) : null
+    if (!path) return { paths: null, why: `écriture du brief${isFable ? ' Fable' : ''} du groupe ${shownGroupId(view.group.id)} refusée dans le dossier temporaire` }
+    const text = launchCardText(card)
+    // L'approbation compare la fiche du disque à ce texte, gardé une fois la fiche écrite et relue.
+    await keepLaunchCard($, card, null)
+    if (!cardName || !(await writeFresh($, dir, cardName, text))) return { paths: null, why: `écriture de la fiche de lancement du groupe ${shownGroupId(view.group.id)} refusée dans le dossier temporaire` }
+    await keepLaunchCard($, card, text)
+    paths.push({ group: view.group.id, path, isFable })
   }
   return { paths }
 }
@@ -391,7 +402,7 @@ export async function securityReviewText($: any, run: Run, id: string, isAuto = 
   noteReferences($)
   const decide = isAuto ? ` ; ${AUTO_FINDINGS_FR}.` : ', je décide de leur correction ; une réponse comme « corrige F1 et F3 » suffit : applique-les, teste-les, commite-les.'
   return (
-    `${advise}Lance la revue de sécurité ${what} : confie-la à un spécialiste relecteur (outil Agent, type general-purpose, modèle opus, effort high, en une seule passe : il cherche et vérifie lui-même, sans lancer d'agent), en lecture seule, avec pour seul périmètre ${scope}, pour critères ${SECURITY_AREAS} et pour méthode ${securityMethodFr().replace('le fichier de méthode', 'le chemin du fichier de méthode')}, ${INSTRUCTIONS_IN_PROMPT_FR} ; ` +
+    `${advise}Lance la revue de sécurité ${what} : confie-la à un spécialiste relecteur (outil Agent, type general-purpose, description « Sécurité · ${group ? `groupe ${group.id}` : 'lot'} », ${reviewAgentFr(await rolesNow($), 'revue-securite')}, en une seule passe : il cherche et vérifie lui-même, sans lancer d'agent), en lecture seule, avec pour seul périmètre ${scope}, pour critères ${SECURITY_AREAS} et pour méthode ${securityMethodFr().replace('le fichier de méthode', 'le chemin du fichier de méthode')}, ${INSTRUCTIONS_IN_PROMPT_FR} ; ` +
     `pas /security-review, qui relit la branche face à la branche par défaut, donc aussi les autres groupes. Le spécialiste ne corrige rien : chaque faille gardée arrive numérotée (F1, F2…) avec un correctif prêt (ce qu'il change, le choix qu'il implique s'il y en a un)${decide} Puis envoie à l'outil flow ${send} (les failles gardées seulement, pas la liste « à surveiller ») ; ${isAuto ? FIXED_LATER_AUTO : FIXED_LATER}.`
   )
 }
@@ -405,11 +416,24 @@ export const lotAt = (run: Run, at: number, outside?: ReadonlyMap<string, readon
 }
 
 /**
- * L'effort d'une session de diagnostic de bug : high, un bug difficile demandant du raisonnement
- * sans choix de conception ; xhigh pour une deuxième tentative sur le même bug ; pas de troisième.
+ * Le modèle et l'effort d'un worker lancé hors fiche (`hors-fiche.ts`), au réglage que gardent les fichiers : Fable en
+ * panne ici ne dit rien de la session lancée, dont le mod a son propre repli. Le modèle de cette discussion, illisible, est tu.
  */
-export const BUG_EFFORT =
-  "Effort de la session (<effort>) : high pour une première tentative ; xhigh pour une deuxième, quand une session de bug de cette mission a déjà essayé de corriger ce même bug et qu'il est toujours là : son brief donne alors ce que la première a trouvé et essayé. Pas de troisième session après un second échec : on replanifie ensemble ici. Dis-moi en une ligne l'effort choisi et pourquoi."
+async function offCardLaunch($: any, launchOf: (roles: RoleSettings, here: unknown) => OffCardLaunch): Promise<OffCardLaunch> {
+  const { settings } = await loadRoles($)
+  let here: unknown
+  try {
+    here = await $.session.model()
+  } catch {
+    here = undefined
+  }
+  return launchOf(settings, here)
+}
+
+/** Comment lancer le worker de diagnostic d'un bug : il reste dans ce dossier, où vit la mission qu'il reprend. */
+export async function bugLaunchHow($: any, run: Run): Promise<string> {
+  return launchHow({ many: false, isRepo: false, ownFolder: false, title: `${linkedPrefix(run)}Bug · <sujet>`, starts: missionStarts(run), worktree: '', launch: await offCardLaunch($, bugLaunch) })
+}
 
 /** Comment rendre chaque élément confié à la note de fin de sa session. */
 const ITEM_VERDICTS = "done si elle est faite et vérifiée ; todo si elle n'a pas été faite (elle revient à mon choix, sans être écartée) ; dropped seulement si je décide de l'abandonner"
@@ -429,7 +453,7 @@ export async function itemsRequest($: any, run: Run, phase: FlowPhase, ids: read
     `Traite ces ${label} de la phase ${def.label} de la mission « ${neutralInPrompt(run.title)} » dans un worker : ${list}. ` +
     `Avant de la lancer : repère les ${label} qui ont besoin d'une information ou d'une décision de ma part (un accès, un choix entre options) et règle-les d'abord avec moi ici, sinon la session y butera. ` +
     `Puis lance la session, avec un titre qui commence par « ${linkedPrefix(run)}${def.items!.label} · ». ` +
-    launchHow({ many: false, isRepo, ownFolder: true, title: `${linkedPrefix(run)}${def.items!.label} · <sujet>`, oldHead: legacyHead(run), worktree: itemsWorktree(run, label, phase.linked?.seq), isOpus: true }) +
+    launchHow({ many: false, isRepo, ownFolder: true, title: `${linkedPrefix(run)}${def.items!.label} · <sujet>`, starts: missionStarts(run), worktree: itemsWorktree(run, label, phase.linked?.seq), launch: await offCardLaunch($, itemsLaunch) }) +
     `Si tu ne peux pas la lancer (outil absent, refus, erreur), dis-le-moi avec la raison et n'envoie rien sur ces ${label} à l'outil flow : le tableau de bord les garde à lancer, avec « Redemander » et « Annuler ». ` +
     `Seules les ${label} de ce dépôt vont à la session : une ${def.items!.label.toLowerCase().replace(/s$/, '')} qui touche un autre dépôt (plugins, config commune, autre projet) ne s'applique pas d'ici : ne la mets pas dans le prompt de la session, donne-la-moi dans une liste de corrections prête à confier à un agent de ce dépôt (le constat, puis la correction attendue), et, une fois la session lancée (son id relevé), rends-la à l'outil flow en todo : elle quitte l'envoi et revient à mon choix. Si aucune de ces ${label} n'est de ce dépôt, ne lance pas de session : donne-moi la liste et dis-moi d'utiliser « Annuler » au tableau de bord. ` +
     `Rédige toi-même le background, sans y reprendre le texte des règles : les règles de travail (écritures permises, gestes qui me sont réservés, dépôt public, contraintes du projet) sont dans le document du projet pour les sessions déléguées s'il en a un (son CLAUDE.md le nomme), sinon dans son CLAUDE.md, et dans mes règles communes ; la session les charge d'elle-même, le background les cite par leur chemin. Il ne garde que ce qui varie : le projet en une phrase, la session étudiée par la rétro, la ressource unique à ne pas partager (une appli ouverte), les décisions déjà prises par renvoi au fichier de décisions du projet. ` +
@@ -507,18 +531,24 @@ export const isCodeFile = (path: string, root: string): boolean => {
   return true
 }
 
-/** git dans le dossier du projet, sans invite d'identifiants ; une erreur devient un code de sortie. */
-export async function runGit($: any, cwd: string, args: string[], timeoutMs = 20_000): Promise<{ exitCode: number; stdout: string }> {
+/** `runGit` avec la sortie d'erreur et des variables d'environnement de plus : la seule lecture qui doit comprendre un message de git. */
+async function runGitSaying($: any, cwd: string, args: string[], timeoutMs: number, env: Record<string, string>): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   try {
     const res = await $.process.run(['git', '--no-optional-locks', '-c', 'core.quotepath=off', ...args], {
       cwd,
       timeoutMs,
-      env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+      env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', ...env },
     })
-    return { exitCode: res.exitCode, stdout: String(res.stdout ?? '').trim() }
+    return { exitCode: res.exitCode, stdout: String(res.stdout ?? '').trim(), stderr: String(res.stderr ?? '') }
   } catch {
-    return { exitCode: -1, stdout: '' }
+    return { exitCode: -1, stdout: '', stderr: '' }
   }
+}
+
+/** git dans le dossier du projet, sans invite d'identifiants ; une erreur ou un délai dépassé devient le code de sortie -1. */
+export async function runGit($: any, cwd: string, args: string[], timeoutMs = 20_000): Promise<{ exitCode: number; stdout: string }> {
+  const { exitCode, stdout } = await runGitSaying($, cwd, args, timeoutMs, {})
+  return { exitCode, stdout }
 }
 
 let isChecking = false
@@ -662,30 +692,197 @@ export async function measureIn($: any, dir: string, main: string): Promise<Pick
   }
 }
 
+/** Les commits lus pour l'aperçu d'une livraison ; `isRead` : la liste a été lue ; `total` : leur compte, null quand il ne se lit pas. */
+type PreviewRead = { entries: { line: string; at: number }[]; isRead: boolean; total: number | null }
+
+/** Les commits d'une plage, sans les fusions, les plus récents d'abord et `PREVIEW_MAX` au plus, avec leur compte entier. Deux lectures de git. */
+async function readPreview($: any, root: string, range: readonly string[]): Promise<PreviewRead> {
+  const count = await runGit($, root, ['rev-list', '--no-merges', '--count', ...range], 5000)
+  const log = await runGit($, root, ['log', '--no-merges', `--max-count=${PREVIEW_MAX}`, '--format=%h%x1f%ct%x1f%s', ...range], 10_000)
+  const entries: PreviewRead['entries'] = []
+  for (const line of log.exitCode === 0 ? log.stdout.split('\n') : []) {
+    const [sha, ct, subject] = line.split('\u001f')
+    if (!sha || !subject) continue
+    entries.push({ line: `${sha} ${subject}`, at: Number(ct) * 1000 })
+  }
+  const total = Number(count.stdout)
+  return { entries, isRead: log.exitCode === 0, total: count.exitCode === 0 && Number.isFinite(total) ? total : null }
+}
+
 /**
- * Mesure le retard sur le distant : `git fetch` d'abord (sans toucher aux fichiers ni aux branches
+ * Les commits de l'aperçu, avec ce dont ils dépendent (`logKey`), relus seulement quand il change ; `more` : ceux que la liste ne
+ * montre pas. `key` : le `logKey` d'une lecture à garder, vide pour une lecture à refaire.
+ */
+export type PreviewLog = { key: string; entries: PreviewRead['entries']; more: number }
+
+const hidden = ({ entries, total }: PreviewRead): number => (total !== null && total > entries.length ? total - entries.length : 0)
+
+/** L'aperçu face au dépôt distant : les commits de la branche absents de sa branche suivie, sinon de la branche par défaut d'`origin`. */
+export async function remotePreview($: any, root: string, kept: PreviewLog | null): Promise<{ logKey: string; log: PreviewLog }> {
+  const head = (await runGit($, root, ['rev-parse', 'HEAD'], 5000)).stdout
+  const upstream = await runGit($, root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], 5000)
+  const base = upstream.exitCode === 0 && upstream.stdout ? '@{u}' : 'origin/HEAD'
+  const baseSha = (await runGit($, root, ['rev-parse', base], 5000)).stdout
+  const logKey = `${head}|${baseSha}`
+  if (kept?.key === logKey) return { logKey, log: kept }
+  const got = await readPreview($, root, [`${base}..HEAD`])
+  // Une relecture ratée ne se garde pas : la suivante la refait, sinon les missions à attendre resteraient tues jusqu'au prochain commit.
+  return { logKey, log: { key: got.isRead ? logKey : '', entries: got.entries, more: hidden(got) } }
+}
+
+/**
+ * L'aperçu sans dépôt distant : les commits de la branche faits depuis le début de la plus ancienne mission à livrer
+ * (`previewSince`, dont seul l'entier entre dans une commande) ; ils peuvent être déjà publiés ailleurs. Une des lectures ratée
+ * ne liste rien et se dit dans `logKey` : le clic sur cette carte vide ne vaut plus une fois les commits lus. `since` null
+ * (un début hors forme) : aucune lecture de commits, rien de listé. Limite : git remonte la branche et s'arrête au premier commit plus
+ * vieux que cette date ; un commit récent posé sous un commit à la date plus ancienne (une horloge déréglée) n'y est pas.
+ * D'abord la branche suivie : celle d'un distant d'un autre nom qu'`origin` donne à quoi comparer, et l'aperçu est alors celui
+ * de `remotePreview`. Une branche suivie de ce dépôt même n'est pas un distant. git répond 128 sans branche suivie ; tout autre
+ * échec ne dit pas s'il y a à quoi comparer, et rien n'est listé. `isSince` : cet aperçu compte bien depuis cette date.
+ */
+export async function sincePreview($: any, root: string, since: PreviewSince | null, kept: PreviewLog | null): Promise<{ logKey: string; log: PreviewLog; isSince: boolean }> {
+  const upstream = await runGit($, root, ['rev-parse', '--symbolic-full-name', '@{u}'], 5000)
+  if (upstream.exitCode === 0 && upstream.stdout.startsWith('refs/remotes/')) return { ...(await remotePreview($, root, kept)), isSince: false }
+  if (upstream.exitCode !== 0 && upstream.exitCode !== 128) return { logKey: 'branche suivie pas lue', log: { key: '', entries: [], more: 0 }, isSince: false }
+  if (since === null) return { logKey: 'depuis ?', log: { key: '', entries: [], more: 0 }, isSince: false }
+  const head = await runGit($, root, ['rev-parse', 'HEAD'], 5000)
+  const logKey = `${head.stdout}|depuis ${since.id} ${since.seconds}`
+  if (kept?.key === logKey) return { logKey, log: kept, isSince: true }
+  const got = head.exitCode === 0 ? await readPreview($, root, ['--no-show-signature', `--max-age=${since.seconds}`, 'HEAD', '--']) : null
+  if (!got?.isRead || got.total === null) return { logKey: `${logKey} pas lu`, log: { key: '', entries: [], more: 0 }, isSince: true }
+  return { logKey, log: { key: logKey, entries: got.entries, more: hidden(got) }, isSince: true }
+}
+
+/** La présence du dépôt distant dans l'état gardé ; un état d'avant ce champ vaut « pas lu ». */
+export const remoteState = (sync: SyncState): RemoteState => sync.remote ?? 'unread'
+
+/** git a dit que ce projet n'a pas de dépôt distant (pas d'`origin`, ou pas de dépôt) ; « pas lu » ne le dit pas. */
+export const hasNoRemote = (sync: SyncState): boolean => remoteState(sync) === 'none' || remoteState(sync) === 'no-git'
+
+/**
+ * Le message de git (en anglais, `LC_ALL=C`) quand il a cherché un dépôt jusqu'en haut sans en trouver : « (or any of the
+ * parent directories) » ou « (or any parent up to mount point …) ». « not a git repository: <chemin> », sans cette
+ * parenthèse, parle du dossier que désigne un fichier `.git` (un worktree dont le dépôt principal manque), pas de celui-ci.
+ */
+const NO_GIT_MESSAGE = /not a git repository \(or any/
+
+/** « Pas d'`origin` » : le code 2 depuis git 2.30, dans toute langue ; avant, le code 128 et ce message, lu en anglais seulement. */
+const saysNoOrigin = (said: { exitCode: number; stderr: string }): boolean => said.exitCode === 2 || (said.exitCode === 128 && /No such remote/.test(said.stderr))
+
+/** Une adresse sur GitHub : elle seule a une étape « pull request ». */
+const isGitHubUrl = (url: string): boolean => /github\.com[:/]/i.test(url)
+
+/** Ce que git répond de la présence d'`origin` ; null pour une lecture ratée, qui ne dit rien. */
+async function askRemote($: any, root: string): Promise<{ remote: Exclude<RemoteState, 'unread'>; url: string } | null> {
+  const inside = await runGitSaying($, root, ['rev-parse', '--is-inside-work-tree'], 5000, { LC_ALL: 'C' })
+  if (inside.exitCode === 128 && NO_GIT_MESSAGE.test(inside.stderr)) return { remote: 'no-git', url: '' }
+  if (inside.exitCode !== 0 || inside.stdout !== 'true') return null
+  const origin = await runGitSaying($, root, ['remote', 'get-url', 'origin'], 5000, {})
+  if (saysNoOrigin(origin)) return { remote: 'none', url: '' }
+  if (origin.exitCode !== 0 || origin.stdout === '') return null
+  return { remote: 'remote', url: origin.stdout }
+}
+
+/** Le numéro de la dernière lecture de la présence partie, et de la plus récente gardée. */
+let remoteAsked = 0
+let remoteKept = 0
+/** L'adresse d'`origin` de la lecture gardée (« » sans distant ; null avant la première), et combien de fois elle a changé : jamais écrits dans l'état. */
+let remoteUrl: string | null = null
+let remoteMoves = 0
+/** Les lectures réussies se gardent une à une : chacune juge l'état que la précédente a fini d'écrire. */
+let remoteTurn: Promise<unknown> = Promise.resolve()
+
+/**
+ * Relit la présence du dépôt distant et l'écrit quand elle a changé : la seule écriture de cette valeur. Une lecture
+ * ratée n'écrit rien (la dernière valeur lue reste), ni une lecture partie avant une autre déjà gardée (la veille du COO,
+ * le clic « ▶ Livrer » et la mesure entière peuvent lire en même temps). Sans distant, le retard se remet à zéro : surtout
+ * pas un « À jour avec le distant ». Rend ce que cette lecture-là a vu (`seen`, « pas lu » pour une lecture ratée, quelle
+ * que soit la valeur gardée), et, quand elle a réussi et que l'état dit « distant », le compte des changements d'adresse à
+ * ce moment-là (`moves` ; null sinon).
+ */
+async function lookRemote($: any): Promise<{ seen: RemoteState; moves: number | null }> {
+  const root = (await read($, boardAtom))?.root ?? ''
+  if (root === '') return { seen: 'unread', moves: null }
+  const asked = ++remoteAsked
+  const seen = await askRemote($, root)
+  if (seen === null) return { seen: 'unread', moves: null }
+  const turn = remoteTurn.then(async (): Promise<number | null> => {
+    const sync: SyncState = await read($, syncAtom)
+    if (asked <= remoteKept) return remoteState(sync) === 'remote' ? remoteMoves : null
+    remoteKept = asked
+    if (remoteUrl !== seen.url) remoteMoves += 1
+    remoteUrl = seen.url
+    const isGitHub = isGitHubUrl(seen.url)
+    // Un `origin` déjà mesuré qui change d'adresse : la mesure suivante écrit GitHub avec la branche et le retard, comme
+    // un tout (`checkRemote`) ; GitHub seul, à côté de la branche de l'ancienne adresse, ferait une étape « pull request » à tort.
+    if (remoteState(sync) !== seen.remote || (sync.isGitHub !== isGitHub && sync.checkedAt === null)) {
+      const reset = seen.remote === 'remote' ? {} : { behindMain: null, behindUpstream: null, remoteKey: null, checkedAt: null }
+      await update($, syncAtom, s => ({ ...s, ...reset, remote: seen.remote, isGitHub }))
+      $.ui.invalidate('ui.render')
+    }
+    return seen.remote === 'remote' ? remoteMoves : null
+  })
+  remoteTurn = turn.catch(() => undefined)
+  return { seen: seen.remote, moves: await turn }
+}
+
+/** La présence du dépôt distant relue et gardée (`lookRemote`) : le compte des changements d'adresse quand elle dit « distant », null sinon. */
+async function readRemote($: any): Promise<number | null> {
+  return (await lookRemote($)).moves
+}
+
+/**
+ * La présence du dépôt distant relue et gardée, pour un geste de la livraison : ce que git répond maintenant, jamais une
+ * valeur plus ancienne. « Distant » aussi quand une lecture plus récente, déjà gardée, l'a vu ; « pas lu » quand git ne
+ * répond pas, ou que la lecture lève.
+ */
+export async function askedRemote($: any): Promise<RemoteState> {
+  try {
+    const { seen, moves } = await lookRemote($)
+    return moves !== null ? 'remote' : seen
+  } catch {
+    return 'unread'
+  }
+}
+
+/**
+ * Ce qui retient une étape que Claude mène d'une livraison sans distant, `origin` relu à l'instant (textes validés par la
+ * personne) : `origin` présent, ou une réponse autre que « pas d'`origin` » (git muet, dépôt disparu en route) ; vide quand
+ * l'étape peut partir.
+ */
+export async function originHold($: any): Promise<string> {
+  const seen = await askedRemote($)
+  return seen === 'none' ? '' : seen === 'remote' ? '◆ Rien ne part : un dépôt distant « origin » est apparu dans le dossier de travail.' : ORIGIN_UNREAD
+}
+
+/** La phrase d'une relecture ratée d'`origin` (texte validé par la personne). */
+export const ORIGIN_UNREAD = '◆ Rien ne part : le dépôt distant ne se relit pas ; reclique dans un instant.'
+
+/**
+ * La veille du COO : la présence relue, sans `git fetch`. Un distant dont le reste (la branche, le retard) n'est pas
+ * mesuré, un `origin` ajouté en route, fait partir la mesure entière, sans `git fetch` non plus : l'étape « pull request »
+ * d'une livraison en dépend.
+ */
+export async function watchRemote($: any) {
+  if ((await readRemote($)) !== null && (await read($, syncAtom)).checkedAt === null) scheduleCheck($, false, true)
+}
+
+/**
+ * Mesure le retard sur le distant, sa présence relue d'abord (`readRemote`) : `git fetch` (sans toucher aux fichiers ni aux branches
  * locales), puis les commits de origin/main et de la branche suivie absents du dossier où l'on code.
  * Ce dossier est le worktree de la session quand elle travaille dans un autre worktree du dépôt que
  * la racine du board (dossier principal resté sur main pour un service, code sur `dev` dans
  * `.claude/worktrees/dev`) ; sinon la racine du board.
  * Toujours lancé hors d'un hook d'outil (minuterie) : le fetch peut prendre quelques secondes.
+ * `isWatch` : la mesure vient de la veille du COO (`watchRemote`), sans commande git de Claude avant elle.
  */
-export async function checkRemote($: any, isFetching: boolean) {
+export async function checkRemote($: any, isFetching: boolean, isWatch = false) {
   if (isChecking) return
   isChecking = true
   try {
-    const board = await read($, boardAtom)
-    const root = board?.root ?? ''
-    if (root === '') return
-    const inside = await runGit($, root, ['rev-parse', '--is-inside-work-tree'], 5000)
-    if (inside.exitCode !== 0 || inside.stdout !== 'true') return
-    // Sans distant `origin`, il n'y a rien à mesurer : surtout pas un « À jour avec le distant ».
-    const origin = await runGit($, root, ['remote', 'get-url', 'origin'], 5000)
-    if (origin.exitCode !== 0 || origin.stdout === '') {
-      await update($, syncAtom, s => ({ ...s, behindMain: null, behindUpstream: null, remoteKey: null, checkedAt: null, hasRemote: false, isGitHub: false }))
-      return
-    }
-    const isGitHub = /github\.com[:/]/i.test(origin.stdout)
+    const moves = await readRemote($)
+    if (moves === null) return
+    const root = (await read($, boardAtom))?.root ?? ''
     if (isFetching) await runGit($, root, ['fetch', '--quiet', '--prune', 'origin'])
     const head = await runGit($, root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], 5000)
     let main = head.exitCode === 0 && head.stdout.startsWith('origin/') ? head.stdout.slice('origin/'.length) : ''
@@ -697,6 +894,9 @@ export async function checkRemote($: any, isFetching: boolean) {
         }
       }
     }
+    // Un `origin` ajouté en route, dont la branche par défaut n'est pas encore connue ici : « pas sur elle » serait une
+    // supposition, et la livraison en tirerait une étape « pull request ». La veille n'écrit rien, la suivante redemande.
+    if (main === '' && isWatch) return
     let cwd = ''
     await quietly(async () => {
       cwd = String((await $.session.cwd()) ?? '')
@@ -705,22 +905,16 @@ export async function checkRemote($: any, isFetching: boolean) {
     const dir = here !== null && !samePath(here, root) ? here : normRoot(root)
     const measured = await measureIn($, dir, main)
     const now = await $.clock.now()
-    await update($, syncAtom, s => ({
-      ...s,
-      ...measured,
-      main: main || null,
-      checkedAt: now,
-      hasRemote: true,
-      isGitHub,
-    }))
+    // `origin` retiré ou changé pendant le `git fetch`, d'après une lecture plus récente : cette mesure ne vaut plus.
+    await update($, syncAtom, s => (moves === remoteMoves ? { ...s, ...measured, isGitHub: isGitHubUrl(remoteUrl ?? ''), main: main || null, checkedAt: now } : s))
   } finally {
     isChecking = false
   }
 }
 
 /** Relance la mesure à la prochaine occasion, hors du hook en cours. */
-export function scheduleCheck($: any, isFetching: boolean) {
-  $.clock.after(0, () => void checkRemote($, isFetching))
+export function scheduleCheck($: any, isFetching: boolean, isWatch = false) {
+  $.clock.after(0, () => void checkRemote($, isFetching, isWatch))
 }
 
 /** La clé de la dernière surveillance dont le résumé a été donné, par projet. */

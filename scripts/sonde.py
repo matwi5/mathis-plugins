@@ -15,6 +15,8 @@
     python3 scripts/sonde.py --nettoyer <sonde-xxxxxxxx>   nettoie après un essai interrompu (kill-session)
     python3 scripts/sonde.py --arriere-plan "<demande>"    une session d'arrière-plan (claude --bg), sans tmux
     python3 scripts/sonde.py --arriere-plan "<demande>" --reglages '<json>'   la même, avec ces réglages (--settings)
+    python3 scripts/sonde.py --effort aucun --sources project,local [--reglages '<json>']   sans --effort, sans les
+                                             réglages du poste (--setting-sources), avec ces réglages (--settings)
     python3 scripts/sonde.py --arreter <dossier jetable>   claude stop sur la session notée dans ce dossier
     python3 scripts/sonde.py --retirer <dossier jetable>   claude rm sur elle, puis le nettoyage sous ~/.claude
 
@@ -71,11 +73,12 @@ une session tourne encore.
 
 Le mode d'arrière-plan essaie `claude --bg`, `claude stop` et `claude rm` (docs/commandes-claude.md, « Ce que
 laisse une session d'arrière-plan ») : `--arriere-plan "<demande>"` lance `claude --bg` avec cette demande
-(`--model`, `--effort`, `--desktop`, et `--reglages '<objet JSON>'`, réécrit en JSON compact et passé comme la
+(`--model`, `--effort`, `--sources`, `--desktop`, et `--reglages '<objet JSON>'`, réécrit en JSON compact et passé comme la
 valeur d'un seul argument `--settings`, sans shell, son journal n'en gardant que les clés de premier niveau, sa clé
 `env` passant le contrôle des `--env` (ni variable d'identité, ni l'id du lanceur) ;
-un texte qui n'est pas un objet JSON, ou `--reglages` sans `--arriere-plan`, est refusé avant tout dossier et
-tout lancement) dans un dossier jetable neuf marqué comme les autres, sans la sonde ni
+un texte qui n'est pas un objet JSON fini est refusé avant tout dossier et tout lancement, et `--reglages` avec
+`--arriere-plan` l'est aussi quand `claude` est un `.cmd` ou un `.bat` ; `--reglages` vaut aussi
+dans tmux, sous le même contrôle) dans un dossier jetable neuf marqué comme les autres, sans la sonde ni
 tmux (l'environnement de l'appelant ne passe pas à la session), hors de tout dépôt git (un dossier temporaire
 non approuvé répond « Workspace not trusted » : TMPDIR=<un dossier dédié, approuvé, hors de tout dépôt>), et note à
 côté de la marque l'id court de l'unique ligne « backgrounded · <id> » de sa sortie (`.sonde-arriere-plan`) ;
@@ -122,6 +125,10 @@ IDENTITY = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "C
 # La variable par laquelle la sonde passe à son mod l'id de la session qui la lance : égal au sien, le mod
 # refuse ses commandes (`scripts/sonde/hooks/register.tsx`).
 LAUNCHER_VAR = "SONDE_LANCEUR"
+# `--effort aucun` : la session part sans `--effort`.
+NO_EFFORT = "aucun"
+# Les sources de réglages que `claude --setting-sources` connaît (`claude --help`, 2.1.355).
+SOURCES = ("user", "project", "local")
 # La longueur au-delà de laquelle Claude Code coupe le nom encodé d'un dossier de transcripts et lui ajoute
 # `-<empreinte>` (lu dans le binaire 2.1.326 le 17/11/2026).
 ENCODED_MAX = 200
@@ -535,8 +542,9 @@ def background_session(folder, home, short):
     `<short>-` parmi les transcripts et dossiers de session (`<id>.jsonl`, `<id>/`) des dossiers de projet de
     `folder` et les têtes de registre de flow-board (`flow-board/agents/<id>.json`) dont la racine est
     `folder` ; rend (id, None), ou (None, raison) quand il n'y en a aucun ou plusieurs : rien ne se supprime
-    alors. Seuls des noms et la racine d'un registre sont lus."""
-    found, prefix = set(), short + "-"
+    alors. Une tête que seule la garde (`inside`) voit dans `folder` compte aussi comme une session de plus.
+    Seuls des noms et la racine d'un registre sont lus."""
+    found, seen, prefix = set(), set(), short + "-"
     for name in sorted({project_dir_name(r) for r in roots_of(folder)}):
         project = home / "projects" / name
         if project.is_symlink() or not project.is_dir():
@@ -550,10 +558,12 @@ def background_session(folder, home, short):
         for entry in agents.glob(f"{short}-*.json"):
             stem, reg = entry.name[:-len(".json")], read_json(entry)
             if SESSION_ID.fullmatch(stem) and isinstance(reg, dict) and isinstance(reg.get("root"), str) \
-                    and within(reg["root"], folder):
-                found.add(stem)
-    if len(found) == 1:
+                    and inside(reg["root"], folder):
+                (found if within(reg["root"], folder) else seen).add(stem)
+    if len(found) == 1 and seen <= found:
         return found.pop(), None
+    if found:
+        found |= seen
     what = "aucune session de ce dossier" if not found else f"{len(found)} sessions de ce dossier ({', '.join(sorted(found))})"
     return None, f"id court {short} : {what} sous cet id ; rien n'est supprimé"
 
@@ -779,9 +789,18 @@ def roots_of(folder):
 
 
 def within(path, folder):
-    """Vrai si `path` est `folder` ou un de ses sous-dossiers, sous l'une de ses écritures."""
+    """Vrai si `path` est `folder` ou un de ses sous-dossiers, sous l'une de ses écritures. Sert à autoriser une
+    suppression ou un `claude rm` : sous Windows, où les chemins s'écrivent avec `\\`, un sous-dossier n'y est pas
+    reconnu, et ses restes ne partent pas. Une garde, elle, passe par `inside`."""
     path = str(path).rstrip("/")
     return any(path == root or path.startswith(root + "/") for root in roots_of(folder))
+
+
+def inside(path, folder):
+    """`within` pour les gardes : ce qui vit encore dans `folder` ou dessous bloque toute suppression. Même réponse
+    sur le Mac ; sous Windows, la casse et le sens des barres ne comptent pas."""
+    path = os.path.normcase(str(path))
+    return any(path == root or path.startswith(root + os.sep) for root in map(os.path.normcase, roots_of(folder)))
 
 
 def read_json(path):
@@ -1099,19 +1118,37 @@ def resume_refusal(folder, launcher, config):
     return None
 
 
+def effort_args(effort):
+    """`--effort <niveau>` pour Claude Code ; rien avec « aucun » : la session prend l'effort que lui donnent ses
+    réglages ou, sans eux, le défaut de son modèle."""
+    return [] if effort == NO_EFFORT else ["--effort", effort]
+
+
+def sources_args(sources):
+    """`--setting-sources <liste>` pour Claude Code, ou rien sans `--sources`. Une source hors de `SOURCES` ou une
+    liste vide : SondeError, avant tout dossier et tout lancement."""
+    if sources is None:
+        return []
+    names = sources.split(",") if isinstance(sources, str) else []
+    if not names or any(n not in SOURCES for n in names):
+        raise SondeError(f"--sources attend une liste de {', '.join(SOURCES)} séparés par des virgules ; rien n'est lancé")
+    return ["--setting-sources", ",".join(names)]
+
+
 def session_command(tmux, name, folder, journals, claude, plugins, env, model, effort, resume, clean_name, keep,
-                    model_before=None, session_id=None, launcher=None):
+                    model_before=None, session_id=None, launcher=None, options=()):
     """La commande tmux de la session : Claude Code avec la sonde, puis, à sa sortie, l'étape de fin de
     `sonde.py` (version après l'essai, et le nettoyage du dossier jetable `clean_name`, chemin absolu,
     sauf `keep`), dont le volet reste ouvert jusqu'à Entrée pour qu'on lise ce qu'elle a fait. Les variables
     d'identité (`IDENTITY`) et `LAUNCHER_VAR` sont retirées de l'environnement hérité ; une session neuve
     prend l'id `session_id` (une reprise garde `--continue`) ; l'id du lanceur, s'il est en forme, part au mod
-    dans `LAUNCHER_VAR`, après les `--env`, qu'aucun ne masque donc."""
+    dans `LAUNCHER_VAR`, après les `--env`, qu'aucun ne masque donc. `options` : d'autres arguments de Claude Code
+    (`--sources`, `--reglages`)."""
     passed = [f"{LAUNCHER_VAR}={launcher}"] if isinstance(launcher, str) and SESSION_ID.fullmatch(launcher) else []
     session = ["env", *[a for v in (*IDENTITY, LAUNCHER_VAR) for a in ("-u", v)], f"SONDE_JOURNAUX={journals}",
                *env, *passed,
                str(claude), "--plugin-dir", str(SONDE), *[a for p in plugins for a in ("--plugin-dir", str(p))],
-               "--model", model, "--effort", effort,
+               "--model", model, *effort_args(effort), *options,
                *(["--continue"] if resume else (["--session-id", session_id] if session_id else []))]
     end = [sys.executable, str(Path(__file__).resolve()), "--apres-session", "--claude", str(claude),
            "--journaux", str(journals), *(["--nettoyer", str(clean_name)] if clean_name else []),
@@ -1138,7 +1175,7 @@ def busy_panes(tmux, folder, own=None):
     busy = []
     for line in res.stdout.splitlines():
         pane, _, path = line.partition(" ")
-        if pane != own and path and within(os.path.realpath(path), folder):
+        if pane != own and path and inside(os.path.realpath(path), folder):
             busy.append(f"volet {pane} dans {path}")
     return busy
 
@@ -1252,6 +1289,7 @@ def launch_background(args, claude, tmp=None, environ=None):
         # Sous Windows, un `.cmd` passe par cmd.exe, qui relirait le JSON comme une ligne de commande.
         raise SondeError(f"--reglages : {claude} est un script cmd.exe, pas un exécutable ; les réglages n'y "
                          "passent pas sans shell ; rien n'est lancé")
+    sources = sources_args(args.sources)
     launcher = launcher_mark(os.environ if environ is None else environ)
     folder = Path(tempfile.mkdtemp(prefix="sonde-", dir=parent))
     journals = folder / "journaux"
@@ -1260,10 +1298,11 @@ def launch_background(args, claude, tmp=None, environ=None):
     log_version(journals, claude, "avant")
     passed = ["--settings", settings[0]] if settings else []
     shown = f" --settings <réglages, clés : {settings[1]}>" if settings else ""
-    log_line(journals, f"lancement en arrière-plan : claude --bg --model {args.model} --effort {args.effort}{shown} "
+    options = [*effort_args(args.effort), *sources]
+    log_line(journals, f"lancement en arrière-plan : claude {' '.join(['--bg', '--model', args.model, *options])}{shown} "
                        f"<demande> ; lanceur : {launcher or 'aucun'}")
     try:
-        res = subprocess.run([str(claude), "--bg", "--model", args.model, "--effort", args.effort, *passed, text],
+        res = subprocess.run([str(claude), "--bg", "--model", args.model, *options, *passed, text],
                              cwd=folder, env=claude_env(environ), capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as err:
         # Le texte d'un délai dépassé recopie toute la commande, réglages compris : il ne sort pas.
@@ -1372,7 +1411,7 @@ def listed_sessions(claude, folder, journals):
     found = []
     for item in data:
         cwd, ident = item.get("cwd"), item.get("id")
-        if (isinstance(cwd, str) and within(cwd, folder)) or (state == "valide" and ident == short):
+        if (isinstance(cwd, str) and inside(cwd, folder)) or (state == "valide" and ident == short):
             found.append(f"{ident} ({item.get('state')})")
     log_line(journals, f"claude agents --json --all : {len(found)} session(s) de ce lancement encore listée(s)")
     return found, None
@@ -1571,7 +1610,7 @@ def background_ref(ref, tmp=None):
 
 def background_main(args, tmp=None, home=None):
     """Le mode d'arrière-plan : un seul de `--arriere-plan`, `--arreter` et `--retirer`, sans les options de
-    tmux ni du nettoyage (`--model`, `--effort`, `--desktop` et `--reglages` seulement, au lancement). Rend le code
+    tmux ni du nettoyage (`--model`, `--effort`, `--sources`, `--desktop` et `--reglages` seulement, au lancement). Rend le code
     de sortie."""
     gestures = [name for name, value in (("--arriere-plan", args.arriere_plan), ("--arreter", args.arreter),
                                          ("--retirer", args.retirer)) if value is not None]
@@ -1581,6 +1620,7 @@ def background_main(args, tmp=None, home=None):
                                     ("--voir", args.voir), ("--touches", args.touches),
                                     ("--apres-session", args.apres_session),
                                     ("--desktop", args.desktop and args.arriere_plan is None),
+                                    ("--sources", args.sources is not None and args.arriere_plan is None),
                                     ("--reglages", args.reglages is not None and args.arriere_plan is None)) if on]
     if len(gestures) != 1 or others:
         raise SondeError(f"{' et '.join(gestures)} : un seul geste d'arrière-plan à la fois, sans "
@@ -1617,7 +1657,9 @@ def main():
     parser.add_argument("--dir", type=Path, help="dossier de la session (défaut : un dossier jetable neuf)")
     parser.add_argument("--name", default="sonde", help="nom de la session tmux")
     parser.add_argument("--model", default="haiku")
-    parser.add_argument("--effort", default="low")
+    parser.add_argument("--effort", default="low", help="effort de la session (défaut : low) ; « aucun » : sans --effort")
+    parser.add_argument("--sources", metavar="LISTE",
+                        help="sources de réglages chargées (--setting-sources) : project,local laisse de côté ceux du poste, plugins compris")
     parser.add_argument("--reprise", action="store_true",
                         help="reprendre la dernière session du dossier (--continue ; avec --dir ; lancer d'abord l'essai avec --garder, sinon ses transcripts sont supprimés à sa fin)")
     parser.add_argument("--titre", help="titre que la sonde renvoie une fois dans sessionTitle (SessionStart ou premier message)")
@@ -1636,9 +1678,9 @@ def main():
     parser.add_argument("--nettoyer", metavar="NOM",
                         help="nettoie sous ~/.claude ce qu'a laissé l'essai du dossier jetable NOM (sonde-xxxxxxxx), interrompu, et remet le modèle par défaut du poste qu'un /model de l'essai a changé ; un dossier d'avant le 17/11/2026 (marque sans lanceur) n'est plus nettoyé ; un lancement en arrière-plan (--arriere-plan), une fois sa session retirée (--retirer)")
     parser.add_argument("--arriere-plan", metavar="TEXTE",
-                        help="lance une session d'arrière-plan (claude --bg) avec cette demande, dans un dossier jetable marqué, sans tmux ; avec --model, --effort, --desktop et --reglages seulement")
+                        help="lance une session d'arrière-plan (claude --bg) avec cette demande, dans un dossier jetable marqué, sans tmux ; avec --model, --effort, --sources, --desktop et --reglages seulement")
     parser.add_argument("--reglages", metavar="JSON",
-                        help="avec --arriere-plan : un objet JSON passé à claude --bg comme la valeur d'un seul argument --settings (le journal n'en garde que les clés)")
+                        help="un objet JSON passé à Claude Code comme la valeur d'un seul argument --settings (le journal n'en garde que les clés)")
     parser.add_argument("--arreter", metavar="NOM",
                         help="claude stop sur la seule session d'arrière-plan notée dans le dossier jetable NOM (son nom ou son chemin)")
     parser.add_argument("--retirer", metavar="NOM",
@@ -1656,9 +1698,12 @@ def main():
             sys.exit(background_main(args))
         except SondeError as err:
             sys.exit(f"ÉCHEC : {err}")
-    if args.reglages is not None:
-        # Les réglages ne vont qu'à une session d'arrière-plan : refusés ici, avant tmux et tout dossier.
-        sys.exit("ÉCHEC : --reglages ne va qu'avec --arriere-plan ; rien n'est lancé")
+    try:
+        # Contrôlés avant tmux et tout dossier.
+        settings = background_settings(args.reglages, launcher_id(os.environ))
+        options = [*sources_args(args.sources), *(["--settings", settings[0]] if settings else [])]
+    except SondeError as err:
+        sys.exit(f"ÉCHEC : {err}")
     tmux = shutil.which("tmux")
     # `--nettoyer` d'un lancement en arrière-plan n'a pas de volet tmux à contrôler : il passe sans tmux.
     if not tmux and not (args.nettoyer is not None and not args.apres_session and args.envoyer is None
@@ -1744,13 +1789,15 @@ def main():
         model_line = f"modèle par défaut du poste au lancement : {model_label(model_before)}"
     log_line(journals, model_line)
     log_version(journals, claude, "avant")
+    log_line(journals, f"options : {' '.join(['--model', args.model, *effort_args(args.effort), *sources_args(args.sources)])}"
+                       + (f" --settings <réglages, clés : {settings[1]}>" if settings else ""))
     # Lancée depuis une session Claude Code, la sonde hériterait de son identité (son titre passait devant
     # `sessionTitle`, constaté le 28/10/2026 ; un `/rename` envoyé par la sonde a renommé la discussion qui
     # l'avait lancée, le 02/11/2026) : les variables d'identité sont retirées, et une session neuve prend un
     # id tiré ici.
     command = session_command(tmux, args.name, folder, journals, claude, plugins, args.env, args.model, args.effort,
                               args.reprise, clean_name, args.garder, model_before,
-                              session_id=None if args.reprise else str(uuid.uuid4()), launcher=launcher)
+                              session_id=None if args.reprise else str(uuid.uuid4()), launcher=launcher, options=options)
     log_line(journals, f"session de la sonde : {'reprise (--continue)' if args.reprise else 'id neuf'} ; lanceur : "
                        + (launcher or ("inconnu (lancée depuis une session dont l'id ne se lit pas : le nettoyage "
                                        "ne supprimera rien)" if mark == UNKNOWN_LAUNCHER
@@ -1789,4 +1836,10 @@ def main():
 
 
 if __name__ == "__main__":
+    # Sous Windows sans mode UTF-8, les deux sorties partiraient dans la page de code du poste (cp1252).
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors=sys.stdout.errors)
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+    except Exception:
+        pass
     main()

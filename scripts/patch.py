@@ -45,7 +45,8 @@ Le fichier de paires de `--lot`, écrit par Write, sans rien à échapper :
 Une ligne `::: fichier` vaut pour les paires qui la suivent, jusqu'à la suivante ; rencontrée quand le
 nouveau texte d'une paire est ouvert, elle clôt cette paire comme `::: fin` (un `::: fin` oublié), sauf
 juste après une ligne vide (fait-elle partie du texte ?), et quand c'est l'ancien texte qui est ouvert, le
-lot est refusé ; le texte d'une
+lot est refusé ; de même, une ligne `::: ancien` rencontrée quand le nouveau texte d'une paire est ouvert
+clôt cette paire et ouvre la suivante, du même fichier, sauf juste après une ligne vide ; le texte d'une
 paire est fait des lignes entre ses marqueurs, sans la fin de ligne qui précède le marqueur suivant ;
 les lignes vides entre deux paires sont permises, aucun autre texte. Les paires s'appliquent dans
 l'ordre, une paire sur le texte que laissent les précédentes. Tout ou rien : si une paire échoue
@@ -62,7 +63,8 @@ suivi d'une fin de ligne, comme un heredoc `cat >> <fichier> <<EOF` que le garde
 refuse dès que le texte cite git : les fins de ligne du fichier sont gardées (CRLF s'il en a), une
 fin de ligne s'ajoute d'abord si le fichier n'en a pas à sa fin, et un fichier absent est une erreur,
 sans création. Un texte argument qui finit déjà par une fin de ligne la perd d'abord, comme un
-`@<fichier>`, sans ligne vide de plus ; une seule est retirée (`abc\\n\\n` garde sa ligne vide), et
+`@<fichier>`, sans ligne vide de plus ; une seule est retirée (`abc` suivi de deux vrais sauts de ligne
+garde sa ligne vide), et
 un texte fait seulement d'une fin de ligne la garde (il ajoute deux fins de ligne, comme avant).
 
 `--plage` remplace les lignes <première> à <dernière> (numérotées comme Read, bornes comprises) par le
@@ -71,7 +73,8 @@ celui de `--fin` (une sous-chaîne, comme le motif de `show.py`) : une plage qui
 rien écrire, et le message dit sur quelles lignes ces textes se trouvent maintenant. Le nouveau texte
 (argument ou `@<fichier>`, marqueur `{{u}}` compris, comme les textes de `--debut` et `--fin`) est coupé
 à ses fins de ligne, chaque morceau devenant une ligne écrite à la fin de ligne du fichier (CRLF s'il
-en a) : « A\\nB » donne deux lignes, « A\\nB\\n » trois, la dernière vide ; vide, il retire la plage ; une
+en a) : « A », un vrai saut de ligne, « B » donnent deux lignes, et un saut de ligne de plus à la fin trois,
+la dernière vide ; vide, il retire la plage ; une
 dernière ligne du fichier sans fin de ligne le reste. Un texte cherché (de `--debut`, `--fin`, <début>,
 <fin> ou <ancre>) qui n'est sur aucune ligne donne, comme l'ancien texte d'un remplacement, la ligne
 la plus proche.
@@ -93,10 +96,18 @@ qui était déjà écrit. `--essai` dit ce qui serait fait, sans rien écrire.
 `--insere` insère le texte (argument ou `@<fichier>`, marqueur `{{u}}` compris ; la fin de ligne finale
 d'un texte argument se retire comme pour `--append`), coupé à ses fins de ligne, sur ses propres lignes
 juste après l'unique ligne qui porte l'ancre (une sous-chaîne, comme le motif de `show.py`), ou juste
-avant avec `--avant` (l'option seulement en dernier argument : ailleurs, un texte), aux fins de ligne du fichier (CRLF s'il en a) : « A\\nB » donne deux lignes. Une
+avant avec `--avant` (l'option seulement en dernier argument : ailleurs, un texte), aux fins de ligne du fichier (CRLF s'il en a) : « A », un vrai saut de ligne, « B » donnent deux lignes. Une
 ancre en dernière ligne sans fin de ligne en reçoit une, et la dernière ligne insérée reste sans fin
-de ligne, comme le fichier. Une ancre absente ou présente sur plusieurs lignes, ou un texte vide : rien
-n'est écrit, et le message donne les lignes trouvées (ou la ligne la plus proche).
+de ligne, comme le fichier. Un texte vide insère une ligne vide (après une dernière ligne sans fin de
+ligne, elle prend la fin de ligne du fichier : sans elle, elle ne se verrait pas). Une ancre vide, absente
+ou présente sur plusieurs lignes : rien n'est écrit, et le message donne les lignes trouvées (ou la ligne
+la plus proche).
+
+Un « \\n » littéral (une barre oblique inverse suivie de `n`, que le shell ne change pas en saut de ligne)
+dans un texte donné en argument est refusé, rien d'écrit, le message renvoyant à `--lot` et à
+« @<fichier> » : le nouveau texte de la forme simple (sauf quand l'ancien texte le porte aussi), le texte
+de `--insere` et celui de `--append`. Un texte lu par « @<fichier> », ou dans un lot, n'est jamais refusé
+pour cela.
 
 `--coche` passe l'unique critère ouvert « `- [ ] <début du critère>…` » (indentation permise) à
 « `- [x] …` », et lui ajoute « ` — <note>` » au bout de la ligne quand une note est donnée (sur une
@@ -166,6 +177,17 @@ def strip_final_newline(text):
     if text.endswith("\r\n"):
         return text[:-2]
     return text[:-1] if text.endswith("\n") else text
+
+
+def refuse_literal_newline(value, old=""):
+    """Refuse un texte donné en argument (pas lu par « @<fichier> ») qui porte un « \\n » littéral (une barre
+    oblique inverse suivie de `n`) absent de l'ancien texte `old` : écrit tel quel, il devait presque
+    toujours être un saut de ligne (le shell n'en fait pas un)."""
+    if value.startswith("@") and not value.startswith("@@"):
+        return
+    if "\\n" in value and "\\n" not in old:
+        raise PatchError("le texte porte un « \\n » littéral (une barre oblique inverse suivie de n), qui serait écrit "
+                         "tel quel ; pour plusieurs lignes, passe par --lot ou par « @<fichier> » ; rien n'est écrit")
 
 
 def argument(value):
@@ -386,9 +408,10 @@ def insert(path, anchor, text, before=False):
     """Insère `text`, coupé à ses fins de ligne, sur ses propres lignes après (ou, avec `before`, avant)
     l'unique ligne de `path` qui porte `anchor`, aux fins de ligne du fichier ; rend (lignes insérées,
     ligne de l'ancre). Une ancre en dernière ligne sans fin de ligne en reçoit une, et la dernière ligne
-    insérée reste alors sans fin de ligne, comme le fichier."""
-    if anchor == "" or text == "":
-        raise PatchError("ancre ou texte vide ; rien n'est écrit")
+    insérée reste alors sans fin de ligne, comme le fichier ; sauf une seule ligne vide (`text` vide), qui ne
+    se verrait pas sans fin de ligne : elle prend celle du fichier."""
+    if anchor == "":
+        raise PatchError("ancre vide ; rien n'est écrit")
     current = read_target(path)
     lines = split_lines(current)
     hits, where = located(lines, anchor)
@@ -402,7 +425,9 @@ def insert(path, anchor, text, before=False):
     else:
         anchor_line = lines[k - 1]
         if anchor_line[1] == "":
-            anchor_line, added[-1] = (anchor_line[0], newline), (added[-1][0], "")
+            anchor_line = (anchor_line[0], newline)
+            if text != "":
+                added[-1] = (added[-1][0], "")
         result = lines[:k - 1] + [anchor_line] + added + lines[k:]
     write_target(path, join_lines(result), current)
     return len(added), k
@@ -492,6 +517,11 @@ def parse_batch(text):
             # ligne vide juste avant lui (le texte d'une paire ou l'écart entre deux paires ?) garde le refus.
             pairs.append((len(pairs) + 1, target, unmark(old), unmark(pair_text(buffer))))
             state, target = None, mark[len("fichier "):].strip()
+        elif state == "nouveau" and mark == "ancien" and not (buffer and not buffer[-1].rstrip("\r").strip()):
+            # De même un « ::: fin » oublié avant la paire suivante du même fichier : ce marqueur clôt la paire
+            # ouverte et ouvre la suivante, avec la même garde de la ligne vide.
+            pairs.append((len(pairs) + 1, target, unmark(old), unmark(pair_text(buffer))))
+            state, buffer, start = "ancien", [], n
         elif mark in {"fichier", "ancien", "nouveau", "fin"} or (mark or "").startswith("fichier "):
             expected = "nouveau" if state == "ancien" else "fin"
             raise PatchError(f"lot, ligne {n} : « {MARK}{expected} » attendu dans la paire ouverte ligne {start}")
@@ -758,6 +788,7 @@ def insert_main(argv):
         print(USAGE[6], file=sys.stderr)
         return 2
     path, anchor, text = rest
+    refuse_literal_newline(text)
     count, line = insert(path, argument(anchor), line_text(text), before)
     print(f"{path} : {count} ligne{'s insérées' if count > 1 else ' insérée'} {'avant' if before else 'après'} "
           f"la ligne {line}")
@@ -795,13 +826,16 @@ def main(argv):
         if argv[:1] == ["--append"] and len(argv) == 3:
             # Un texte donné en argument perd sa fin de ligne finale, comme un `@<fichier>` : sinon la
             # fin de ligne qu'ajoute `--append` faisait une ligne vide de plus.
+            refuse_literal_newline(argv[2])
             count = append(argv[1], line_text(argv[2]))
             print(f"{argv[1]} : ajouté ({count} ligne{'s' if count > 1 else ''} à la fin)")
             return 0
         if len(argv) != 3 or argv[0] in {"--lot", "--append", "--plage", "--deplace", "--insere", "--coche"}:
             print("\n".join(USAGE), file=sys.stderr)
             return 2
-        line = patch(argv[0], argument(argv[1]), argument(argv[2]))
+        old = argument(argv[1])
+        refuse_literal_newline(argv[2], old)
+        line = patch(argv[0], old, argument(argv[2]))
     except PatchError as err:
         print(f"ÉCHEC : {err}", file=sys.stderr)
         return 1

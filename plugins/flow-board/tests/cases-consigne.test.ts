@@ -80,7 +80,7 @@ test('plusieurs cases cochées : chacune nommée par son libellé, dans l’ordr
 test('la phrase l’emporte sur celle des six sortes pour les sortes cochées, et redit ce qui reste toujours posé', () => {
   const line = autonomyLine({ ...OFF, spend: true })!
   expect(line).toContain('this line wins over the line of the six kinds (« always as blocking questions »), as the line of the sensitive area does')
-  expect(line).toContain("Still always asked, with no box: a deletion with no way back or an exposure of the user's data outside this machine, leaving a security finding unfixed, the Fable path, an invariant already validated to weaken, rewrite, read, clarify or extend, and any question one of whose kinds has no ticked box.")
+  expect(line).toContain("Still always asked, with no box: a deletion with no way back or an exposure of the user's data outside this machine, leaving a security finding unfixed, the Fable path when you are the one who would take it (a role the user set to Fable applies without a question), an invariant already validated to weaken, rewrite, read, clarify or extend, and any question one of whose kinds has no ticked box.")
   expect(line).toContain('The flow tool refuses that choice when a box it names is not ticked or cannot be read: then ask the question.')
 })
 

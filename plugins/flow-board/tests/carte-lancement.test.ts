@@ -2,12 +2,12 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 
-import { askMattCandidates, cardRoadmapIds, pistesCard, LAUNCH_STALE, LAUNCH_TTL_MS, isFolderName, launchKey, otherCarrierOf, parseCard, type LaunchRecord, launchText } from '../hooks/launch.ts'
+import { askMattCandidates, cardRoadmapIds, pistesCard, pistesCardFolder, LAUNCH_STALE, LAUNCH_TTL_MS, isFolderName, launchKey, otherCarrierOf, parseCard, type LaunchRecord, launchText } from '../hooks/launch.ts'
 import { emptyBoard, loseLaunch, mergeBoards, newRun } from '../hooks/model.ts'
 import { cooStatement, statementText } from '../hooks/coo.ts'
 import { coordinationRows } from '../hooks/coo-view.tsx'
 import { parseRoadmap } from '../hooks/roadmap.ts'
-import { PANE, PLUGIN, TOOL, openCoo, seatOf, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seatOf, seedBoard, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
 import { findAny, pressAny } from './page-coo.ts'
 import { roadmapAsk } from '../hooks/roadmap-asks.ts'
 
@@ -31,6 +31,11 @@ const record = (over: Partial<LaunchRecord> = {}): LaunchRecord => ({ v: 1, id: 
 test('une carte se contrôle : un départ connu, jamais xhigh en auto, un dossier sans « / » ni « .. »', () => {
   expect('card' in parseCard(CARD, 1, 'kabcdef12')).toBe(true)
   expect(parseCard({ ...CARD, mode: 'auto', effort: 'xhigh' }, 1, 'kabcdef12')).toEqual({ refused: expect.stringMatching(/never proposed for a mission in auto/) })
+  // Une carte de Claude relue garde ces refus ; `low` ne vient que d'un réglage, donc d'une carte du mod, qu'un dossier ne suffit pas à imiter.
+  expect('refused' in parseCard({ ...CARD, mode: 'auto', effort: 'xhigh' }, 1, 'kabcdef12', true)).toBe(true)
+  expect('refused' in parseCard({ ...CARD, effort: 'low' }, 1, 'kabcdef12')).toBe(true)
+  expect('refused' in parseCard({ ...CARD, effort: 'low' }, 1, 'kabcdef12', true)).toBe(true)
+  expect('refused' in parseCard({ ...CARD, start: 'to-tickets', folder: pistesCardFolder('kabcdef12'), effort: 'low' }, 1, 'kabcdef12')).toBe(true)
   expect(parseCard({ ...CARD, start: 'rm -rf' }, 1, 'kabcdef12')).toEqual({ refused: expect.stringMatching(/"start" must be one of/) })
   expect(parseCard({ ...CARD, askMatt: '' }, 1, 'kabcdef12')).toEqual({ refused: expect.stringMatching(/askMatt/) })
   for (const bad of ['../x', 'a/b', 'a..b', '', 'é-t', 'x y']) expect(isFolderName(bad)).toBe(false)
@@ -44,7 +49,7 @@ const openCooWith = async ($: any, on: any, now: number) => {
   const clock = mock.clock(on, { now })
   const w = world(on)
   w.ids.now = 'session-COO'
-  writeBoard(w, b => b)
+  seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   return { clock, w }
@@ -111,6 +116,14 @@ test('le texte de lancement : la feuille de route demandée quand la carte cite 
   const pistes = launchText(pistesCard('kabcdef12', 300_000_000), 'labcdefgh12', 'auto', '/grill')
   expect(pistes).not.toContain('demande.md')
   expect(pistes).toContain("un découpage de pistes de rétro n'a pas de tour d'intention")
+  // En xhigh, par le réglage de son rôle : en auto, un seul ordre, lancer tout de suite ; en manuel, la discussion se monte d'abord.
+  for (const own of [pistesCard('kabcdef12', 300_000_000, 'xhigh'), card({ title: 'Rétrospective · Export', of: 'mabc', start: 'retro', folder: 'export-csv', effort: 'xhigh' })]) {
+    const inAuto = launchText(own, 'labcdefgh12', 'auto', '/grill')
+    expect(inAuto).toContain("si elle n'est pas en xhigh, lance quand même et dis-le-moi en une ligne")
+    expect(inAuto).toContain("Lance-la tout de suite, sans me poser d'autre question d'abord")
+    expect(inAuto).not.toContain('/effort xhigh')
+    expect(launchText(own, 'labcdefgh12', 'manual', '/grill')).toContain("demande-moi d'abord de taper /effort xhigh")
+  }
 })
 
 test('la carte revient au-delà de 10 minutes sans mission ; une mission la porte : elle n’est plus montrée, et reste gardée', { timeoutMs: 20000 }, async ($, on) => {

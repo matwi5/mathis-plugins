@@ -14,6 +14,7 @@
 import type { Board, DecisionOrigin, GroupLink, Liveness, Relay, RelayEntry, RelayEntryFile, Run, SoloDecision, TicketGroup, TicketStatus } from '../types'
 import { asciiJson, isGroupId, neutralInPrompt, neutralRelayed, RELAY_DIR_SHORT, relayFileSlug, shownRelayPath } from './closing.ts'
 import { refOf } from './coordination.ts'
+import { AUTONOMY_CASES } from './autonomy-setting.ts'
 import { activeRun, asanaChange, asList, choiceRoom, clip, hasBeenAuto, isoMinute, isSecurityCount, isTime, keepChoices, LIMITS, ORIGIN_LABELS, originOf, parseChanges, sameTicket, type StatusChange, str, TEXT_MAX, unreadableCounts, BUGS_REFUSED, isBugCount, BUGS_MAX, reopenedSince, workingLink } from './basics.ts'
 // Le prédicat des bogues vaut pour tous les comptes d'une revue relayée (count, standards, spec, fixed),
 // à l'envoi comme à la lecture : un entier de 0 à 10 000, sans arrondi ; la borne s'écrit « 10 000 ».
@@ -106,8 +107,19 @@ export const relayedReportsText = (run: Run, relay: Relay | null | undefined, se
     )
   }
   if (known.length > 0) {
+    // Où relire chaque compte rendu déjà cité : le fichier qui le garde entier, sûr ; sinon l'entrée de sa session, dite
+    // avec ses deux autres sources possibles (`readRelay` fusionne aussi le magasin de la session et l'ancien fichier commun).
+    const whereOf = (x: (typeof known)[number]): string => {
+      if (dir === null || x.session === undefined) return ''
+      const own = relayReportFile(run, x.report, x.session, dir).file
+      if (own !== null) return ` in ${own}`
+      const entryFile = relayEntryFileName(run.id, x.session)
+      const entry = shownRelayPath(`${dir}/${entryFile}`)
+      const sharedFile = relayFileSlug(run.id) + '.json'
+      return entry === null ? '' : ` in ${entry} (if that file is absent: that session's store, or the mission's ${sharedFile})`
+    }
     parts.push(
-      ` · Not returned yet, final report already given above: ${known.map(x => `group ${x.g.id} (${isoMinute(x.report.at)} UTC)`).join(', ')}; its full text stays in the "report" field of that session's relay file (${dir === null ? '<Claude folder>/flow-board/relais' : (shownRelayPath(dir) ?? 'the relay folder')}/${relayFileSlug(run.id)}.<session>.entry.json; before this version, the mission's ${relayFileSlug(run.id)}.json), cut there beyond ${REPORT_MAX} characters, and whole in its own file there for every report kept whole (${known.map(x => relayReportFile(run, x.report, x.session, dir).file).filter((f): f is string => f !== null).join(', ') || (dir === null && known.some(x => relayReportFile(run, x.report, x.session, dir).isUnknownDir) ? unknownDirText(run) : 'none shown')}); ${RELAY_PATH_RULE}.`,
+      ` · Not returned yet, final report already given above: ${known.map(x => `group ${x.g.id} (${isoMinute(x.report.at)} UTC)${whereOf(x)}`).join(', ')}; its full text stays in the "report" field of that session's relay file (${dir === null ? '<Claude folder>/flow-board/relais' : (shownRelayPath(dir) ?? 'the relay folder')}/${relayFileSlug(run.id)}.<session>.entry.json; before this version, the mission's ${relayFileSlug(run.id)}.json), cut there beyond ${REPORT_MAX} characters, and whole in its own file there for every report kept whole (${known.map(x => relayReportFile(run, x.report, x.session, dir).file).filter((f): f is string => f !== null).join(', ') || (dir === null && known.some(x => relayReportFile(run, x.report, x.session, dir).isUnknownDir) ? unknownDirText(run) : 'none shown')}); ${RELAY_PATH_RULE}.`,
     )
   }
   return parts.join('')
@@ -232,6 +244,9 @@ export type RelayEvent =
   // worker, dès l'appel : seule la date de l'entrée (`at`) avance, son dernier signal (`last`) reste ; le silence du
   // worker se mesure de nouveau à partir de ce lancement (`silentWorkers`).
   | { kind: 'agent' }
+  // Un appel d'outil du fil principal du worker, au plus un par `ACTIVITY_SIGNAL_MS` (`activityCadence` de silence.ts) :
+  // comme `agent`, seule la date de l'entrée avance ; un worker qui travaille sans spécialiste ne paraît plus silencieux.
+  | { kind: 'activity' }
   // La référence « [ref] » de la session et son adresse « <nom> [ref] », relues par son mod dans le résultat d'un ListAgents
   // de son fil principal (`ownRefIn`).
   | { kind: 'ref'; ref: string; address?: string }
@@ -459,6 +474,30 @@ export const workerStopText = (error: unknown, isResumed: boolean): string | nul
 }
 
 /**
+ * La notification d'un login expiré dans le fil principal d'un manager en auto : texte fixe, où seul le titre de la
+ * mission entre, neutralisé et coupé.
+ */
+export const loginNotice = (title: string): string => `Mission ${clip(neutralInPrompt(title), 80)} : /login attendu`
+
+/**
+ * Une notification par expiration : `failed` dit vrai au premier échec `authentication_failed` depuis le dernier tour
+ * réussi (`succeeded`), faux ensuite. En mémoire du processus : un redémarrage renotifie au premier échec.
+ */
+export const loginExpiryGate = (): { failed: () => boolean; succeeded: () => void } => {
+  let isNotified = false
+  return {
+    failed: () => {
+      if (isNotified) return false
+      isNotified = true
+      return true
+    },
+    succeeded: () => {
+      isNotified = false
+    },
+  }
+}
+
+/**
  * Le texte de l'arrêt d'un worker que le mod a compacté entre deux tickets (ou qui y a renoncé) et dont le message de
  * relance n'est pas entré : il reste au repos sans erreur du moteur.
  */
@@ -677,8 +716,36 @@ const EXPERIENCE_RE = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${EXPERIENCE_WORDS.map(
 /** « question à boutons » : le geste qui fait valider un texte, pas un bouton de l'interface. */
 const BUTTON_QUESTION_RE = /questions?\s+à\s+boutons?/giu
 
-/** Le texte d'un choix déclaré ressemble à un choix d'expérience (`EXPERIENCE_WORDS`). Un indice, jamais un refus. */
-const isExperienceChoice = (what: string): boolean => EXPERIENCE_RE.test(what.replace(BUTTON_QUESTION_RE, ''))
+/**
+ * Un choix tranché par la case « Invariant d'un ticket » (« Réglage : Invariant d'un ticket … », seul ou derrière
+ * « Zone sensible : ») : il dit l'invariant d'un ticket, jamais un choix d'expérience, même quand l'invariant parle
+ * d'un texte montré. Le libellé vient de `AUTONOMY_CASES`, jamais d'un texte relu.
+ */
+const INVARIANT_SETTING_RE = new RegExp(
+  `^(?:Zone sensible\\s*:\\s*)?Réglage\\s*:\\s*${AUTONOMY_CASES.find(c => c.id === 'invariant')!.label.replace(/'/g, "['’]")}(?![\\p{L}\\p{N}_])`,
+  'iu',
+)
+
+/**
+ * Les bornes d'une proposition dans le texte d'un choix : ponctuation forte, virgule, deux-points, parenthèse ou tiret
+ * d'incise, et un point suivi d'un blanc (pas celui de « README.md »).
+ */
+const CLAUSE_SPLIT_RE = /[;:!?,()\n—–]|\.(?=\s|$)|\s-\s/u
+
+/** Une proposition qui nomme un fichier de documentation (un nom en `.md`, README, CHANGELOG) ou un brief. */
+const DOC_CLAUSE_RE = /\.md(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:readme|changelog|briefs?)(?![\p{L}\p{N}_])/iu
+
+/**
+ * Le texte d'un choix déclaré ressemble à un choix d'expérience (`EXPERIENCE_WORDS`). Un indice, jamais un refus. Ne
+ * compte ni un choix de la case « Invariant d'un ticket », ni un mot d'interface dans une proposition qui nomme un
+ * fichier de documentation ou un brief (« l'index des boutons du README » parle d'un document, pas de l'interface).
+ */
+const isExperienceChoice = (what: string): boolean =>
+  !INVARIANT_SETTING_RE.test(what.normalize('NFC').trimStart()) &&
+  what
+    .replace(BUTTON_QUESTION_RE, '')
+    .split(CLAUSE_SPLIT_RE)
+    .some(clause => EXPERIENCE_RE.test(clause) && !DOC_CLAUSE_RE.test(clause))
 
 /**
  * La ligne de la réponse de l'outil, en auto, quand des choix déclarés par l'appel ressemblent à des choix
@@ -970,7 +1037,7 @@ export const applyRelay = (stored: unknown, runId: string, session: string, even
     }
   } else if (event.kind === 'review') {
     // Une revue lancée depuis : ses comptes sont une nouvelle revue, même égaux à ceux de la précédente (la passe
-    // high d'après les correctifs et la passe « bogues » d'un même ticket) : ils se comptent (`isRepeatedReview`).
+    // d'après les correctifs et la passe « bogues » d'un même ticket) : ils se comptent (`isRepeatedReview`).
     delete entry.reviewPrint
     // Pendant un ticket en cours, `/code-review` est la passe « bogues » de ce ticket (zone
     // sensible), pas la revue du groupe : le groupe n'est pas relu pour autant.
@@ -1016,7 +1083,7 @@ export const applyRelay = (stored: unknown, runId: string, session: string, even
     // autre mission n'y rouvre pas une entrée close), rien.
     if (!was || was.endedAt === undefined || workerStopOf(was.last) === null) return null
     delete entry.endedAt
-  } else if (event.kind === 'agent') {
+  } else if (event.kind === 'agent' || event.kind === 'activity') {
     // Un spécialiste lancé : la date seule avance (ni `last`, que lisent le signal de vie et l'arrêt d'un worker, ni
     // aucun autre champ) ; sans entrée, ou pour une session finie, rien.
     if (!was || was.endedAt !== undefined) return null

@@ -2,14 +2,15 @@
 // Lance le worker d'un groupe : `claude --bg`, sans shell, d'après le brief que le tableau de bord a écrit et la
 // fiche de lancement posée à côté de lui. Le manager ne recopie plus ni titre, ni nom de worktree, ni modèle.
 //
-// Usage : node lancer-worker.mjs <brief> [--effort high] [--ajout <fichier>] [--permission-mode <mode>]
+// Usage : node lancer-worker.mjs <brief> [--conception] [--ajout <fichier>] [--permission-mode <mode>]
 //
 //   <brief>            le chemin du brief du groupe, `flow-board-brief-<mission>-<groupe>-<heure>[-fable].md`, un
 //                      fichier ordinaire, pas vide, du dossier temporaire du système. Sa fiche est le fichier de même
 //                      nom, `.json` à la place de `.md` : la mission, le groupe, la date et le rang de l'envoi, le titre
-//                      entier de la session, le nom du worktree (absent dans un dossier sans git), le modèle, l'effort.
-//   --effort high      le seul effort qui se donne ici : il relève un effort `medium` de la fiche, jamais l'inverse
-//                      (un effort `xhigh` de la fiche, imposé par un bouton, reste `xhigh`).
+//                      entier de la session, le nom du worktree (absent dans un dossier sans git), le modèle, l'effort,
+//                      et l'effort d'un choix de conception (`conception`, null quand il n'y a rien à relever).
+//   --conception       sans valeur : il reste au groupe un choix de conception. La session part au plus haut des deux
+//                      efforts de la fiche, `effort` et `conception`, sur le même modèle ; jamais plus bas que `effort`.
 //   --ajout <fichier>  un fichier ordinaire du dossier du brief, au nom de lettres, chiffres, `. _ -` : son texte suit
 //                      celui du brief, comme `cat <brief> <ajout>` le donnait.
 //   --permission-mode  un des modes de Claude Code (default, acceptEdits, plan, auto, dontAsk, bypassPermissions).
@@ -20,14 +21,16 @@
 //
 // Refus, sans rien lancer, la raison sur la sortie d'erreur (« REFUS : … »), code 2 :
 //   - un argument inconnu, donné deux fois ou sans valeur, un second brief, aucun brief ;
-//   - `--effort` autre que `high`, `--permission-mode` hors de la liste ;
+//   - `--effort`, quelle que soit sa valeur (l'effort vient de la fiche), `--permission-mode` hors de la liste ;
+//   - `--conception` avec une fiche sans le champ `conception`, écrite avant la mise à jour ;
 //   - un brief absent, vide, qui n'est pas un fichier ordinaire (un lien, un dossier), d'un autre compte, d'un autre
 //     nom que la forme d'un brief, ou hors du dossier temporaire du système (jugé sur les chemins réels : le dossier
 //     que nomme `TMPDIR`, sinon `TEMP`, sinon `TMP`, en forme et pas lui-même un lien, comme le mod qui y écrit ;
 //     jamais un repli sur le `/tmp` commun) ; un texte qui commence par « - » (il se lirait comme une option) ;
 //   - une fiche absente, illisible, d'une autre mission ou d'un autre groupe que le nom du brief, ou dont une valeur est
 //     hors forme : titre vide, de plus de 200 signes, à caractère de contrôle ou qui commence par « - » ; worktree hors
-//     de la forme d'un nom de worktree ; modèle hors de `opus` et `sonnet` ; effort hors de `medium`, `high`, `xhigh` ;
+//     de la forme d'un nom de worktree ; modèle hors de `opus`, `sonnet`, `haiku` ; effort hors de `low`,
+//     `medium`, `high`, `xhigh` ; effort d'un choix de conception hors de la même liste et pas null ;
 //     date ou rang de l'envoi qui n'est pas un entier plausible ;
 //   - un fichier d'ajout hors du dossier du brief, d'un nom hors forme, qui n'est pas un fichier ordinaire, d'un
 //     autre compte, vide ou trop gros ; un texte entier (brief et ajout) trop long pour une ligne de commande.
@@ -64,11 +67,11 @@ export const GROUP_FORM = /^[A-Za-z0-9]{1,12}$/
 /** Le nom entier d'un brief, comme `briefFileName` du mod le borne. */
 const BRIEF_NAME_FORM = /^[A-Za-z0-9._-]{1,200}$/
 
-/** Les efforts qu'une fiche peut porter : calculé (`medium`, `high`) ou imposé par un bouton (`xhigh`). */
-export const CARD_EFFORTS = ['medium', 'high', 'xhigh']
+/** Les efforts qu'une fiche peut porter, du plus bas au plus haut : ceux d'un rôle, au réglage de la personne ; jamais `max`. */
+export const CARD_EFFORTS = ['low', 'medium', 'high', 'xhigh']
 
-/** Les modèles qu'une fiche peut porter, par leur alias de `--model`. */
-export const CARD_MODELS = ['opus', 'sonnet']
+/** Les modèles qu'une fiche peut porter, par leur alias de `--model` ; jamais Fable, que le mod du worker donne lui-même. */
+export const CARD_MODELS = ['opus', 'sonnet', 'haiku']
 
 /** Les modes de permission de Claude Code. */
 export const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions']
@@ -133,18 +136,25 @@ export const readCard = (text, brief) => {
   if (!isCount(card.seq, 1, 10_000)) throw new Refusal("le rang de l'envoi de la fiche de lancement est hors forme")
   if (!isCardTitle(card.title)) throw new Refusal('le titre de la fiche de lancement est hors forme (vide, de plus de 200 signes, à caractère de contrôle ou commençant par « - »)')
   if (card.worktree !== undefined && !isSafeWorktreeName(card.worktree)) throw new Refusal('le nom de worktree de la fiche de lancement est hors forme')
-  if (!CARD_MODELS.includes(card.model)) throw new Refusal('le modèle de la fiche de lancement est hors de sa liste (opus, sonnet)')
-  if (!CARD_EFFORTS.includes(card.effort)) throw new Refusal("l'effort de la fiche de lancement est hors de sa liste (medium, high, xhigh)")
-  return { title: card.title, worktree: card.worktree, model: card.model, effort: card.effort }
+  if (!CARD_MODELS.includes(card.model)) throw new Refusal('le modèle de la fiche de lancement est hors de sa liste (opus, sonnet, haiku)')
+  if (!CARD_EFFORTS.includes(card.effort)) throw new Refusal("l'effort de la fiche de lancement est hors de sa liste (low, medium, high, xhigh)")
+  // Absent : une fiche écrite avant ce champ, que seule une commande avec `--conception` refuse (`launchEffort`).
+  if (card.conception !== undefined && card.conception !== null && !CARD_EFFORTS.includes(card.conception)) throw new Refusal("l'effort d'un choix de conception de la fiche de lancement est hors de sa liste (low, medium, high, xhigh, ou null)")
+  return { title: card.title, worktree: card.worktree, model: card.model, effort: card.effort, conception: card.conception }
 }
 
-/** Les arguments du script : le brief, puis ses options, chacune une fois au plus. */
+/** Les arguments du script : le brief, puis ses options, chacune une fois au plus ; `--conception` n'a pas de valeur. */
 export const parseArgs = argv => {
-  const out = { brief: undefined, effort: undefined, addition: undefined, mode: undefined }
-  const keys = { '--effort': 'effort', '--ajout': 'addition', '--permission-mode': 'mode' }
+  const out = { brief: undefined, isDesign: false, addition: undefined, mode: undefined }
+  const keys = { '--ajout': 'addition', '--permission-mode': 'mode' }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (Object.hasOwn(keys, arg)) {
+    if (arg === '--conception') {
+      if (out.isDesign) throw new Refusal('--conception est donné deux fois')
+      out.isDesign = true
+    } else if (arg === '--effort') {
+      throw new Refusal("--effort ne se donne pas ici : l'effort vient de la fiche de lancement (--conception, sans valeur, s'il reste un choix de conception)")
+    } else if (Object.hasOwn(keys, arg)) {
       const key = keys[arg]
       if (out[key] !== undefined) throw new Refusal(`${arg} est donné deux fois`)
       const value = argv[++i]
@@ -158,14 +168,20 @@ export const parseArgs = argv => {
       out.brief = arg
     }
   }
-  if (out.brief === undefined || out.brief === '') throw new Refusal('usage : node lancer-worker.mjs <brief> [--effort high] [--ajout <fichier>] [--permission-mode <mode>]')
-  if (out.effort !== undefined && out.effort !== 'high') throw new Refusal("--effort n'accepte que high (un autre effort vient de la fiche de lancement)")
+  if (out.brief === undefined || out.brief === '') throw new Refusal('usage : node lancer-worker.mjs <brief> [--conception] [--ajout <fichier>] [--permission-mode <mode>]')
   if (out.mode !== undefined && !PERMISSION_MODES.includes(out.mode)) throw new Refusal(`--permission-mode n'accepte que ${PERMISSION_MODES.join(', ')}`)
   return out
 }
 
-/** L'effort de la commande : `--effort high` relève un `medium` de la fiche, et ne baisse jamais un `xhigh`. */
-export const launchEffort = (cardEffort, asked) => (asked === 'high' && cardEffort === 'medium' ? 'high' : cardEffort)
+/**
+ * L'effort de la commande : celui de la fiche, ou avec `--conception` (`isDesign`) le plus haut de celui-ci et de son
+ * champ `conception` (null : rien à relever). Une fiche sans ce champ ne dit pas à quoi relever : refus.
+ */
+export const launchEffort = (card, isDesign) => {
+  if (!isDesign) return card.effort
+  if (card.conception === undefined) throw new Refusal("fiche d'avant la mise à jour : redemande le lancement")
+  return card.conception !== null && CARD_EFFORTS.indexOf(card.conception) > CARD_EFFORTS.indexOf(card.effort) ? card.conception : card.effort
+}
 
 /** Un chemin réel, ou null quand il ne se résout pas. */
 const real = path => {
@@ -331,7 +347,7 @@ export const prepare = (argv, env = process.env) => {
   if (commandLength(text) > TEXT_MAX) throw new Refusal('le texte entier (brief et ajout) est trop long pour une ligne de commande')
   return {
     bin: findClaude(env),
-    args: ['--bg', '-n', card.title, '--model', card.model, '--effort', launchEffort(card.effort, args.effort), ...(card.worktree !== undefined ? ['-w', card.worktree] : []), ...(args.mode !== undefined ? ['--permission-mode', args.mode] : []), text],
+    args: ['--bg', '-n', card.title, '--model', card.model, '--effort', launchEffort(card, args.isDesign), ...(card.worktree !== undefined ? ['-w', card.worktree] : []), ...(args.mode !== undefined ? ['--permission-mode', args.mode] : []), text],
   }
 }
 

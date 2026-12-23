@@ -72,7 +72,7 @@ const NEW_SEPARATOR = new RegExp(`\\s${DOT}\\s*(?=${ROLE}\\s*${DOT})`, 'i')
 
 /**
  * Vrai si le texte n'est qu'un rôle connu (« Bug », « pistes », « Groupe A (envoi 2) ») : un titre de mission
- * pareil ne fait aucun préfixe (`linkedPrefix`), sans quoi le titre du worker commencerait par un rôle et se
+ * pareil ne fait aucun préfixe (`missionPrefix` de closing.ts), sans quoi le titre du worker commencerait par un rôle et se
  * lirait en entier. Le même prédicat de rôle que la coupe du titre.
  */
 export const isRoleOnly = (text: string): boolean => ROLE_ONLY.test(text.trim())

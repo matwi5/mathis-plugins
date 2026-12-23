@@ -21,7 +21,8 @@ SENT = {'model': 'claude-fable-5-2', 'effort': 'medium', 'session': {'model': 'c
 
 def run(payload: dict, home: Path) -> str:
     env = {**os.environ, 'HOME': str(home), 'USERPROFILE': str(home)}
-    out = subprocess.run([sys.executable, '-I', str(STATUSLINE)], input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=20)
+    out = subprocess.run([sys.executable, '-I', str(STATUSLINE)], input=json.dumps(payload), capture_output=True, text=True, encoding='utf-8',
+                         env=env, timeout=20)
     return out.stdout
 
 
@@ -52,7 +53,7 @@ class BarreReelle(unittest.TestCase):
 
     def test_requete_ramenee_sur_opus_pendant_qu_elle_tourne(self):
         # Session sur Fable, requête ramenée sur Opus par le mod (alias « opus », relevé avant la réponse) :
-        # la barre dit Opus 5.5, pas le réglage Fable (retour sur Opus hors du cadrage, 14/11/2026).
+        # la barre dit Opus, sans numéro (l'alias n'en donne pas), pas le réglage Fable.
         sent = {'model': 'opus', 'effort': 'medium', 'session': {'model': 'claude-fable-5-2', 'effort': 'high'}, 'at': 1}
         with tempfile.TemporaryDirectory() as d:
             home = Path(d)
@@ -60,8 +61,15 @@ class BarreReelle(unittest.TestCase):
             agents.mkdir(parents=True)
             (agents / f'{SESSION}.json').write_text(json.dumps({'v': 1, 'session': SESSION, 'main': {'sent': sent}}), encoding='utf-8')
             line = run({**payload(), 'model': {'id': 'claude-fable-5-2', 'display_name': 'Fable 5.2'}}, home)
-        self.assertIn('Opus 5.5 (medium)', line)
+        self.assertIn('Opus (medium)', line)
         self.assertNotIn('Fable 5.2 (high)', line)
+
+    def test_nom_court_d_un_role(self):
+        # Un rôle réglé sur un des quatre noms courts : la barre dit la famille, sans numéro.
+        for alias, name in (('sonnet', 'Sonnet'), ('haiku', 'Haiku'), ('fable', 'Fable')):
+            line = self.line_with({'v': 1, 'session': SESSION, 'main': {'sent': {**SENT, 'model': alias, 'effort': 'low'}}})
+            self.assertIn(f'{name} (low)', line)
+            self.assertNotIn('Opus 5.5', line)
 
     def test_releve_fait_sous_un_autre_reglage(self):
         # Un /model ou un /effort tapé depuis la dernière requête : le relevé ne vaut plus, la barre montre le réglage.

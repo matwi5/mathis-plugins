@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isCardId, isFolderName, parseCard, soundCard, soundRecord, soundRunLaunch } from '../hooks/launch.ts'
+import { isCardId, isFolderName, parseCard, pistesCard, soundCard, soundRecord, soundRunLaunch } from '../hooks/launch.ts'
 import { newRun } from '../hooks/model.ts'
 import { picksPrint, retroCard, retroCardId, retroFolder, retroReason, retroTranscripts, wentWrong } from '../hooks/retro-coo.ts'
 import type { Run } from '../types'
@@ -28,6 +28,25 @@ test('la carte de rétro d’une mission : un id et un dossier en forme, toujour
   expect(retroFolder(retro)).not.toBe(card.folder)
   // Relue de l'état de la discussion : la même carte, `of` compris.
   expect(soundCard(card)).toEqual(card)
+})
+
+test('les cartes que le mod compose prennent l’effort du rôle « Worker de rétro ou de pistes », et le gardent à la relecture', () => {
+  for (const effort of ['low', 'medium', 'high', 'xhigh'] as const) {
+    for (const made of [retroCard(closed(), null, 5_000, effort), pistesCard('kpistes01', 5_000, effort)]) {
+      // En auto comme en manuel : le refus de xhigh ne vise que ce que Claude propose.
+      for (const mode of ['auto', 'manual'] as const) {
+        const card = { ...made, mode }
+        expect(card.effort).toBe(effort)
+        expect(soundCard(card), `${card.start} ${effort} ${mode}`).toEqual(card)
+        const rec = { v: 1, id: 'labcdefgh12', card: card.id, root: '', title: 'R', start: card.start, ...(card.of ? { of: card.of } : {}), mode, effort, folder: card.folder, at: 0, by: 'session-COO' }
+        expect(soundRecord(rec)?.effort, `${card.start} ${effort} ${mode}`).toBe(effort)
+      }
+      for (const wrong of ['max', 'ultra', '', 'xhigh; rm', undefined]) {
+        expect(soundCard({ ...made, effort: wrong })).toBeNull()
+        expect(soundRecord({ v: 1, id: 'labcdefgh12', card: made.id, root: '', title: 'R', start: made.start, ...(made.of ? { of: made.of } : {}), mode: 'auto', effort: wrong, folder: made.folder, at: 0, by: 'session-COO' })).toBeNull()
+      }
+    }
+  }
 })
 
 test('la rétro est recommandée quand le rapport dit ce qui s’est mal passé ou que la mission a eu des workers', () => {

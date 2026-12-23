@@ -48,9 +48,10 @@ test('un groupe confié et pas rendu d’une autre mission : la consigne de code
   expect(line).toContain('« Là-bas »')
   expect(line).toMatch(/worktree/)
   expect(line).toMatch(/before you merge/)
-  // La discussion fusionne elle-même son travail fini et relu, jamais la personne.
+  // La discussion fusionne elle-même son travail fini et relu, jamais la personne : tout ce qui est dû passe
+  // avant la fusion, et un changement d'après retourne dans le worktree, jamais dans le clone principal.
   expect(line).toContain(
-    'Once it is finished and reviewed (the lot review and its fixes committed, when the lot has one), merge it yourself, never leaving the merge to the user: leave the worktree (ExitWorktree, action keep: this instruction is the user\'s standing request for it), then run git merge <your worktree\'s branch> in the main clone; if ExitWorktree has no effect (a worktree entered in a previous session), give the user the exact command to type in the main clone (git merge <your worktree\'s branch>).',
+    'Before the merge, reread your diff against its base and finish every review and every advice that is due (the lot review and its fixes committed, when the lot has one; a consultant\'s advice the common rules already call for), so that the merge brings only reviewed work. Then merge it yourself, never leaving the merge to the user: leave the worktree (ExitWorktree, action keep: this instruction is the user\'s standing request for it), then run git merge <your worktree\'s branch> in the main clone; if ExitWorktree has no effect (a worktree entered in a previous session), give the user the exact command to type in the main clone (git merge <your worktree\'s branch>). Once merged, a further change is never written in the main clone, where other missions work: make it in your worktree (back into it by EnterWorktree with its path, if you left it), with the checks and the review it is due like any change, commit it there, then merge again the same way as above.',
   )
   // Un groupe pas encore parti n'y est pas.
   expect(line).not.toContain('e.ts')

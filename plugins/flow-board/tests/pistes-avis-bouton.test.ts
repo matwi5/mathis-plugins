@@ -9,7 +9,7 @@ import { emptyBoard } from '../hooks/model.ts'
 import { emptyWaitlist, type Piste, type Waitlist } from '../hooks/pistes.ts'
 import { parseRoadmap } from '../hooks/roadmap.ts'
 import { roadmapAsk } from '../hooks/roadmap-asks.ts'
-import { PANE, PLUGIN, openCoo, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, openCoo, seedBoard, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
 
 // Le bouton « ✦ Avis du COO » du titre de la section « Pistes en attente » : il paraît tant qu'il reste une piste « pas
 // encore validée », et envoie au Claude du COO une demande à texte fixe, sans piste ni valeur lue ailleurs, par le
@@ -84,7 +84,7 @@ const asks = (w: World): string[] => w.prompts.filter(p => p === ASK)
 const cooWith = async ($: any, on: any, now: number) => {
   const clock = mock.clock(on, { now })
   const w = world(on)
-  writeBoard(w, b => b)
+  seedBoard(w)
   putList(w, [piste('retroA/p1'), piste('retroA/p2')])
   await start($)
   await openCoo($, clock)

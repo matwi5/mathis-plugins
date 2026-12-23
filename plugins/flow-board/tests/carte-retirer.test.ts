@@ -6,7 +6,7 @@ import { cooStatement } from '../hooks/coo.ts'
 import { coordinationRows } from '../hooks/coo-view.tsx'
 import { parseCard, pistesCard } from '../hooks/launch.ts'
 import { emptyBoard, newRun } from '../hooks/model.ts'
-import { PANE, PLUGIN, TOOL, openCoo, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seedBoard, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
 import { allTexts, findAny, findAllAny, pressAny } from './page-coo.ts'
 
 // « ✕ Retirer » sur une carte de lancement ordinaire prête : même libellé et même geste que pour une carte de rétro, sur
@@ -45,7 +45,7 @@ const openCooWith = async ($: any, on: any, now: number) => {
   const clock = mock.clock(on, { now })
   const w = world(on)
   w.ids.now = 'session-COO'
-  writeBoard(w, b => b)
+  seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   return { clock, w }

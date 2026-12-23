@@ -5,7 +5,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { newRun } from '../hooks/model.ts'
 import { retroCardId, retroFolder } from '../hooks/retro-coo.ts'
 import type { Run } from '../types'
-import { PANE, PLUGIN, TOOL, openCoo, settle, start, world, writeBoard } from './monde-coordination.ts'
+import { PANE, PLUGIN, TOOL, openCoo, seedBoard, settle, start, world, writeBoard } from './monde-coordination.ts'
 import { allTexts, findAny, pressAny } from './page-coo.ts'
 
 // Plus de plafond pour les cartes de lancement : le Claude du COO propose autant de cartes qu'il veut, et aucune carte
@@ -29,7 +29,7 @@ const openCooAt = async ($: any, on: any, now: number) => {
   const clock = mock.clock(on, { now })
   const w = world(on)
   w.ids.now = 'session-COO'
-  writeBoard(w, b => b)
+  seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   return { clock, w }

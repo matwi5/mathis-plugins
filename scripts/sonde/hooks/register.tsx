@@ -17,8 +17,13 @@
 // `/sonde-modele` et son titre (`launcherRefusal`) ; `/sonde-envoyer-a` refuse aussi l'id du lanceur pour
 // cible. La note de `SONDE_CONTEXTE` et l'effort de `SONDE_EFFORT` ne sont pas gardés.
 //
+// Les essais du réglage « modèle et effort par rôle » (`SONDE_AGENT`, `SONDE_LECTURES`, `SONDE_ETAT`, `/sonde-fs`,
+// `/sonde-etat`) sont dans `essais.ts`.
+//
 // La sonde fait elle-même des `await` dans ses hooks : l'ordre qu'elle note entre deux événements
 // très proches (moins d'une milliseconde) peut différer de celui d'un plugin sans attente.
+import { agentEssaiOf, FS_USAGE, noteKept, runFs, setKept, timeReads } from "./essais.ts";
+
 const lines: string[] = [];
 let t0 = 0;
 // Le chemin du journal, posé au premier événement en même temps que t0 : une promesse, pour qu'aucun
@@ -203,6 +208,8 @@ export function parseEnvoiA(args: string): { to: string | { sessionId: string };
 const ENVOI_A = "sonde-envoyer-a";
 const COMPACTE = "sonde-compacte";
 const MODELE = "sonde-modele";
+const FICHIERS = "sonde-fs";
+const ETAT = "sonde-etat";
 // Le modèle imposé aux requêtes du fil principal (`/sonde-modele <alias>`), ou null : elles gardent le leur.
 // Une variable du module : un rechargement de la sonde l'éteint.
 let modele: string | null = null;
@@ -238,6 +245,7 @@ async function logUsage($: any, ev: string) {
 
 export const register = (on: any) => {
   on("prompt.submit", async ($: any, e: any, next: any) => {
+    await noteKept($, (ev, data) => log($, ev, data), "prompt.submit");
     await log($, "prompt.submit", { origin: e.origin, turnId: e.turnId, command: e.command, isMeta: e.isMeta, text: short(e.text), ...tail(e.text), context: e.context?.length });
     // Essai 1 : une note ajoutée au contexte d'un message (pas d'une commande), que le modèle doit lire.
     const { contexte, signes, lettre } = await essaisOf($);
@@ -253,6 +261,10 @@ export const register = (on: any) => {
     return next(e);
   });
   on("turn.step", async function* ($: any, e: any, next: any) {
+    if (e.agentId === undefined) {
+      await timeReads($, (ev, data) => log($, ev, data), e.index);
+      await noteKept($, (ev, data) => log($, ev, data), "turn.step");
+    }
     await log($, "turn.step", { turnId: e.turnId, agentId: e.agentId, index: e.index, model: e.model, effort: e.effort });
     // Essai 2 : l'effort de la requête du fil principal réécrit ; la réponse dit s'il a pris (réflexion, tokens).
     const { effort } = await essaisOf($);
@@ -270,6 +282,12 @@ export const register = (on: any) => {
         sessionModel = `erreur : ${String(err).slice(0, 100)}`;
       }
       await log($, "modele:réécrit", { de: e.model, vers: modele, index: e.index, sessionModel });
+    }
+    // Le modèle et l'effort d'un spécialiste réécrits requête par requête (`SONDE_AGENT`, voie `etape`).
+    const agent = e.agentId === undefined ? null : await agentEssaiOf($);
+    if (agent?.voie === "etape") {
+      asked = { ...asked, ...(agent.model ? { model: agent.model } : {}), ...(agent.effort ? { effort: agent.effort } : {}) };
+      await log($, "agent:réécrit", { voie: agent.voie, agentId: e.agentId, index: e.index, de: [e.model, e.effort], vers: [asked.model, asked.effort] });
     }
     const stream = next(asked);
     let first = false;
@@ -320,9 +338,20 @@ export const register = (on: any) => {
     await log($, "session.receive", { origin: e.origin, agentId: e.agentId, text: short(e.text), ...tail(e.text) });
     return next(e);
   });
+  // L'appel de l'outil Agent, rempli au modèle et à l'effort de `SONDE_AGENT` (voie `appel`) là où il ne les donne pas.
+  on("tool.call", { tool: "Agent" }, async ($: any, e: any, next: any) => {
+    const agent = await agentEssaiOf($);
+    const filled = agent?.voie === "appel"
+      ? { ...e, ...(agent.model && e.model === undefined ? { model: agent.model } : {}), ...(agent.effort && e.effort === undefined ? { effort: agent.effort } : {}) }
+      : e;
+    await log($, "tool.call:Agent", { type: e.subagent_type, recu: [e.model ?? null, e.effort ?? null], passe: [filled.model ?? null, filled.effort ?? null] });
+    return next(filled);
+  });
   on("agent.spawn", async ($: any, e: any, next: any) => {
-    const r = await next(e);
-    await log($, "agent.spawn", { background: e.background, parentAgentId: e.parentAgentId, subagentType: e.subagentType, agentId: r?.agentId });
+    const agent = await agentEssaiOf($);
+    const asked = agent?.voie === "spawn" && agent.model ? { ...e, model: agent.model } : e;
+    const r = await next(asked);
+    await log($, "agent.spawn", { background: e.background, parentAgentId: e.parentAgentId, subagentType: e.subagentType, agentId: r?.agentId, model: [e.model ?? null, asked.model ?? null, r?.model ?? null], isTeammate: e.isTeammate ?? null, champs: Object.keys(e) });
     return r;
   });
   on("classic.Stop", async ($: any, e: any, next: any) => {
@@ -351,7 +380,10 @@ export const register = (on: any) => {
   });
   // L'ordre de `session.start` et de `classic.SessionStart` (démarrage, reprise, /clear).
   on("session.start", async ($: any, e: any, next: any) => {
+    await noteKept($, (ev, data) => log($, ev, data), "session.start");
     await log($, "session.start", { cwd: short(e.cwd), surface: e.surface });
+    await $.command.register({ name: FICHIERS, description: `Sonde : un appel de $.fs dans le dossier d'essai (${FS_USAGE})` });
+    await $.command.register({ name: ETAT, description: "Sonde : garde une valeur avec la conversation, ou la lit (sans argument)" });
     await $.command.register({ name: ENVOI, description: "Sonde : envoie un texte par $.prompt.submit (par $.command.run avec --commande), après <s> secondes" });
     await $.command.register({ name: ENVOI_A, description: "Sonde : envoie un texte à une autre discussion par $.session.send (<id de session ou nom> <texte>)" });
     await $.command.register({ name: COMPACTE, description: "Sonde : compacte la discussion par $.session.compact après <s> secondes ([<s>] <consignes>)" });
@@ -390,6 +422,13 @@ export const register = (on: any) => {
     await log($, "compacte:programmé", { delayS, instructions: short(text) });
     timers.push($.clock.after(delayS * 1000, () => void compacte($, text)));
     return { text: `sonde : compaction par $.session.compact dans ${delayS} s` };
+  });
+  on("command.run", { command: FICHIERS }, async ($: any, e: any) => ({ text: await runFs($, (ev, data) => log($, ev, data), String(e.args ?? "")) }));
+  on("command.run", { command: ETAT }, async ($: any, e: any) => ({ text: await setKept($, (ev, data) => log($, ev, data), String(e.args ?? "").trim()) }));
+  // La valeur gardée que le moteur rend à la reprise, à la bifurcation ou au retour en arrière.
+  on("state.set", async ($: any, e: any, next: any) => {
+    if (e.plugin === "sonde-evenements") await log($, "state.set", { key: e.key, value: short(e.value), lasts: e.lasts ?? null, origin: next.origin ?? null });
+    return next(e);
   });
   // Essai 8 : bascule la réécriture du modèle du fil principal (`turn.step`).
   on("command.run", { command: MODELE }, async ($: any, e: any) => {
@@ -436,6 +475,7 @@ export const register = (on: any) => {
   });
   on("classic.SessionStart", async ($: any, e: any, next: any) => {
     await log($, "classic.SessionStart", { source: e.source, session_title: short(e.session_title) });
+    await noteKept($, (ev, data) => log($, ev, data), "classic.SessionStart");
     return titled($, "classic.SessionStart", await next(e));
   });
   // Mode titre (`sonde.py --titre`) : le titre du fichier `titre.txt` de la sonde part dans

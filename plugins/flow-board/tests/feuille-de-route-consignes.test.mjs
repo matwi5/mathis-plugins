@@ -92,7 +92,7 @@ test('le relevé d’une mission de tri : le skill du COO porte l’invariant mo
 // missions différentes, et aucune entrée déjà écrite n'est réécrite.
 test('le COO écrit « rattachée à M<n> - <titre> » d’après son relevé, recopie le numéro sans l’attribuer, et lit les deux formes', () => {
   for (const part of [
-    'Tu n\'écris jamais un numéro toi-même, sauf dans l\'état « rattachée à M<n> - <titre> » d\'une entrée, où tu recopies celui que ton relevé met devant la mission',
+    'Tu n\'écris jamais un numéro toi-même, sauf dans l\'état « rattachée à M<n> - <titre> » d\'une entrée, où tu recopies celui que ton relevé met devant la mission, et dans le titre d\'une discussion que tu lances, où tu recopies tel quel celui que donne la demande de lancement (« M51 <titre> »)',
     'Quand ton relevé met un numéro M<n> devant la mission, l\'état s\'écrit « rattachée à M<n> - <titre> », le numéro recopié du relevé, jamais attribué par toi ; sans numéro, « rattachée à <titre> »',
     'une entrée déjà écrite garde la sienne (jamais réécrite)',
     'ton relevé nomme les entrées rattachées à cette mission, lues par le tableau de bord sous les deux formes',
@@ -105,6 +105,13 @@ test('le COO écrit « rattachée à M<n> - <titre> » d’après son relevé, r
   for (const part of [
     'plus every « À reprendre » entry whose state is already « rattachée à <this mission\'s title> » or « rattachée à M<n> - <this mission\'s title> »',
     'recognize them by the title part only',
+    'by the common nouns that name it',
+    'A word the entry uses, in any form (plural, capital), never goes into a shell command',
+    'one that declares them and has no shell tool (`agents:researcher` where it is installed',
+    'whose brief also forbids every web tool and any request outside the project\'s tree',
+    'the verified facts then say that the entry\'s own word was not searched',
+    'makes the row a « question », which quotes the decision and its file',
+    'Below the table, one per line and never inside a table row, each sensitive or very sensitive « corrige » row has the search of its object in the decision files',
   ]) assert.ok(triage.includes(part), `absent du tri : « ${part} »`)
 })
 

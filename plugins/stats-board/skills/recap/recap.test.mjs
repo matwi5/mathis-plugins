@@ -721,3 +721,76 @@ test('mission par ses discussions : deux envois d’un même groupe ont chacun l
   assert.match(diag, /^\| Diagnostic \| 1 k \| 500 k \| 1 k \| 1 : 500 k → 40 k \(voulue\) \| 3,00 \$ \|$/m)
   assert.match(diag, /Hors norme : contexte à 500 k chez Diagnostic/)
 })
+
+// « --parcours M51 » : un numéro court seul (« M » puis 1 à 5 chiffres) ne retient qu'un titre « M51 » suivi d'une
+// espace, et seulement du projet courant (`currentKey`) ou d'un de ses worktrees. Une ligne de test par ligne de la
+// table des formes du ticket ; chaque session a un coût à elle, et la somme dit lesquelles sont retenues.
+const HERE = '-Users-m-app'
+const ELSEWHERE = '-Users-m-autre'
+const U = (c) => `bbbbbbbb-0000-0000-0000-00000000000${c}`
+// La racine lue dans le transcript de chaque discussion (`roots`) : celle de son projet, worktree retiré, sauf
+// une quatrième valeur donnée dans la ligne.
+const rootFor = (project) => (project.startsWith(HERE) && !project.startsWith(`${HERE}x`) ? '/Users/m/app' : '/Users/m/autre')
+const numbered = (rows, extra = {}) => {
+  const sessions = rows.map(([id, project], i) => session(U(id), project, '2026-10-13T08:00:00Z', '2026-10-13T09:00:00Z', 2 ** i))
+  const titles = Object.fromEntries(rows.filter(([, , t]) => t !== undefined).map(([id, , t]) => [U(id), t]))
+  const roots = Object.fromEntries(rows.map(([id, project, , root]) => [U(id), root === undefined ? rootFor(project) : root]))
+  return renderParcours({ tz, since: '2026-10-01', sessions, titles, currentKey: HERE, currentRoot: '/Users/m/app', roots, prefix: 'M51', ...extra })
+}
+const total = (out) => out.match(/- \*\*([\d ,]+) \$\*\*/)?.[1]
+
+test('M51 : un titre absent ou vide n’est jamais retenu', () => {
+  const out = numbered([['a', HERE], ['b', HERE, ''], ['c', HERE, 'M51 Titre']])
+  assert.equal(total(out), '4,00')
+  // Un début qui n'est pas un numéro seul : comme aujourd'hui, un titre absent ou vide n'est pas retenu.
+  assert.equal(total(numbered([['a', HERE], ['b', HERE, ''], ['c', HERE, 'M51 Titre']], { prefix: 'M51 Ti' })), '4,00')
+})
+
+test('M51 : « M51 Titre » du projet courant est retenu', () => {
+  assert.equal(total(numbered([['a', HERE, 'M51 Titre']])), '1,00')
+})
+
+test('M51 : un worker « M51 · Groupe A · … » du projet courant ou d’un de ses worktrees est retenu', () => {
+  const out = numbered([['a', HERE, 'M51 · Groupe A · Mesure'], ['b', `${HERE}--claude-worktrees-groupe-A`, 'M51 · Groupe B · Récap'], ['c', `${HERE}--claude-worktrees-essai`, 'M51 · Bug · x']])
+  assert.equal(total(out), '7,00')
+  assert.match(out, /\| M51 · Groupe B · Récap \|/)
+})
+
+test('M51 : « M510 … » et « M5 … » ne sont jamais retenus', () => {
+  const out = numbered([['a', HERE, 'M510 Titre'], ['b', HERE, 'M510 · Groupe A · x'], ['c', HERE, 'M5 Titre'], ['d', HERE, 'M51 Titre']])
+  assert.equal(total(out), '8,00')
+})
+
+test('M51 : la même forme d’un autre projet n’est jamais retenue', () => {
+  const out = numbered([['a', ELSEWHERE, 'M51 Titre'], ['b', `${ELSEWHERE}--claude-worktrees-groupe-A`, 'M51 · Groupe A · x'], ['c', `${HERE}x`, 'M51 Titre'], ['d', HERE, 'M51 Titre']])
+  assert.equal(total(out), '8,00')
+  // Sans projet courant connu, rien n'est retenu par un numéro seul.
+  assert.match(numbered([['a', HERE, 'M51 Titre']], { currentKey: undefined }), /Aucune session retrouvée/)
+  assert.match(numbered([['a', HERE, 'M51 Titre']], { currentRoot: undefined }), /Aucune session retrouvée/)
+  // Deux dossiers dont les clés se confondent (« /Users-m/app » donne aussi « -Users-m-app ») : la racine lue dans
+  // le transcript les sépare ; une racine illisible ne retient rien.
+  assert.equal(total(numbered([['a', HERE, 'M51 Titre', '/Users-m/app'], ['b', HERE, 'M51 Titre', null], ['c', HERE, 'M51 Titre']])), '4,00')
+  // Un dossier voisin dont la clé commence comme un worktree du projet.
+  assert.equal(total(numbered([['a', `${HERE}--claude-worktrees-x`, 'M51 Titre', '/Users/m/app--claude-worktrees-x'], ['b', HERE, 'M51 Titre']])), '2,00')
+})
+
+test('M51 : « M51 » sans rien après n’est pas retenu', () => {
+  assert.equal(total(numbered([['a', HERE, 'M51'], ['b', HERE, 'M51 Titre']])), '2,00')
+})
+
+test('M51 : les formes sans numéro ne sont retenues que par worktree ou par liste de discussions', () => {
+  const rows = [['a', HERE, 'Relève des managers > Groupe A · x'], ['b', `${HERE}--claude-worktrees-groupe-A`, 'Relève des managers… · Groupe A · y'], ['c', HERE, 'M51 Titre']]
+  assert.equal(total(numbered(rows)), '4,00')
+  // Par les worktrees groupe-* du projet, le worker à l'ancien début revient.
+  assert.equal(total(numbered(rows, { worktreesKey: HERE })), '6,00')
+  // Par la liste des discussions.
+  const discussions = attachDiscussions([{ role: 'manager', id: U('a') }], rows.map(([id, project]) => sessionInfo(session(U(id), project, '2026-10-13T08:00:00Z', '2026-10-13T09:00:00Z', 1))))
+  assert.equal(total(numbered(rows, { discussions })), '1,00')
+})
+
+test('« M51 suite » n’est pas un numéro seul : comparé comme un titre, sans regarder le projet', () => {
+  const out = numbered([['a', ELSEWHERE, 'M51 suite et fin'], ['b', HERE, 'M51 Titre']], { prefix: 'M51 suite' })
+  assert.equal(total(out), '1,00')
+  // Un début ordinaire garde son sens d'aujourd'hui, même hors du projet courant.
+  assert.equal(total(numbered([['a', ELSEWHERE, 'Refonte UI'], ['b', HERE, 'Refonte UI › Groupe A · x']], { prefix: 'Refonte UI' })), '3,00')
+})

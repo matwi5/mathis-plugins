@@ -34,7 +34,7 @@ def clean_env(**extra):
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True,
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True,
                           env=clean_env()).stdout.strip()
 
 
@@ -268,9 +268,9 @@ class JournalTest(unittest.TestCase):
         theirs = "### 2026-11-21 — Mission « Essai » : 2 tickets faits\n\n- Un autre corps.\n\n"
         script.write_text(
             "import subprocess\n"
-            f"head = subprocess.run(['git', 'show', 'HEAD:{NAME}'], capture_output=True, text=True, check=True).stdout\n"
+            f"head = subprocess.run(['git', 'show', 'HEAD:{NAME}'], capture_output=True, encoding='utf-8', check=True).stdout\n"
             f"new = head.replace('## Journal\\n\\n', '## Journal\\n\\n' + {theirs!r}, 1)\n"
-            "blob = subprocess.run(['git', 'hash-object', '-w', '--stdin'], input=new, capture_output=True, text=True,"
+            "blob = subprocess.run(['git', 'hash-object', '-w', '--stdin'], input=new, capture_output=True, encoding='utf-8',"
             " check=True).stdout.strip()\n"
             f"subprocess.run(['git', 'update-index', '--cacheinfo', '100644,' + blob + ',{NAME}'], check=True)\n"
             "subprocess.run(['git', 'commit', '-q', '--no-verify', '-m', 'autre'], check=True)\n", encoding="utf-8")
@@ -341,9 +341,9 @@ class JournalTest(unittest.TestCase):
         script.write_text(
             "import pathlib, subprocess, sys\n"
             f"p = pathlib.Path({str(self.file)!r})\n"
-            f"head = subprocess.run(['git', 'show', 'HEAD:{NAME}'], capture_output=True, text=True, check=True).stdout\n"
+            f"head = subprocess.run(['git', 'show', 'HEAD:{NAME}'], capture_output=True, encoding='utf-8', check=True).stdout\n"
             f"new = head.replace('## Journal\\n\\n', '## Journal\\n\\n' + {theirs!r}, 1)\n"
-            "blob = subprocess.run(['git', 'hash-object', '-w', '--stdin'], input=new, capture_output=True, text=True,"
+            "blob = subprocess.run(['git', 'hash-object', '-w', '--stdin'], input=new, capture_output=True, encoding='utf-8',"
             " check=True).stdout.strip()\n"
             f"subprocess.run(['git', 'update-index', '--cacheinfo', '100644,' + blob + ',{NAME}'], check=True)\n"
             "subprocess.run(['git', 'commit', '-q', '--no-verify', '-m', 'autre'], check=True)\n"

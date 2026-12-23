@@ -22,3 +22,13 @@
 1.0.2	main discussion
 # L'outil advisor ne règle plus les postes : plus aucun spécialiste n'a la phrase qui le lui interdisait.
 1.5.0	N'appelle jamais l'outil `advisor`
+# La règle nomme des rôles et renvoie au réglage et au tableau des défauts, plus un modèle ni un effort par spécialiste :
+1.6.0	Haiku pour lire et cartographier
+1.6.0	le code et les revues restent sur Opus
+1.6.0	Haiku en xhigh pour l'explorateur seulement
+1.6.0	Hors de `agents:explorer`, ne jamais confier
+1.6.0	sur l'abonnement, coût par tâche
+1.6.0	tourne sur Opus, effort fixé explicitement
+1.6.0	Revues dans un spécialiste Opus, effort selon l'enjeu
+1.6.0	leur faible coût (Haiku, Sonnet)
+1.6.0	bug qu'Opus n'a pas résolu

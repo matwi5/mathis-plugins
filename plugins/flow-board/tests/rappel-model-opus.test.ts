@@ -2,13 +2,13 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 
-import { isFableModelId, isFableStuck } from '../hooks/effort.ts'
+import { fableStuckModel, isFableModelId } from '../hooks/effort.ts'
 import { applyReport, emptyBoard, newRun } from '../hooks/model.ts'
 import type { Board, Run } from '../types'
 import { openCoo, start, world, writeBoard } from './monde-coordination.ts'
 
-// Après le cadrage, un manager resté sur Fable (un `/model fable` tapé, ou Fable modèle par défaut du poste) voit
-// « tape /model opus » au bandeau ; le fait se lit sur le modèle de la session, relu à chaque fois. Ses requêtes
+// En cadrage et après lui, un manager resté sur Fable (un `/model fable` tapé, ou Fable modèle par défaut du poste) voit
+// « tape /model opus » au bandeau, le modèle de son rôle nommé ; le fait se lit sur le modèle de la session, relu à chaque fois. Ses requêtes
 // reviennent seules sur Opus (fable-apres-cadrage.test.ts), pas les forks ni les agents sans modèle propre : la
 // demande de lancement des groupes ne le dit plus (décision de Mathis du 14/11/2026).
 
@@ -118,17 +118,17 @@ const followed = (): Run => {
   return { ...out, status: 'active', phases: out.phases.map((p, i) => (i === at ? { ...p, status: 'done' as const, finishedAt: NOW + 2 } : p)), cursor: Math.max(at, out.cursor) }
 }
 
-test('le fait « resté sur Fable » : au suivi des groupes, pas pendant un détour de cadrage, ni sur Opus, ni sans mission active', () => {
+test('le fait « resté sur Fable » : au suivi des groupes, pendant un détour de cadrage aussi, ni sur Opus, ni sans mission active', () => {
   const run = followed()
-  expect(isFableStuck(run, 'claude-fable-5-2')).toBe(true)
-  expect(isFableStuck(run, 'claude-opus-5-5')).toBe(false)
-  expect(isFableStuck(run, undefined)).toBe(false)
-  expect(isFableStuck(null, 'claude-fable-5-2')).toBe(false)
-  expect(isFableStuck({ ...run, status: 'paused' }, 'claude-fable-5-2')).toBe(false)
-  // Un /grilling en détour pendant le suivi (une question remontée) : c'est du cadrage, rien.
+  expect(fableStuckModel(run, 'claude-fable-5-2')).toBe('opus')
+  expect(fableStuckModel(run, 'claude-opus-5-5')).toBeNull()
+  expect(fableStuckModel(run, undefined)).toBeNull()
+  expect(fableStuckModel(null, 'claude-fable-5-2')).toBeNull()
+  expect(fableStuckModel({ ...run, status: 'paused' }, 'claude-fable-5-2')).toBeNull()
+  // Un /grilling en détour pendant le suivi (une question remontée) : c'est du cadrage, le rappel reste.
   const detour = { skill: 'grilling', status: 'active' as const, startedAt: NOW + 3, steps: [], items: [] }
   const grilled: Run = { ...run, phases: run.phases.map((p, i) => (i === run.cursor ? { ...p, detours: [...p.detours, detour] } : p)) }
-  expect(isFableStuck(grilled, 'claude-fable-5-2')).toBe(false)
+  expect(fableStuckModel(grilled, 'claude-fable-5-2')).toBe('opus')
 })
 
 test('le cadrage fini, la session restée sur Fable : le bandeau dit « tape /model opus », la demande de lancement non', { timeoutMs: 20000 }, async ($, on) => {
@@ -151,15 +151,17 @@ test('dès que la session n’est plus sur Fable (/model opus tapé), ni le band
   expect(await launchA($, filled)).not.toContain(WORDS)
 })
 
-test('rien pendant le cadrage (Fable y est voulu, imposé ou choisi)', { timeoutMs: 20000 }, async ($, on) => {
-  engine(on, { id: 'claude-fable-5-2' })
+test('pendant le cadrage aussi : le bandeau dit « tape /model opus », et se tait dès que la session n’est plus sur Fable', { timeoutMs: 20000 }, async ($, on) => {
+  const model = { id: 'claude-fable-5-2' }
+  engine(on, model)
   await $.session.start({ cwd: '', surface: null, isInteractive: true })
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
   await $.tool.call({ tool: TOOL, title: 'Cadrage' } as any)
   const band = await bandTexts($)
-  // Le bandeau du cadrage est bien dessiné (sa mission), sans le rappel.
   expect(band).toContain('Cadrage')
-  expect(band).not.toContain(WORDS)
+  expect(band).toContain(WORDS)
+  model.id = 'claude-opus-5-5'
+  expect(await bandTexts($)).not.toContain(WORDS)
 })
 
 // Ni le COO ni un worker n'ont de mission active ici (le COO n'en porte pas, un worker travaille pour celle d'une
@@ -193,7 +195,7 @@ test('rien sur Opus, ni quand le modèle de la session ne se lit pas', { timeout
   // Le modèle illisible : rien.
   model.id = undefined
   expect(await bandTexts($)).not.toContain(WORDS)
-  // Le modèle de la session est Opus (le mod imposait Fable au cadrage à ses requêtes) : rien.
+  // Le modèle de la session est Opus (un rôle réglé sur Fable y change ses seules requêtes) : rien.
   model.id = 'claude-opus-5-5'
   expect(await bandTexts($)).not.toContain(WORDS)
   expect(await launchA($, filled)).not.toContain(WORDS)

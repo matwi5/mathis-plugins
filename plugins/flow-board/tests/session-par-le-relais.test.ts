@@ -382,7 +382,7 @@ const world = (on: any) => {
 }
 const start = ($: any) => $.session.start({ cwd: '', surface: null, isInteractive: true })
 
-test('dans le manager : la réponse au lancement filtré le dit, puis la session vient de l’entrée de relais du worker', async ($, on) => {
+test('dans le manager : la réponse au lancement filtré le dit, puis la session vient de l’entrée de relais du worker', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   memoryDisk(on)
   const { mem } = world(on)

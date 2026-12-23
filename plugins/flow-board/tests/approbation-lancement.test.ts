@@ -6,6 +6,7 @@ import { briefFileName, isLaunchScriptPath } from '../hooks/closing.ts'
 import { launchCardText } from '../hooks/fiche-lancement.ts'
 import { newNightWatch } from '../hooks/night.ts'
 import { KEY, PANE, PLUGIN, TOOL, coordFile, isBoardFile, seatOf, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
+import { numberTable, putTable } from './table-numeros.ts'
 
 // L'approbation de la commande du script de lancement. Invariant : « flow-board n'approuve jamais une commande Bash
 // autre que la commande simple du script de lancement, depuis le fil principal de la discussion qui tient la
@@ -126,6 +127,21 @@ const sentE = async ($: any, on: any, o: Opts = {}) => {
   return { ...m, brief, command: `node ${POSED} ${brief}` }
 }
 
+/** Les textes de fiche gardés dans l'état de la session (`launchCards`), que le test lit et peut perdre ; `lasts` : les écritures qui les garderaient avec la conversation. */
+const keptCards = (on: any) => {
+  const at: { value: any; version: number; lasts: unknown[] } = { value: undefined, version: 0, lasts: [] }
+  on('state.get', (_$: unknown, e: any, next: any) => (e.key === 'launchCards' ? { value: { value: at.value, version: at.version } } : next(e)))
+  on('state.set', (_$: unknown, e: any, next: any) => {
+    if (e.key !== 'launchCards') return next(e)
+    if (e.ifVersion !== undefined && e.ifVersion !== at.version) return { value: { isSet: false, version: at.version } }
+    if (e.lasts !== undefined) at.lasts.push(e.lasts)
+    at.value = e.value
+    at.version += 1
+    return { value: { isSet: true, version: at.version } }
+  })
+  return at
+}
+
 const check = async ($: any, command: unknown, more: Record<string, unknown> = {}, input: Record<string, unknown> = {}): Promise<any> => $.tool.check({ tool: 'Bash', input: { command, ...input }, ...more } as any)
 
 // ─── Monde : ce qui est approuvé ───────────────────────────────────────────
@@ -142,13 +158,25 @@ test('monde : la commande du script, depuis le fil principal du manager, pour un
   expect(seen.checks).toBe(1)
 })
 
-test('monde : la même, avec --effort high, --ajout d’un fichier du dossier du brief et --permission-mode d’un mode connu autre que celui qui saute tout : approuvée', async ($, on) => {
+test('monde : la même, avec --conception, --ajout d’un fichier du dossier du brief et --permission-mode d’un mode connu autre que celui qui saute tout : approuvée', async ($, on) => {
   const { command, tmp } = await sentE($, on)
-  expect((await check($, `${command} --effort high`)).decision).toBe(APPROVED)
+  expect((await check($, `${command} --conception`)).decision).toBe(APPROVED)
   expect((await check($, `${command} --ajout ${tmp}/ajout-E.md`)).decision).toBe(APPROVED)
   for (const mode of ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk']) expect([mode, (await check($, `${command} --permission-mode ${mode}`)).decision]).toEqual([mode, APPROVED])
-  expect((await check($, `${command} --permission-mode auto --ajout ${tmp}/ajout-E.md --effort high`)).decision).toBe(APPROVED)
+  expect((await check($, `${command} --permission-mode auto --ajout ${tmp}/ajout-E.md --conception`)).decision).toBe(APPROVED)
   expect(await check($, `${command} --permission-mode bypassPermissions`)).toEqual(ASK)
+})
+
+test('monde : la mission note son numéro court entre l’envoi et la commande : la fiche garde son titre, et la commande est approuvée', async ($, on) => {
+  const { clock, w, brief, command, run } = await sentE($, on)
+  const card = w.files[cardPath(brief)]!
+  expect(JSON.parse(card).title).toBe('Boutique · Groupe E · Icône')
+  putTable(w, numberTable([{ run: run().id, n: 51 }]))
+  await $.tool.call({ tool: TOOL, note: 'un pas' } as any)
+  await settle(clock, 2)
+  expect(run().shortNumber?.n).toBe(51)
+  expect(w.files[cardPath(brief)]).toBe(card)
+  expect((await check($, command)).decision).toBe(APPROVED)
 })
 
 test('monde : dans un dossier sans git, la fiche n’a pas de worktree et la commande est approuvée de même', async ($, on) => {
@@ -223,7 +251,7 @@ test('monde : un groupe que l’outil flow a reçu, changé, rendu ou rouvert sa
   await $.tool.call({ tool: TOOL, set: [{ id: 'a1', status: 'doing' }] } as any)
   const forged = `${tmp}/${briefFileName(id, 'A', T0)}`
   w.files[forged] = 'Background — faux brief\n'
-  w.files[cardPath(forged)] = launchCardText({ mission: id, group: 'A', at: T0, seq: 1, title: 'Boutique · Groupe A · Code', worktree: 'groupe-boutique-A', model: 'opus', effort: 'medium' })
+  w.files[cardPath(forged)] = launchCardText({ mission: id, group: 'A', at: T0, seq: 1, title: 'Boutique · Groupe A · Code', worktree: 'groupe-boutique-A', model: 'opus', effort: 'medium', conception: 'high' })
   expect(await check($, `node ${POSED} ${forged}`)).toEqual(ASK)
   // Rendu (`returned`) puis rouvert (`reopened`) : le brief de l'envoi rendu n'est plus approuvé.
   await press($, 'launch-linked-E')
@@ -258,6 +286,78 @@ test('monde : un envoi annulé (« Annuler » sur le tableau de bord), puis le b
   // L'ancienne fiche recopiée sous le nom du brief neuf ne nomme pas l'envoi qui attend.
   w.files[cardPath(again)] = w.files[cardPath(command.split(' ')[2]!)]!
   expect(await check($, `node ${POSED} ${again}`)).toEqual(ASK)
+})
+
+test('monde : une fiche réécrite avec un autre modèle et un autre effort des listes n’est pas approuvée ; remise telle qu’écrite, elle l’est', async ($, on) => {
+  const { w, brief, command } = await sentE($, on)
+  const own = w.files[cardPath(brief)]!
+  const card = JSON.parse(own)
+  expect((await check($, command)).decision).toBe(APPROVED)
+  for (const over of [{ model: card.model === 'opus' ? 'sonnet' : 'opus' }, { effort: card.effort === 'medium' ? 'high' : 'medium' }, { model: 'sonnet', effort: 'xhigh' }, { conception: 'xhigh' }, { conception: null }]) {
+    w.files[cardPath(brief)] = launchCardText({ ...card, ...over })
+    expect([over, await check($, command)]).toEqual([over, ASK])
+  }
+  w.files[cardPath(brief)] = own
+  expect((await check($, command)).decision).toBe(APPROVED)
+})
+
+test('monde : le texte de la fiche se garde dans l’état de la session, sous la clé de l’envoi : un envoi suivant du groupe le remplace, un autre groupe garde le sien, et sans lui rien n’est approuvé', { timeoutMs: 30000 }, async ($, on) => {
+  const cards = keptCards(on)
+  const { clock, w, brief, command, run } = await sentE($, on)
+  const keyOf = (group: string) => {
+    const link = run().groups!.find(g => g.id === group)!.linked!
+    return `${run().id}/${group}/${link.at}/${link.seq ?? 1}`
+  }
+  const first = keyOf('E')
+  expect(cards.value).toEqual({ [first]: w.files[cardPath(brief)]! })
+  await press($, 'launch-linked-A')
+  await settle(clock, 1)
+  expect(Object.keys(cards.value).sort()).toEqual([keyOf('A'), first].sort())
+  // Annulé puis renvoyé : le texte neuf à la place de l'ancien, celui de l'autre groupe intact.
+  await press($, 'group-linked-cancel-E')
+  await settle(clock, 5)
+  await press($, 'launch-linked-E')
+  await settle(clock, 1)
+  const again = briefOf(w, 'E')
+  expect(keyOf('E')).not.toBe(first)
+  expect(cards.value).toEqual({ [keyOf('A')]: w.files[cardPath(briefOf(w, 'A'))]!, [keyOf('E')]: w.files[cardPath(again)]! })
+  expect(await check($, command)).toEqual(ASK)
+  expect((await check($, `node ${POSED} ${again}`)).decision).toBe(APPROVED)
+  // Ni la conversation, ni le disque, ni le magasin ne portent ce texte, hors de la fiche elle-même.
+  const title = JSON.stringify(JSON.parse(w.files[cardPath(again)]!).title)
+  expect(Object.keys(w.files).filter(p => !p.endsWith('.json') || !p.startsWith(TMP)).filter(p => w.files[p]!.includes(`"title": ${title}`))).toEqual([])
+  expect(JSON.stringify(w.mem)).not.toContain('launchCards')
+  expect(JSON.stringify(stored(w))).not.toContain('launchCards')
+  // Une session relancée depuis l'envoi : l'état est vide, la demande d'accord ordinaire s'affiche.
+  const own = cards.value
+  for (const lost of [undefined, null, {}, [], 'x', { [keyOf('E')]: null }]) {
+    cards.value = lost
+    expect([lost, await check($, `node ${POSED} ${again}`)]).toEqual([lost, ASK])
+  }
+  cards.value = own
+  expect((await check($, `node ${POSED} ${again}`)).decision).toBe(APPROVED)
+  // Jamais gardé avec la conversation : aucune écriture n'a demandé `lasts`.
+  expect(cards.lasts).toEqual([])
+})
+
+test('monde : une fiche dont l’écriture rate ne laisse aucun texte gardé : son brief n’est pas approuvé, même si une fiche y est posée ensuite', async ($, on) => {
+  const cards = keptCards(on)
+  const m = await mission($, on)
+  let refused = ''
+  m.w.probe.refuseWrite = path => {
+    if (!/flow-board-brief-.*\.json$/.test(path)) return false
+    refused = path
+    return true
+  }
+  await press($, 'launch-linked-E')
+  await settle(m.clock, 1)
+  expect(refused).not.toBe('')
+  const brief = briefOf(m.w, 'E')
+  expect(cardPath(brief)).toBe(refused)
+  const link = m.run().groups!.find(g => g.id === 'E')!.linked!
+  m.w.files[refused] = launchCardText({ mission: m.run().id, group: 'E', at: link.at, seq: 1, title: 'Boutique · Groupe E · Icône', worktree: link.worktreeName!, model: 'opus', effort: 'medium', conception: 'high' })
+  expect(await check($, `node ${POSED} ${brief}`)).toEqual(ASK)
+  expect(Object.keys((cards.value ?? {}) as object)).toEqual([])
 })
 
 test('monde : la même commande avec un agentId (spécialiste), en arrière-plan ou hors du bac à sable : verdict du moteur', async ($, on) => {
@@ -339,6 +439,7 @@ test('monde : le brief d’un bug ou d’une rétro lancé par claude --bg direc
     `cat ${POSED}`,
     `${command} && echo fini`,
     `${command} --effort medium`,
+    `${command} --effort high`,
     `${command} | tail -3`,
     '',
   ]
@@ -406,7 +507,7 @@ test('monde : un envoi n’est approuvé que pour un seul appel : le même appel
   if (IS_PLAIN) {
     expect(await check($, command, { tool_use_id: 'toolu_deux' })).toEqual(ASK)
     expect(await check($, command)).toEqual(ASK)
-    expect(await check($, `${command} --effort high`, { tool_use_id: 'toolu_trois' })).toEqual(ASK)
+    expect(await check($, `${command} --conception`, { tool_use_id: 'toolu_trois' })).toEqual(ASK)
   }
 })
 

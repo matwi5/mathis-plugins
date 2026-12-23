@@ -20,3 +20,8 @@
 0.23.0	session autonome
 0.23.0	linked session
 0.23.0	main discussion
+# L'option du modèle des boutons, son titre et sa clé, retirée : ils tournent toujours sur Sonnet, en effort low :
+0.27.0	Modèle des boutons Réécrire et Effort auto
+0.27.0	option `model`
+# Le plafond Haiku du bouton Effort auto ne suit plus une règle commune : elle ne dit plus rien de Haiku en xhigh :
+0.27.0	Haiku en xhigh pour l'explorateur seulement

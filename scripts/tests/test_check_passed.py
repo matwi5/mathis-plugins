@@ -222,6 +222,8 @@ class PassedElsewhereTest(unittest.TestCase):
         self.assertIn(common / "worktrees" / "groupe-y" / "check-ok" / PLUGIN, found)
         for bad in (f"gitdir: {outside}\n", f"gitdir: {common}/worktrees/groupe-y\n{outside}\n",
                     f"gitdir: {common}/worktrees/../../../ailleurs\n"):
+            # Retiré d'abord : git le cache sous Windows, et un fichier caché ne s'ouvre pas en écriture.
+            (other / ".git").unlink()
             (other / ".git").write_text(bad, encoding="utf-8")
             found = check.worktree_passed_paths(self.plugin(self.main))
             self.assertNotIn(outside / "check-ok" / PLUGIN, found)

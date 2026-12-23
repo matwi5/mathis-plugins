@@ -1,8 +1,13 @@
 // La description et le schéma de l'outil `flow` que le mod enregistre (`$.tool.register`), sortis de
 // `register.tsx`, que le moteur ne lit plus au-delà de 1 Mio. Module pur : des textes et un schéma JSON, et la
 // réponse à un appel que le moteur n'a pas pu lire (`unparsedCallText`).
+//
+// Budget : la description de l'outil et celles de ses clés, envoyées à chaque requête de chaque session, tiennent
+// dans `BUDGET` de `tests/outil-flow-textes.test.ts` (14 931 signes) ; ce test imprime à chaque passage des contrôles
+// « brief de l'outil flow (descriptions) : N signes, marge M », que `scripts/check.sh` montre sous l'étape des tests.
+// Le mode d'emploi des champs du COO (`delivery`, `coordinate`, `card`) vit dans son skill et son relevé, pas ici.
 
-import { JUDGMENT_FIELD, SECURITY_AREAS, SENSITIVE_AREAS } from './catalog.ts'
+import { DESIGN_FIELD, JUDGMENT_FIELD, SECURITY_AREAS, SENSITIVE_AREAS } from './catalog.ts'
 import { GROUP_ID_FORM, POSTPONED_STATE } from './closing.ts'
 import { DISCUSSION_STATES } from './coordination.ts'
 import { UNMARKED_ANSWERS } from './discussions.ts'
@@ -73,6 +78,7 @@ export const TOOL_SCHEMA = {
           sensitive: { type: 'boolean', description: `Its line "Zone sensible": true when it touches a sensitive area (${SENSITIVE_AREAS})` },
           logic: { type: 'boolean', description: 'Its line "Logique": false for a visual asset or a document' },
           judgment: { type: 'boolean', description: JUDGMENT_FIELD },
+          design: { type: 'boolean', description: DESIGN_FIELD },
         },
         required: ['id', 'name'],
       },
@@ -296,7 +302,7 @@ export const TOOL_SCHEMA = {
     delivery: {
       type: 'object',
       description:
-        'COO only, alone in its call, during a delivery the user started with « ▶ Livrer »: the outcome of the step that ran ("detail": what it did, or why it failed); the next step runs only on success; never run a delivery step yourself',
+        'COO only, alone in its call: the outcome of the « ▶ Livrer » delivery step that ran; never run a delivery step yourself',
       properties: {
         step: { type: 'string', enum: ['version', 'push', 'pr', 'project'] },
         ok: { type: 'boolean' },
@@ -307,7 +313,7 @@ export const TOOL_SCHEMA = {
     coordinate: {
       type: 'object',
       description:
-        'COO only, alone in its call: its instructions to the missions, written to the coordination file, each key as the COO statement asks. "order": alone, the ready card ids by priority. "close": close a mission, never archived nor marked delivered. "cutAuto": switch a mission\'s auto off (a pause too), never on; tell the user',
+        'COO only, alone in its call, each key as the COO skill and statement say. "order": alone, the ready card ids by priority. "close" never archives nor marks delivered; "cutAuto" switches auto off, never on',
       properties: {
         close: {
           type: 'array',
@@ -322,45 +328,43 @@ export const TOOL_SCHEMA = {
         pluginPistes: { type: 'string', enum: ['prompt', 'last'] },
         unmarked: { type: 'string', enum: [...UNMARKED_ANSWERS] },
         night: { type: 'array', items: { type: 'object', properties: { mission: { type: 'string' }, watch: { type: 'string' }, act: { type: 'string' }, group: { type: 'string' }, running: { type: 'boolean' } }, required: ['mission', 'watch', 'act'] } },
-        gleaned: { type: 'array', items: { type: 'object', properties: { mission: { type: 'string' }, added: { type: 'array', items: { type: 'string' } }, attached: { type: 'array', items: { type: 'string' } }, postponed: { type: 'boolean' } }, required: ['mission', 'added', 'attached'] }, description: 'Gleaned closed mission: entry ids added and still attached; "postponed": nothing noted' },
-        gleanedExisting: { type: 'boolean', description: 'true once the one-time gleaning of the journal and reports is done, after showing the user' },
+        gleaned: { type: 'array', items: { type: 'object', properties: { mission: { type: 'string' }, added: { type: 'array', items: { type: 'string' } }, attached: { type: 'array', items: { type: 'string' } }, postponed: { type: 'boolean' } }, required: ['mission', 'added', 'attached'] } },
+        gleanedExisting: { type: 'boolean' },
         titles: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' } }, required: ['id', 'title'] } },
         taken: {
           type: 'array',
-          description: 'Retro pistes another mission already took (a clear overlap, or the user\'s answer on a partial one): the retro leaves each out of its cut',
+          description: 'Retro pistes another mission took, which the retro leaves out',
           items: {
             type: 'object',
             properties: {
-              mission: { type: 'string', description: 'The id of the retro mission' },
-              item: { type: 'string', description: 'The id of its piste' },
-              by: { type: 'object', properties: { mission: { type: 'string' }, ticket: { type: 'string' } }, required: ['mission', 'ticket'], description: 'The mission that took it, and its ticket' },
+              mission: { type: 'string' },
+              item: { type: 'string' },
+              by: { type: 'object', properties: { mission: { type: 'string' }, ticket: { type: 'string' } }, required: ['mission', 'ticket'] },
             },
             required: ['mission', 'item', 'by'],
           },
         },
         answer: {
           type: 'array',
-          description: "The user's written answer to a blocking question of a mission (an experience choice, a sensitive area, an invariant or a contradiction, a deletion or an exposure), once the question and their exact sentence are a new committed series of its DECISIONS.md: the mission applies it",
+          description: "The user's written answer to a blocking question (an experience choice, a sensitive area, an invariant or a contradiction, a deletion or an exposure), once written as a new committed series of its DECISIONS.md",
           items: {
             type: 'object',
             properties: {
-              mission: { type: 'string', description: 'The id of the mission' },
-              question: { type: 'string', description: 'The id of its blocking question' },
-              seen: { type: 'string', description: 'The text print of the question the user read, from the COO statement' },
-              file: { type: 'string', description: 'That DECISIONS.md from the project root: an existing file under travail/, no « .. »' },
-              series: { type: 'number', description: 'The number of your series' },
+              mission: { type: 'string' },
+              question: { type: 'string' },
+              seen: { type: 'string' },
+              file: { type: 'string' },
+              series: { type: 'number' },
             },
             required: ['mission', 'question', 'seen', 'file', 'series'],
           },
         },
         redo: {
           type: 'array',
-          description: "« ✎ À reprendre » on a mission's report, once the user's exact sentence is a new committed series of its DECISIONS.md: its manager rewrites the report",
           items: { type: 'object', properties: { mission: { type: 'string' }, file: { type: 'string' }, series: { type: 'number' } }, required: ['mission', 'file', 'series'] },
         },
         contradiction: {
           type: 'array',
-          description: 'Two opposed decisions of two missions (or in doubt), from the COO statement: the mission that decided second gets a blocking question',
           items: {
             type: 'object',
             properties: {
@@ -373,28 +377,27 @@ export const TOOL_SCHEMA = {
         },
         compatible: {
           type: 'array',
-          description: 'Two missions deciding the same subject compatibly: one line in the Coordination view',
           items: { type: 'object', properties: { missions: { type: 'array', items: { type: 'string' } }, subject: { type: 'string' } }, required: ['missions', 'subject'] },
         },
-        decisionsSeen: { type: 'boolean', description: 'true once the new decisions of your last statement are judged (oppositions and compatible subjects recorded)' },
+        decisionsSeen: { type: 'boolean' },
       },
     },
     card: {
       type: 'object',
       description:
-        'COO only, alone in its call: a launch card for a new mission, which the user launches with one click (never without it). Start from ask-matt (path in the COO statement). Mode: "manual" for a judgement task, a rule change loaded in every session (config/rules/, CLAUDE.md) or a framing the user follows; else "auto", whatever the default mode. Effort: "high"; for a start where the manager does a worker\'s work (/implement of ready tickets, /tdd, /code-review), the level of « Effort d’un worker de groupe », section 11 in reference/effort-workers.md of flow-board, never xhigh there; "xhigh" only proposed, in manual. Folder: travail/<subject>/, letters, digits and dashes; ask the user when none fits. The same folder again updates the card, unless launching or launched. Texts in the user\'s language',
+        'COO only, alone in its call: a launch card, launched only by the user\'s click; same folder: updates it. Fill it as the COO skill says (« Lancer une mission »); "xhigh" only proposed, in manual, never for a worker\'s work',
       properties: {
-        title: { type: 'string', description: "The mission's title, 3 to 6 words" },
-        idea: { type: 'string', description: 'Id of the roadmap idea it launches, if any' },
-        start: { type: 'string', enum: [...LAUNCH_STARTS], description: 'The recommended start, from ask-matt' },
-        askMatt: { type: 'string', description: 'The ask-matt line justifying the start, with its line number' },
-        alts: { type: 'array', items: { type: 'string', enum: [...LAUNCH_STARTS] }, description: 'Up to 4 other starts' },
+        title: { type: 'string' },
+        idea: { type: 'string' },
+        start: { type: 'string', enum: [...LAUNCH_STARTS] },
+        askMatt: { type: 'string' },
+        alts: { type: 'array', items: { type: 'string', enum: [...LAUNCH_STARTS] } },
         mode: { type: 'string', enum: ['auto', 'manual'] },
-        modeWhy: { type: 'string', description: 'Why, one short line' },
+        modeWhy: { type: 'string' },
         effort: { type: 'string', enum: ['medium', 'high', 'xhigh'] },
-        effortWhy: { type: 'string', description: 'Why, one short line' },
-        folder: { type: 'string', description: 'Subject of the folder travail/<folder>/' },
-        goal: { type: 'string', description: 'What the mission aims at, 1-3 short lines, not the title' },
+        effortWhy: { type: 'string' },
+        folder: { type: 'string' },
+        goal: { type: 'string' },
         entries: { type: 'array', items: { type: 'string' }, description: `Open roadmap ids it covers (I<n>, R<n>), ${CARD_ENTRIES_MAX} max; omit keeps, [] clears` },
       },
       required: ['title', 'start', 'askMatt', 'mode', 'effort', 'folder', 'goal'],
@@ -419,7 +422,7 @@ export const TOOL_SCHEMA = {
     },
     pistes: {
       type: 'array',
-      // Sans description : le budget de `outil-flow-textes.test.ts` est plein ; le relevé du COO et la consigne de la rétro donnent son emploi.
+      // Sans description : le relevé du COO et la consigne de la rétro donnent son emploi, comme pour la plupart des sous-champs de `coordinate` et `card`.
       items: {
         type: 'object',
         properties: {

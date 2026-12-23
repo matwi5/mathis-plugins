@@ -257,6 +257,13 @@ const MERGE_MATRIX = {
     'valeur abîmée': covered('mode-auto.test.ts', 'Un état auto abîmé autrement'),
     'deux ordres': covered('mode-auto.test.ts', 'Une copie en retard, auto allumé, ne rallume jamais une copie éteinte, dans les deux sens'),
   },
+  keepAutoOffs: {
+    'date illisible': covered('journal-auto.test.ts', 'Une entrée abîmée ne fait perdre aucune autre'),
+    'date future': covered('journal-auto.test.ts', 'Un arrêt daté après tout ce que disent les deux copies'),
+    'valeur absente': covered('journal-auto.test.ts', 'Une entrée abîmée ne fait perdre aucune autre'),
+    'valeur abîmée': covered('journal-auto.test.ts', 'Une entrée abîmée ne fait perdre aucune autre'),
+    'deux ordres': covered('journal-auto.test.ts', 'La fusion d’une copie coupée à 80'),
+  },
   keepWaiting: {
     'date illisible': covered('questions-bloquantes.test.ts', 'Une question ouverte dont la date s’est abîmée'),
     'date future': covered('matrice-fusion.test.ts', 'matrice · waiting · date future'),
@@ -299,6 +306,13 @@ const MERGE_MATRIX = {
     'valeur absente': covered('carte-lancement.test.ts', 'un rattachement se garde à la fusion'),
     'valeur abîmée': covered('matrice-fusion.test.ts', 'matrice · launch · valeur abîmée'),
     'deux ordres': covered('matrice-fusion.test.ts', 'matrice · launch · deux ordres'),
+  },
+  keepShortNumber: {
+    'date illisible': covered('matrice-fusion.test.ts', 'matrice · shortNumber · date illisible'),
+    'date future': covered('matrice-fusion.test.ts', 'matrice · shortNumber · date future'),
+    'valeur absente': covered('matrice-fusion.test.ts', 'matrice · shortNumber · valeur absente'),
+    'valeur abîmée': covered('matrice-fusion.test.ts', 'matrice · shortNumber · valeur abîmée'),
+    'deux ordres': covered('matrice-fusion.test.ts', 'matrice · shortNumber · deux ordres'),
   },
   keepExternals: {
     'date illisible': covered('matrice-fusion.test.ts', 'matrice · externals · date illisible'),

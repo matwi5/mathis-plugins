@@ -41,27 +41,31 @@ const world = (on: any, model = 'claude-opus-5-5') => {
 }
 const start = ($: any) => $.session.start({ cwd: '', surface: null, isInteractive: true })
 const ask = ($: any) => $.prompt.submit({ text: 'Quel modèle et quel effort utilises-tu ?', origin: { kind: 'composer' } } as any)
-const contextOf = (w: { sent: { context?: readonly string[] }[] }) => (w.sent.at(-1)?.context ?? []).join('\n')
+/** Le contexte du dernier message, sans la note des rôles que Claude applique lui-même (`roles-note.test.ts`), jointe à chaque message d'une mission. */
+const contextOf = (w: { sent: { context?: readonly string[] }[] }) =>
+  (w.sent.at(-1)?.context ?? []).filter(c => !c.startsWith('flow-board : le modèle et l\'effort des rôles que tu appliques toi-même')).join('\n')
 
-test('cadrage réécrit en Fable 5.2 medium sur une session Opus 5.5 high : le message suivant porte une note qui le dit', { timeoutMs: 20000 }, async ($, on) => {
+/** La session des tests où le rôle change le modèle : Sonnet, quand le cadrage est réglé sur Opus. */
+const SONNET = 'claude-sonnet-5-5'
+
+test('cadrage réécrit en Opus high sur une session Sonnet medium : le message suivant porte une note qui le dit', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
-  const w = world(on)
+  const w = world(on, SONNET)
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
+  await playStep($, { model: SONNET, effort: 'medium' })
   await ask($)
-  expect(contextOf(w)).toContain('Fable 5.2')
-  expect(contextOf(w)).toContain('medium')
+  expect(contextOf(w)).toContain('Opus en high')
 })
 
 test('le tour de /flow-board:coo porte la note lui aussi', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
-  const w = world(on)
+  const w = world(on, SONNET)
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
+  await playStep($, { model: SONNET, effort: 'medium' })
   await $.prompt.submit({ text: '/flow-board:coo', origin: { kind: 'composer' }, command: { name: 'flow-board:coo', args: '' } } as any)
-  expect(contextOf(w)).toContain('tes requêtes partent sur Fable 5.2 en medium (cadrage)')
+  expect(contextOf(w)).toContain('tes requêtes partent sur Opus en high (cadrage)')
 })
 
 test('sans mission, rien n’est imposé : aucune note',{ timeoutMs: 20000 }, async ($, on) => {
@@ -70,43 +74,44 @@ test('sans mission, rien n’est imposé : aucune note',{ timeoutMs: 20000 }, as
   await start($)
   await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
   await ask($)
-  expect(contextOf(w)).not.toContain('Fable 5.2')
+  expect(contextOf(w)).not.toContain('tes requêtes')
 })
 
-test('session déjà sur Fable 5.2 medium, en cadrage : rien ne diffère du réglage, aucune note', { timeoutMs: 20000 }, async ($, on) => {
-  mock.clock(on, { now: NOW })
-  const w = world(on, 'claude-fable-5-2')
-  await start($)
-  await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-fable-5-2', effort: 'medium' })
-  await ask($)
-  expect(contextOf(w)).toBe('')
-})
-
-test('la note nomme ce qui part et le réglage de la session', { timeoutMs: 20000 }, async ($, on) => {
+test('session déjà au réglage du rôle, en cadrage : rien ne diffère du réglage, aucune note', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
   const w = world(on)
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
   await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
   await ask($)
-  expect(contextOf(w)).toBe('flow-board : tes requêtes partent sur Fable 5.2 en medium (cadrage) ; l\'en-tête « You are powered by » et CLAUDE_EFFORT donnent le réglage de la session (Opus 5.5, high).')
+  expect(contextOf(w)).toBe('')
+})
+
+test('la note nomme ce qui part et le réglage de la session', { timeoutMs: 20000 }, async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const w = world(on, SONNET)
+  await start($)
+  await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
+  await playStep($, { model: SONNET, effort: 'medium' })
+  await ask($)
+  expect(contextOf(w)).toBe('flow-board : tes requêtes partent sur Opus en high (cadrage) ; l\'en-tête « You are powered by » et CLAUDE_EFFORT donnent le réglage de la session (Sonnet 5.5, medium).')
 })
 
 test('la réponse de l’outil flow porte la note quand l’appel change ce qui part, une seule fois', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: NOW })
-  world(on)
+  world(on, SONNET)
   await start($)
-  await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
+  await playStep($, { model: SONNET, effort: 'medium' })
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
   const first = JSON.stringify(await $.tool.call({ tool: TOOL, title: 'Cadrage de test' } as any))
-  expect(first).toContain('tes requêtes partent sur Fable 5.2 en medium (cadrage)')
+  expect(first).toContain('tes requêtes partent sur Opus en high (cadrage)')
   const second = JSON.stringify(await $.tool.call({ tool: TOOL, step: 'tree' } as any))
   expect(second).not.toContain('tes requêtes partent')
 })
 
-test('modelName : alias Fable, ids complets, suffixe laissé ; toute autre forme se tait', () => {
-  expect(modelName('fable')).toBe('Fable 5.2')
+test('modelName : la famille pour un nom court, le numéro que porte un id complet, suffixe laissé ; toute autre forme se tait', () => {
+  expect(['opus', 'sonnet', 'haiku', 'fable'].map(modelName)).toEqual(['Opus', 'Sonnet', 'Haiku', 'Fable'])
+  expect(modelName('claude-opus-9-12')).toBe('Opus 9.12')
   expect(modelName('claude-opus-5-5')).toBe('Opus 5.5')
   expect(modelName('claude-fable-5-2[1m]')).toBe('Fable 5.2')
   expect(modelName('claude-sonnet-5-5-20261001')).toBe('Sonnet 5.5')
@@ -114,11 +119,11 @@ test('modelName : alias Fable, ids complets, suffixe laissé ; toute autre forme
   expect(modelName(undefined)).toBeNull()
 })
 
-/** Un `/model` tapé (`source: 'command'`) : la réécriture du modèle s'arrête, la règle du cadrage devient un plancher high. */
+/** Un `/model` tapé (`source: 'command'`) : la réécriture du modèle s'arrête, l'effort du rôle reste un minimum. */
 const typedModel = ($: any, to: string) =>
   $.classic.PostModelSwitch({ session_id: 'session-M', transcript_path: '/t', cwd: '', hook_event_name: 'PostModelSwitch', from_model: 'claude-opus-5-5', to_model: to, requested_model: 'opus', source: 'command', context_tokens: 0 })
 
-test('un /effort tapé avec un niveau : la note suivante compte avec cet effort, pas avec l’ancien', { timeoutMs: 20000 }, async ($, on) => {
+test('un modèle puis un effort tapés, en cadrage : tout part au réglage de la session, aucune note', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: LATER })
   const w = world(on)
   await start($)
@@ -127,27 +132,39 @@ test('un /effort tapé avec un niveau : la note suivante compte avec cet effort,
   await typedModel($, 'claude-opus-5-5')
   await $.command.run({ command: 'effort', args: 'low', origin: { kind: 'composer' } } as any)
   await ask($)
-  // Cadrage sur Opus après un /model : plancher high ; la session en low part donc en high.
-  expect(contextOf(w)).toContain('tes requêtes partent sur Opus 5.5 en high (cadrage)')
-  expect(contextOf(w)).toContain('(Opus 5.5, low)')
+  // Avant la suspension, le minimum du cadrage relevait cette session à high, et la note le disait.
+  expect(contextOf(w)).toBe('')
+})
+
+test('un /effort tapé avec un niveau : la note suivante compte avec cet effort, qui part tel quel', { timeoutMs: 20000 }, async ($, on) => {
+  mock.clock(on, { now: LATER })
+  const w = world(on, SONNET)
+  await start($)
+  await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
+  await playStep($, { model: SONNET, effort: 'high' })
+  await $.command.run({ command: 'effort', args: 'low', origin: { kind: 'composer' } } as any)
+  await ask($)
+  // Le modèle du rôle reste ; son minimum, high, ne s'applique plus.
+  expect(contextOf(w)).toContain('tes requêtes partent sur Opus en low (cadrage)')
+  expect(contextOf(w)).toContain('(Sonnet 5.5, low)')
 })
 
 test('plus rien d’imposé après une note, hors de l’outil flow : le message suivant dit le retour au réglage', { timeoutMs: 20000 }, async ($, on) => {
   mock.clock(on, { now: LATER })
-  const w = world(on)
+  const w = world(on, SONNET)
   await start($)
   await $.skill.prompt({ skill: 'mattpocock-skills:grill-with-docs', text: 'x' })
-  await playStep($, { model: 'claude-opus-5-5', effort: 'high' })
+  await playStep($, { model: SONNET, effort: 'medium' })
   await ask($)
-  expect(contextOf(w)).toContain('tes requêtes partent sur Fable 5.2 en medium (cadrage)')
-  // Un /model opus tapé : plus de Fable, le plancher high égale l'effort de la session.
-  await typedModel($, 'claude-opus-5-5')
+  expect(contextOf(w)).toContain('tes requêtes partent sur Opus en high (cadrage)')
+  // Un /model tapé : plus de modèle réécrit ; en high, la session est déjà au minimum du rôle.
+  await typedModel($, SONNET)
   // L'effort de la session n'est connu qu'à la requête suivante : rien de neuf d'ici là.
   await ask($)
   expect(contextOf(w)).not.toContain('tes requêtes')
-  await playStep($, { model: 'claude-opus-5-5', effort: 'high', index: 1 })
+  await playStep($, { model: SONNET, effort: 'high', index: 1 })
   await ask($)
-  expect(contextOf(w)).toContain('tes requêtes repartent sur le réglage de la session (Opus 5.5, high)')
+  expect(contextOf(w)).toContain('tes requêtes repartent sur le réglage de la session (Sonnet 5.5, high)')
   await ask($)
   expect(contextOf(w)).not.toContain('tes requêtes')
 })

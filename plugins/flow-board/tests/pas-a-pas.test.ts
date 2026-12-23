@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { armStepper, CLOSE_WAIT_MS, compactionStarted, COMPACTION_MAX_MS, disarmStepper, isCompacting, isPromptPending, jalonsProven, judged, promptEntered, PROMPT_PENDING_MS, resendText, SENT_IDLE_MS, sendResult, stepAt, stepLabel, stepMissing, stepperNow, stepVerdict, stopStepper, turnEnded, type StepFresh, type StepPick } from '../hooks/pas-a-pas.ts'
+import { armStepper, CLOSE_WAIT_MS, compactionStarted, COMPACTION_MAX_MS, disarmStepper, isCompacting, isPromptPending, isTurnComing, jalonsProven, judged, promptDropped, promptEntered, promptPassed, promptQueued, promptsFreed, promptStarted, PROMPT_PENDING_MS, resendText, SENT_IDLE_MS, sendResult, stepAt, stepLabel, stepMissing, stepperNow, stepVerdict, stopStepper, turnEnded, type StepFresh, type StepPick } from '../hooks/pas-a-pas.ts'
 import { parseRoadmap, type RoadmapEntry } from '../hooks/roadmap.ts'
 import { cooStatement, statementText } from '../hooks/coo.ts'
 import { emptyBoard } from '../hooks/model.ts'
@@ -155,7 +155,7 @@ test('un message entré dont aucun tour ne vient : jugé passé le délai au rep
   disarmStepper()
 })
 
-test('un projet qui peut livrer : les boîtes attendent la livraison, une ligne le dit, sans tâche en tête ni consigne ; sans dépôt distant, elles restent dues sans attendre', () => {
+test('un projet qui peut livrer : les boîtes attendent la livraison, une ligne le dit, sans tâche en tête ni consigne ; un projet qui ne peut pas livrer : elles restent dues sans attendre', () => {
   const box = { id: 'b-1', source: 'mission « N »', text: 'Une chose à reprendre' }
   const waiting = statementText(withDueHead(cooStatement(emptyBoard('/p', 'p'), { now: 1 }), { boxes: [box, { ...box, id: 'b-2' }], isBoxesNow: false, toClose: [], toGlean: [] }, '/p'))
   expect(waiting).toMatch(/2 declaration\(s\) wait for the delivery\./)
@@ -224,6 +224,40 @@ test('une tâche pas faite laissée pour une autre garde ses essais : à son ret
   stopStepper('tâche « fermetures » : son texte ne se compose pas')
   expect(stepAt(close, [], '', 12)).toEqual({ kind: 'stop', why: 'tâche « fermetures » : son texte ne se compose pas' })
   disarmStepper()
+})
+
+test('un message en attente de son tour : retenu jusqu’à son propre tour, quoi que devienne un message de tâche ou un autre message', () => {
+  const m = promptQueued(1_000, 'où en est-on ?', false)
+  expect(promptPassed(m)).toBe(false)
+  // Un message de tâche du mod refusé : `promptEntered(null)` ne vise pas ce message.
+  promptEntered(null)
+  expect(isTurnComing(2_000)).toBe(true)
+  // Le tour d'un message du mod, d'un autre texte, ne le prend pas ; le sien, oui.
+  promptStarted('une demande du tableau de bord')
+  expect(isTurnComing(2_000)).toBe(true)
+  promptStarted('où en est-on ?')
+  expect(isTurnComing(2_000)).toBe(false)
+  // Le tour d'une commande porte un autre texte que son message : il prend la commande, pas le message d'à côté.
+  const typed = promptQueued(3_000, 'un message', false)
+  promptQueued(3_000, '/flow-board:coo', true)
+  promptStarted('<command-message>flow-board:coo</command-message>')
+  promptDropped(typed)
+  expect(isTurnComing(3_001)).toBe(false)
+})
+
+test('un message dont le contexte se compose encore quand le tour en cours finit : ses 5 secondes partent de son passage au moteur', () => {
+  promptStarted('un tour')
+  const m = promptQueued(10_000, 'où en est-on ?', false)
+  promptsFreed(null)
+  promptsFreed(12_000)
+  expect(isTurnComing(30_000)).toBe(true)
+  // Rien ne le retient plus : l'heure se relit.
+  expect(promptPassed(m)).toBe(true)
+  promptsFreed(null)
+  promptsFreed(30_000)
+  expect(isTurnComing(34_999)).toBe(true)
+  expect(isTurnComing(35_000)).toBe(false)
+  promptDropped(m)
 })
 
 test('pendant un clic (une livraison ouverte, une tâche envoyée), le relevé ne dit pas que les déclarations attendent la livraison', () => {

@@ -1,5 +1,5 @@
 // La case d'autonomie « Relecture après la fusion » : en auto, un groupe rendu qui a changé un fichier chargé dans toutes
-// les sessions (règles communes, CLAUDE.md) se fusionne après le choix « Réglage : Relecture après la fusion : <fichier> »
+// les sessions (règles communes, CLAUDE.md) ou les règles d'une mission se fusionne après le choix « Réglage : Relecture après la fusion : <fichier> »
 // quand la case est cochée, ses phrases gardées pour le compte rendu ; décochée (ou illisible), une question bloquante sur ce
 // seul groupe avant la fusion. La demande de découpage des pistes et leur brief disent les deux cas en auto ; hors auto,
 // leurs textes d'avant, mot pour mot.
@@ -35,6 +35,9 @@ test('bloc de l’Implémentation d’une mission à groupes : case cochée, dé
   expect(ticked).toContain('declare {"decided": [{"what": "Réglage : Relecture après la fusion : <the file>"')
   expect(ticked).toContain('keep each sentence added or removed (from the worker\'s report, or the diff of the merge) for the report, under « Phrases changées des règles communes » (the file and the group under « Phrases fusionnées sans relecture »), for the user to reread before the delivery')
   expect(ticked).not.toContain(UNTICKED)
+  // Les règles d'une mission, sorties de la règle chargée partout, se relisent comme elle.
+  for (const line of [autoRereadLine({ ...OFF, reread: true }), autoRereadLine(OFF)])
+    expect(line).toContain('(a common rule under config/rules, a CLAUDE.md) or the mission rules of flow-board (its reference/regles-mission.md): ')
   for (const cases of [OFF, null, { ...OFF, experience: true }]) {
     const unticked = autoNote('implement', run, cases).join('\n')
     expect(unticked).toContain(UNTICKED)

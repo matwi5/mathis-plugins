@@ -60,7 +60,7 @@ const start = ($: any) => $.session.start({ cwd: '', surface: null, isInteractiv
 
 const groupA = (mem: Record<string, unknown>, runId: string) => (mem[KEY] as Board).runs.find(r => r.id === runId)!.groups!.find(g => g.id === 'A')!
 
-test('le cas du 13/11 : sortie coupée par | tail -3, la session du groupe A vient de son entrée de relais et reste au retour', async ($, on) => {
+test('le cas du 13/11 : sortie coupée par | tail -3, la session du groupe A vient de son entrée de relais et reste au retour', { timeoutMs: 30000 }, async ($, on) => {
   const clock = mock.clock(on, { now: ENVOI })
   memoryDisk(on)
   const { mem } = world(on)

@@ -10,12 +10,12 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { exitCode, parseArgs, porcelainEntries } from '../scripts/fusion-groupe.mjs'
+import { exitCode, isRulesFile, parseArgs, porcelainEntries, shownPath } from '../scripts/fusion-groupe.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/fusion-groupe.mjs', import.meta.url))
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -25,7 +25,7 @@ const NAME = 'groupe-essai-a'
  * Un dépôt (branche de travail `main`) avec un worktree de groupe sous .claude/worktrees/<NAME>, sur la branche
  * `worktree-<NAME>`, un commit à lui (b.txt) ; un hook pre-merge-commit qui échoue quand le fichier `hook-ko` existe à
  * la racine du dossier temporaire, et qui, quand `hook-commit` existe, fait commiter `main` dans le clone principal
- * (une autre discussion pendant la suite), quand `hook-switch` existe, y sort une autre branche ; un faux claude dont
+ * (une autre discussion pendant la suite), quand `hook-switch` existe, y sort une autre branche, quand `hook-rewrite` existe, y réécrit le dernier commit ; un faux claude dont
  * la sortie se règle par `agents(…)`.
  */
 const setup = () => {
@@ -42,7 +42,7 @@ const setup = () => {
   git(repo, 'commit', '-q', '-m', 'base')
   const hooks = join(root, 'hooks')
   mkdirSync(hooks)
-  writeFileSync(join(hooks, 'pre-merge-commit'), `#!/bin/sh\necho "hook : la suite tourne"\nif [ -f '${root}/hook-commit' ]; then env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -C '${repo}' commit -q --allow-empty -m 'autre discussion'; fi\nif [ -f '${root}/hook-switch' ]; then env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -C '${repo}' switch -q -c autre; fi\nif [ -f '${root}/hook-ko' ]; then echo "hook : ÉCHEC des tests" >&2; exit 1; fi\nexit 0\n`)
+  writeFileSync(join(hooks, 'pre-merge-commit'), `#!/bin/sh\necho "hook : la suite tourne"\nif [ -f '${root}/hook-commit' ]; then env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -C '${repo}' commit -q --allow-empty -m 'autre discussion'; fi\nif [ -f '${root}/hook-switch' ]; then env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -C '${repo}' switch -q -c autre; fi\nif [ -f '${root}/hook-rewrite' ]; then env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -C '${repo}' commit -q --amend -m 'réécrit'; fi\nif [ -f '${root}/hook-ko' ]; then echo "hook : ÉCHEC des tests" >&2; exit 1; fi\nexit 0\n`)
   chmodSync(join(hooks, 'pre-merge-commit'), 0o755)
   git(repo, 'config', 'core.hooksPath', hooks)
   const wt = join(repo, '.claude', 'worktrees', NAME)
@@ -138,7 +138,7 @@ test('le hook en échec : ÉCHEC (code 1), sa sortie imprimée entière, main in
     assert.equal(out.status, 1, out.stdout)
     assert.match(out.stdout, /hook : la suite tourne/)
     assert.match(out.stdout, /hook : ÉCHEC des tests/)
-    assert.match(last(out), /^ÉCHEC : la fusion de main dans le worktree du groupe a échoué au hook ou sur un verrou \(sa sortie ci-dessus le dit : « cannot lock ref » est un verrou\) ; elle y reste préparée, et main n’a pas bougé : .*git merge --abort, puis : un verrou \(« cannot lock ref »[^)]*\) se relance par ce script, une fois le verrou libre ; une suite tuée faute de mémoire \(code 137, « out of memory »\) se relance par ce script.*jamais dans le commit de fusion/)
+    assert.match(last(out), /^ÉCHEC : la fusion de main dans le worktree du groupe a échoué au hook ou sur un verrou \(sa sortie ci-dessus le dit : « cannot lock ref » est un verrou\) ; elle y reste préparée, et main n’a pas bougé : .*git merge --abort, puis : un verrou \(« cannot lock ref »[^)]*\) se relance par ce script, une fois le verrou libre ; une suite tuée faute de mémoire \(code 137, « out of memory »\) se relance par ce script.*un refus de la file d’attente des suites \(« pas de tour en 60 min »\) ou une suite arrêtée par un signal \(« arrêt demandé »\) est une attente, pas un défaut : relance ce script une fois, et dis-le à la personne au second refus ; un échec vrai.*jamais dans le commit de fusion/)
     untouched(s, before)
     assert.equal(tip(s.repo, `refs/heads/worktree-${NAME}`), groupBefore, 'la branche du groupe n’a pas de commit de fusion')
     // La fusion reste préparée dans le worktree, jamais dans le clone principal ; relancé, le script le voit et s'arrête.
@@ -352,6 +352,195 @@ test('une fusion coupée pendant son hook (changements indexés seulement, sans 
     assert.equal(git(s.wt, 'status', '--porcelain'), 'A  c.txt', 'rien n’est défait')
   }))
 
+/** Le groupe commite `files` (chemin → texte) dans son worktree. */
+const groupWrites = (s, files) => {
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(s.wt, file)), { recursive: true })
+    writeFileSync(join(s.wt, file), text)
+    git(s.wt, 'add', '--', file)
+  }
+  git(s.wt, 'commit', '-q', '-m', 'règles du groupe')
+}
+const SEEN = ['--worktree', NAME, '--travail', 'main', '--regles-vues']
+
+for (const file of ['CLAUDE.md', 'docs/CLAUDE.md', 'config/rules/x.md', 'config/CLAUDE.personal.md', 'plugins/flow-board/reference/regles-mission.md'])
+  test(`le groupe change ${file} : RELECTURE (code 3) avant tout geste, le fichier et les deux gestes nommés ; avec --regles-vues, fusionné, le fichier redit`, () =>
+    within(s => {
+      groupWrites(s, { [file]: 'règle\n' })
+      // La branche de travail a bougé : sans l'arrêt, la fusion se ferait dans le worktree du groupe.
+      moveMain(s)
+      const before = tip(s.repo, 'refs/heads/main')
+      const group = tip(s.repo, `refs/heads/worktree-${NAME}`)
+      const out = run(s)
+      assert.equal(out.status, 3, out.stdout + out.stderr)
+      assert.ok(last(out).startsWith(`RELECTURE : le groupe change des fichiers chargés dans toutes les sessions, ou les règles d’une mission (${file}) : `), last(out))
+      assert.match(last(out), /case « Relecture après la fusion » cochée, déclare « Réglage : Relecture après la fusion : <fichier> » au tableau de bord/)
+      assert.match(last(out), /sinon, fais relire à la personne chaque phrase ajoutée ou retirée .* puis relance la même commande avec --regles-vues — bilan : fait : rien \(aucune fusion commitée\) ; pas fait : la fusion et l’avance rapide ; main n’a pas bougé \(relu\)$/)
+      assert.doesNotMatch(out.stdout, /\$ git /, 'aucun geste git lancé')
+      untouched(s, before)
+      assert.equal(tip(s.repo, `refs/heads/worktree-${NAME}`), group, 'aucune fusion dans le worktree du groupe')
+      const seen = run(s, { args: SEEN })
+      assert.equal(seen.status, 0, seen.stdout + seen.stderr)
+      assert.equal(last(seen), 'FUSIONNÉ')
+      assert.equal(seen.stdout.split('\n').filter(l => l === `fichiers à relire, geste dit fait (--regles-vues) : ${file}`).length, 1)
+      assert.equal(readFileSync(join(s.repo, file), 'utf8'), 'règle\n')
+      // Déjà fusionné : plus rien à retenir, avec ou sans l'option.
+      assert.equal(last(run(s)), 'FUSIONNÉ')
+    }))
+
+test('un CLAUDE.md supprimé ou renommé par le groupe : RELECTURE', () =>
+  within(s => {
+    writeFileSync(join(s.repo, 'CLAUDE.md'), 'règle\n')
+    git(s.repo, 'add', 'CLAUDE.md')
+    git(s.repo, 'commit', '-q', '-m', 'règles')
+    git(s.wt, 'merge', '-q', '--no-edit', 'main')
+    git(s.wt, 'mv', 'CLAUDE.md', 'notes.md')
+    git(s.wt, 'commit', '-q', '-m', 'renommé')
+    const out = run(s)
+    assert.equal(out.status, 3, out.stdout)
+    assert.match(last(out), /^RELECTURE : .*\(CLAUDE\.md\)/)
+  }))
+
+test('la fusion du worktree amène le changement du groupe dans une règle renommée par la branche de travail : RELECTURE avant l’avance rapide ; relancé avec --regles-vues, la seule avance rapide', () =>
+  within(s => {
+    // Le groupe change un fichier ordinaire, que la branche de travail range entre-temps sous config/rules/.
+    const lines = Array.from({ length: 20 }, (_, i) => `ligne ${i}`)
+    moveMain(s, 'consignes.md', `${lines.join('\n')}\n`)
+    git(s.wt, 'merge', '-q', '--no-edit', 'main')
+    groupWrites(s, { 'consignes.md': `${lines.join('\n')}\nphrase du groupe\n` })
+    mkdirSync(join(s.repo, 'config', 'rules'), { recursive: true })
+    git(s.repo, 'mv', 'consignes.md', 'config/rules/consignes.md')
+    git(s.repo, 'commit', '-q', '-m', 'rangé')
+    const before = tip(s.repo, 'refs/heads/main')
+    const out = run(s)
+    assert.equal(out.status, 3, out.stdout + out.stderr)
+    assert.match(last(out), /^RELECTURE : .*\(config\/rules\/consignes\.md\).* — bilan : fait : la fusion de main dans le worktree du groupe, commitée sur sa branche ; pas fait : l’avance rapide ; main n’a pas bougé \(relu\)$/)
+    untouched(s, before)
+    const seen = run(s, { args: SEEN })
+    assert.equal(seen.status, 0, seen.stdout + seen.stderr)
+    assert.match(seen.stdout, /geste dit fait \(--regles-vues\) : config\/rules\/consignes\.md/)
+    assert.match(readFileSync(join(s.repo, 'config', 'rules', 'consignes.md'), 'utf8'), /phrase du groupe/)
+  }))
+
+/** Le groupe change CLAUDE.md et un fichier ordinaire, que la branche de travail range entre-temps sous config/rules/. */
+const renamedRule = s => {
+  const lines = Array.from({ length: 20 }, (_, i) => `ligne ${i}`)
+  moveMain(s, 'consignes.md', `${lines.join('\n')}\n`)
+  git(s.wt, 'merge', '-q', '--no-edit', 'main')
+  groupWrites(s, { 'CLAUDE.md': 'règle\n', 'consignes.md': `${lines.join('\n')}\nphrase du groupe\n` })
+  mkdirSync(join(s.repo, 'config', 'rules'), { recursive: true })
+  git(s.repo, 'mv', 'consignes.md', 'config/rules/consignes.md')
+  git(s.repo, 'commit', '-q', '-m', 'rangé')
+}
+
+test('--regles-vues ne couvre que les fichiers du premier jugement : une règle que la fusion du worktree fait apparaître arrête encore, elle seule nommée', () =>
+  within(s => {
+    renamedRule(s)
+    const before = tip(s.repo, 'refs/heads/main')
+    assert.match(last(run(s)), /^RELECTURE : .*mission \(CLAUDE\.md\) : /)
+    const out = run(s, { args: SEEN })
+    assert.equal(out.status, 3, out.stdout + out.stderr)
+    assert.match(last(out), /^RELECTURE : .*mission \(config\/rules\/consignes\.md\) : .* — bilan : fait : la fusion de main dans le worktree/)
+    untouched(s, before)
+    const again = run(s, { args: SEEN })
+    assert.equal(last(again), 'FUSIONNÉ', again.stdout + again.stderr)
+    assert.match(again.stdout, /geste dit fait \(--regles-vues\) : CLAUDE\.md, config\/rules\/consignes\.md/)
+  }))
+
+test('sans hook, l’ARRÊT après la fusion du worktree nomme la règle qu’elle fait apparaître, et le bilan rappelle l’option à redonner', () =>
+  within(s => {
+    renamedRule(s)
+    git(s.repo, 'config', '--unset', 'core.hooksPath')
+    const out = run(s, { args: SEEN })
+    assert.equal(out.status, 2, out.stdout + out.stderr)
+    assert.match(last(out), /^ARRÊT : .*sans hook pre-merge-commit.*que ce script n’avait pas nommés \(config\/rules\/consignes\.md\)/)
+    assert.match(last(out), /main n’a pas bougé \(relu\) ; une relance ne redonne --regles-vues que si la branche du groupe n’a pas changé depuis .* : sinon relance sans elle, le script nomme les fichiers à relire$/)
+    // Relancé sans l'option, comme il le dit : la règle est nommée avec l'autre.
+    assert.match(last(run(s)), /^RELECTURE : .*mission \(CLAUDE\.md, config\/rules\/consignes\.md\) : /)
+    assert.equal(last(run(s, { args: SEEN })), 'FUSIONNÉ')
+  }))
+
+test('un conflit : l’ARRÊT nomme la règle que la fusion fait apparaître, et dit de relancer sans l’option', () =>
+  within(s => {
+    renamedRule(s)
+    moveMain(s, 'b.txt', 'autre b\n')
+    const before = tip(s.repo, 'refs/heads/main')
+    const out = run(s, { args: SEEN })
+    assert.equal(out.status, 2, out.stdout + out.stderr)
+    assert.match(last(out), /^ARRÊT : .*bute sur un conflit \(b\.txt\).*que ce script n’avait pas nommés \(config\/rules\/consignes\.md\) : relance sans --regles-vues/)
+    untouched(s, before)
+    // Résolu et commité par la session, puis relancé sans l'option : les deux règles sont nommées.
+    writeFileSync(join(s.wt, 'b.txt'), 'résolu\n')
+    git(s.wt, 'add', 'b.txt')
+    git(s.wt, 'commit', '-q', '--no-edit')
+    assert.match(last(run(s)), /^RELECTURE : .*mission \(CLAUDE\.md, config\/rules\/consignes\.md\) : /)
+    untouched(s, before)
+  }))
+
+test('la branche de travail réécrite pendant le hook : ARRÊT, jamais RELECTURE sur la règle d’une autre mission', () =>
+  within(s => {
+    moveMain(s, 'CLAUDE.md', 'règle d’une autre mission\n')
+    writeFileSync(join(s.root, 'hook-rewrite'), '')
+    const out = run(s)
+    assert.equal(out.status, 2, out.stdout + out.stderr)
+    assert.match(last(out), /^ARRÊT : main semble réécrite depuis le départ du groupe/)
+    assert.doesNotMatch(out.stdout, /à relire/)
+  }))
+
+test('la branche de travail réécrite après le départ du groupe : ARRÊT, jamais RELECTURE sur la règle d’une autre mission', () =>
+  within(s => {
+    const start = tip(s.repo, 'refs/heads/main')
+    moveMain(s, 'CLAUDE.md', 'règle d’une autre mission\n')
+    git(s.wt, 'merge', '-q', '--no-edit', 'main')
+    groupWrites(s, { 'd.txt': 'd\n' })
+    git(s.repo, 'reset', '-q', '--soft', start)
+    git(s.repo, 'commit', '-q', '-m', 'réécrit')
+    const before = tip(s.repo, 'refs/heads/main')
+    const out = run(s)
+    assert.equal(out.status, 2, out.stdout + out.stderr)
+    assert.match(last(out), /^ARRÊT : main semble réécrite depuis le départ du groupe/)
+    assert.doesNotMatch(out.stdout, /à relire/)
+    untouched(s, before)
+  }))
+
+test('une règle changée sur la seule branche de travail n’arrête pas un groupe qui n’y touche pas ; sans tel fichier, --regles-vues ne change rien', () =>
+  within(s => {
+    moveMain(s, 'CLAUDE.md', 'règle d’une autre mission\n')
+    const out = run(s)
+    assert.equal(out.status, 0, out.stdout + out.stderr)
+    assert.equal(last(out), 'FUSIONNÉ')
+    groupWrites(s, { 'd.txt': 'd\n' })
+    const seen = run(s, { args: SEEN })
+    assert.equal(seen.status, 0, seen.stdout + seen.stderr)
+    assert.doesNotMatch(out.stdout + seen.stdout, /à relire/)
+  }))
+
+test('l’option ne lève que cet arrêt : une session au travail arrête encore, et un conflit aussi', () =>
+  within(s => {
+    groupWrites(s, { 'CLAUDE.md': 'du groupe\n' })
+    s.agents([{ id: 'abc12345', cwd: s.wt, name: 'M > Groupe A', status: 'busy', state: 'working' }])
+    assert.match(last(run(s, { args: SEEN })), /^ARRÊT : une session travaille encore/)
+    s.agents([])
+    moveMain(s, 'CLAUDE.md', 'de main\n')
+    const before = tip(s.repo, 'refs/heads/main')
+    assert.match(last(run(s, { args: SEEN })), /^ARRÊT : la fusion de main dans le worktree du groupe bute sur un conflit \(CLAUDE\.md\)/)
+    untouched(s, before)
+  }))
+
+test('un nom de fichier hostile n’est qu’imprimé, sur une ligne, ses caractères de contrôle et invisibles échappés ; les noms se reconnaissent sans égard à la casse', () => {
+  within(s => {
+    groupWrites(s, { ['config/rules/a\nFUSIONNÉ\u001b[2K' + String.fromCodePoint(0x202e) + '.md']: 'x\n' })
+    const out = run(s)
+    assert.equal(out.status, 3, out.stdout)
+    assert.ok(out.stdout.includes('à relire : config/rules/a\\u{a}FUSIONNÉ\\u{1b}[2K\\u{202e}.md\n'), out.stdout)
+    assert.match(last(out), /^RELECTURE : /)
+    assert.doesNotMatch(out.stdout, /^FUSIONNÉ/m)
+  })
+  assert.equal(shownPath('x'.repeat(300)).length, 200)
+  for (const yes of ['CLAUDE.md', 'claude.md', 'a/b/CLAUDE.md', 'config/rules/x.md', 'config/rules/a/b.md', 'config/CLAUDE.global.md', 'flow-board/reference/regles-mission.md']) assert.equal(isRulesFile(yes), true, yes)
+  for (const no of ['', 'MYCLAUDE.md', 'CLAUDE.md/x', 'CLAUDE.md.bak', 'a/config/rules/x.md', 'config/CLAUDE.a/b.md', 'reference/regles-mission.md', 'plugins/flow-board/tests/regles-mission.test.ts', 'docs/regles.md']) assert.equal(isRulesFile(no), false, no)
+})
+
 test('les entrées de git status -z : un renommage porte son ancien chemin dans le champ suivant', () => {
   assert.deepEqual(porcelainEntries('R  docs/b.md\0docs/a.md\0 M x.txt\0 R new.txt\0old.txt\0?? y.txt\0'), [
     { index: 'R', tree: ' ', path: 'docs/b.md' },
@@ -413,6 +602,9 @@ test('les arguments : deux options obligatoires, en forme ; les codes suivent le
     assert.throws(() => parseArgs(bad), JSON.stringify(bad))
   assert.equal(exitCode('FUSIONNÉ'), 0)
   assert.equal(exitCode('ARRÊT'), 2)
+  assert.deepEqual(parseArgs(['--regles-vues', '--worktree', NAME, '--travail', 'main']), { worktree: NAME, work: 'main', rulesSeen: true })
+  assert.throws(() => parseArgs(['--worktree', NAME, '--travail', 'main', '--regles-vues', '--regles-vues']), /--regles-vues donné deux fois/)
+  assert.equal(exitCode('RELECTURE'), 3)
   assert.equal(exitCode('ÉCHEC'), 1)
 })
 

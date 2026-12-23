@@ -31,7 +31,7 @@ const LOT = {
 const NOW = 80_000_000
 const TMP = '/var/tmp/essai'
 
-type Disk = { tmp?: unknown; isWritable?: boolean; isTaken?: boolean; asLink?: boolean; altered?: boolean; presses?: string[]; tmpIsLink?: boolean; elsewhere?: boolean }
+type Disk = { tmp?: unknown; isWritable?: boolean; isTaken?: boolean; asLink?: boolean; altered?: boolean; presses?: string[]; tmpIsLink?: boolean; elsewhere?: boolean; design?: readonly string[] }
 
 /** Le monde du test : `disk.tmp` est la valeur de TMPDIR (absente : non posée), les briefs écrits sont rendus. */
 const launch = async ($: any, on: any, disk: Disk = {}): Promise<{ text: string; written: Record<string, string> }> => {
@@ -79,7 +79,7 @@ const launch = async ($: any, on: any, disk: Disk = {}): Promise<{ text: string;
   })
   await $.session.start({ cwd: '', surface: null, isInteractive: true })
   await $.skill.prompt({ skill: 'mattpocock-skills:to-tickets', text: 'x' })
-  await $.tool.call({ tool: TOOL, title: 'Boutique', ...LOT } as any)
+  await $.tool.call({ tool: TOOL, title: 'Boutique', ...LOT, tickets: LOT.tickets.map(t => (disk.design?.includes(t.id) ? { ...t, design: true } : t)) } as any)
   const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...PANE })
   for (const key of disk.presses ?? ['launch-linked-E']) await ui.press({ key })
   await ui.unmount()
@@ -105,7 +105,7 @@ test('le brief s’écrit dans le dossier temporaire du système, à un nom fait
     expect(text).toContain(`Commandes de lancement écrites par flow-board (une par groupe, à lancer telle quelle, son fichier d'ajout écrit d'abord) : groupe E : node ${POSED} ${paths[0]} --ajout ${addition}. `)
     expect(text).toContain("Écris ce qui varie, par l'outil Write, dans le fichier d'ajout du groupe : un fichier neuf, au chemin exact que sa commande nomme après --ajout (liste ci-dessous), de 16 Kio au plus")
     expect(text).toContain("par la commande de son groupe, telle qu'écrite ci-dessous, sans guillemets : node <script> <brief> --ajout <ajout>.")
-    expect(text).toContain("À la fin de la commande, ajoute seulement : --effort high s'il reste au groupe un choix de conception")
+    expect(text).toContain("À la fin de la commande, ajoute seulement : --conception, sans valeur, s'il reste au groupe un choix de conception")
     expect(text).toContain('--permission-mode <mode> au mode de cette discussion si tu le connais')
     expect(text).toContain("Le script vérifie lui-même que le brief et sa fiche sont là et en forme : s'il refuse (« REFUS : … »), ne lance pas cette session autrement et dis-le-moi")
     // Ni guillemet ni substitution dans la demande du script : rien de la commande directe.
@@ -194,6 +194,31 @@ test('une écriture refusée retombe sur la demande d’avant, en le disant', as
   expect(text.startsWith('Confie ce groupe à un worker')).toBe(true)
   expect(text).toContain("Le brief n'a pas pu être écrit par flow-board (écriture du brief du groupe E refusée dans le dossier temporaire) : rédige-le toi-même, comme suit. Rédige toi-même le background")
   expect(text).toContain('"main": "[<ref>]"')
+})
+
+// Un groupe qui porte un ticket de design : le rendu soigné se demande au worker, par son brief ou par la demande de repli.
+const CARE = "Pour le ticket de design e1, vise expressément un rendu soigné (mise en page, typographie, couleurs, états), pas le rendu simple par défaut, et charge le skill de design d'interface s'il est disponible (frontend-design, par exemple)."
+
+test('le brief d’un groupe marque son ticket de design et demande un rendu soigné, sur la ligne de ses tickets', async ($, on) => {
+  const { text, written } = await launch($, on, { tmp: TMP, design: ['e1'] })
+  const line = Object.values(written)[0]!.split('\n').find(l => l.startsWith('Ton groupe — '))!
+  expect(line).toContain('(Design : oui, drapeau posé)')
+  expect(line.endsWith(`ne le renvoie pas au manager. ${CARE}`)).toBe(true)
+  // La demande au manager, qui cite le brief, ne la répète pas.
+  expect(text).not.toContain('rendu soigné')
+})
+
+test('un groupe sans ticket de design n’a pas cette consigne, même quand un autre groupe en porte un', async ($, on) => {
+  const { written } = await launch($, on, { tmp: TMP, design: ['a1'] })
+  expect(Object.values(written)[0]!).not.toContain('rendu soigné')
+})
+
+test('sans brief écrit, la demande fait dire le rendu soigné au prompt du groupe, et rien sans ticket de design', async ($, on) => {
+  expect((await launch($, on, { tmp: TMP, isWritable: false, design: ['e1'] })).text).toContain(`Le prompt du groupe E dit aussi : « ${CARE} »`)
+})
+
+test('sans brief écrit ni ticket de design, la demande ne parle pas de rendu soigné', async ($, on) => {
+  expect((await launch($, on, { tmp: TMP, isWritable: false })).text).not.toContain('rendu soigné')
 })
 
 test('un dossier temporaire hors forme ou inconnu : rien ne s’écrit, la demande d’avant le dit', async ($, on) => {

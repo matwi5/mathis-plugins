@@ -17,6 +17,9 @@ import type { AgentLane, AgentMark, AgentsWindow, RegistryAgent, SegmentKind, To
  */
 export const WORKING_KINDS: ReadonlySet<SegmentKind> = new Set<SegmentKind>(['think', 'write', 'tool', 'waitAgent', 'waitBg', 'waitAdvisor'])
 
+/** Une date relue (relais, tableau de bord) : un nombre fini que `Date` sait écrire. */
+export const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 8.64e15
+
 /**
  * `Math.min(bound, ...values)` et `Math.max(bound, ...values)` par une boucle : au-delà de 100 000
  * éléments, l'étalement lève une erreur (`scripts/check.py` le refuse).

@@ -54,7 +54,7 @@ test('sans attendre : fermetures et relevés ; ni décisions, ni Jalons, ni boî
   expect(kinds(full, 'now')).toEqual(['close', 'glean:g1', 'glean:g2'])
 })
 
-test('sans attendre : les boîtes sont dues quand elles n’attendent pas de livraison (projet sans dépôt distant)', () => {
+test('sans attendre : les boîtes sont dues quand elles n’attendent pas de livraison (projet qui ne peut pas livrer)', () => {
   expect(kinds({ ...full, isBoxesNow: true }, 'now')).toEqual(['boxes', 'close', 'glean:g1', 'glean:g2'])
 })
 

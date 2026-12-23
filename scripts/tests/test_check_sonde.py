@@ -31,7 +31,9 @@ class SondeStaticChecksTest(unittest.TestCase):
         (self.module / "tests").mkdir()
         (self.module / "hooks" / "register.tsx").write_text("const d = await $.env.get('X')\n", encoding="utf-8")
         self.desktop = (Path(self.dir.name) / "claude", "9.9.9")
+        # `QUEUE_LOCK` : jamais le fichier réel de la file d'attente du poste (`check_tool` mène à `plugin_tests`).
         for name, value in (("EXPORT_DENYLIST", Path(self.dir.name) / "aucune.txt"),
+                            ("QUEUE_LOCK", Path(self.dir.name) / "check-suites.lock"), ("QUEUE_HANDLE", None),
                             ("engine_declarations", lambda binary: (ENGINE, None))):
             patcher = mock.patch.object(check, name, value)
             patcher.start()

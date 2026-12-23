@@ -10,7 +10,7 @@ import { closeDelivered, emptyBoard, newRun } from '../hooks/model.ts'
 import { missionSessionsArchiveText, unmarkedAskText } from '../hooks/closing.ts'
 import { retroCardId } from '../hooks/retro-coo.ts'
 import type { Board, Run, RunLaunch } from '../types'
-import { PANE, PLUGIN, openCoo, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, openCoo, seedBoard, settle, start, stored, world, writeBoard, type World } from './monde-coordination.ts'
 import { pressAny } from './page-coo.ts'
 
 // L'id d'app (`local_…`) d'une discussion que le COO ouvre par start_session pour le lancement d'une carte : gardé une
@@ -71,7 +71,7 @@ const cooWithCard = async ($: any, on: any, cards: unknown[] = [card()]) => {
     return { result, text: String(result), isError: answer.isError }
   })
   putCards(w, cards)
-  writeBoard(w, b => b)
+  seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   await settle(clock, 4)
@@ -447,4 +447,26 @@ test('de bout en bout : une mission lancée par une carte, son id d’app gardé
   expect(asks[0]).toContain('(2a) Pour une discussion nommée avec un id d’app')
   // L'id d'app de la carte reste.
   expect(launchOf(w)?.app).toBe(APP)
+})
+
+test('de bout en bout : une mission au numéro noté, sans id d’app gardé, archivée par « ✓ Archiver » : la demande cherche sa discussion sous ses deux titres', { timeoutMs: 20000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on)
+  const a = { ...delivered(T0, 'Mission A', UUID), shortNumber: { n: 51, at: T0 - 50_000 } } as Run
+  // Un titre n'est cherchable que sous une racine de dépôt sûre.
+  on('session.root', () => ({ value: '/p' }))
+  writeBoard(w, x => ({ ...x, root: '/p', runs: [a] }))
+  // La clé du magasin suit la racine : le tableau y est aussi sous elle.
+  w.mem['board:/p'] = stored(w)
+  await start($)
+  await openCoo($, clock)
+  await settle(clock, 6)
+  const before = w.prompts.length
+  const view = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE })
+  await pressAny(view, { key: `coo-card-archive-${retroCardId(a.id)}` })
+  await view.unmount()
+  await settle(clock, 2)
+  const asks = w.prompts.slice(before).filter(t => t.includes('"toClose"'))
+  expect(asks.length).toBe(1)
+  expect(asks[0]).toContain(`la discussion de la mission « Mission A » (id de session ${UUID}), titre cherchable dans l’app : « Mission A » ou « M51 Mission A »`)
 })

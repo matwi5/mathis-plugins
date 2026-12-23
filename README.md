@@ -1,6 +1,6 @@
 # mathis-plugins
 
-> **In English.** A Claude Code plugin marketplace and the working rules that go with it: cost-routed sub-agents (Haiku to map code, Sonnet to research docs, Opus to write and review), written guardrails (the agent never pushes, never prints a secret, never writes to Asana without approval), live panels and bands inside Claude Code (git, files, usage stats, Asana, ticket workflows), and an installer, `/setup:install`, that asks which plugins you want and wires them in. The docs and rules are in French.
+> **In English.** A Claude Code plugin marketplace and the working rules that go with it: cost-routed sub-agents (Sonnet to map code and research docs, Opus to write and review), written guardrails (the agent never pushes, never prints a secret, never writes to Asana without approval), live panels and bands inside Claude Code (git, files, usage stats, Asana, ticket workflows), and an installer, `/setup:install`, that asks which plugins you want and wires them in. The docs and rules are in French.
 
 Une marketplace de plugins Claude Code et les règles de travail qui vont avec : des spécialistes routés par coût, des garde-fous écrits, des panneaux et bandeaux dans l'interface de Claude Code, et un installateur qui demande quels plugins installer et les met en place.
 
@@ -33,17 +33,17 @@ Les mods (panneaux et bandeaux) demandent Claude Code 2.1.286 ou plus récent, 2
 
 ## Spécialistes routés par coût
 
-Chaque tâche déléguée part au modèle le moins cher qui la fait bien. Les modèles de l'explorateur et du chercheur sont fixés dans leur en-tête ([`plugins/agents/agents/`](plugins/agents/agents)), ceux de `general-purpose` sont passés à l'appel, et la règle qui dit quand déléguer et à qui est dans [`config/rules/agents.md`](config/rules/agents.md).
+Chaque tâche déléguée part au modèle le moins cher qui la fait bien. Chaque sorte de spécialiste et de revue est un rôle, avec un modèle et un effort par défaut, que la page « Réglages » de `flow-board` permet de changer. Les défauts de l'explorateur, du chercheur et du consultant sont aussi dans leur en-tête ([`plugins/agents/agents/`](plugins/agents/agents)), ceux de `general-purpose` sont passés à l'appel ; la règle qui dit quand déléguer, dans [`config/rules/agents.md`](config/rules/agents.md), nomme les rôles, pas leurs valeurs.
 
-| Agent | Travail | Modèle | Effort |
+| Agent | Travail | Modèle par défaut | Effort par défaut |
 |---|---|---|---|
-| `agents:explorer` | Cartographier le code, en lecture seule ; plusieurs en parallèle, un par domaine | Haiku | high |
-| `agents:researcher` | Chercher la documentation et répondre avec les sources | Sonnet | high |
-| `agents:consultant` | Rendre un avis en lecture seule avant qu'une discussion s'engage (texte soumis à l'accord, replan, décision prise seul) | Fable 5.2 | medium |
+| `agents:explorer` | Cartographier le code, en lecture seule ; plusieurs en parallèle, un par domaine | Sonnet | medium |
+| `agents:researcher` | Chercher la documentation et répondre avec les sources | Sonnet | medium |
+| `agents:consultant` | Rendre un avis en lecture seule avant qu'une discussion s'engage (texte soumis à l'accord, replan, décision prise seul) | Fable | medium |
 | `general-purpose` | Une implémentation délimitée | Opus, passé à l'appel | medium ; high pour un bug difficile ou des tests qui échouent |
-| Revues de code et de sécurité | Dans un spécialiste dédié, petits diffs compris : modèle, effort, fichier de consignes et cible dans la section « Revues dans un spécialiste Opus, effort selon l'enjeu » de [`config/rules/agents.md`](config/rules/agents.md) et son détail, [`config/reference/revues.md`](config/reference/revues.md) | selon la règle | selon la règle |
+| Revues de code et de sécurité | Dans un spécialiste dédié, petits diffs compris : modèle, effort, fichier de consignes et cible dans la section « Revues : le modèle et l'effort de leur rôle » de [`config/rules/agents.md`](config/rules/agents.md) et son détail, [`config/reference/revues.md`](config/reference/revues.md) | selon son rôle | selon son rôle |
 
-Hors de l'explorateur, aucun spécialiste ne part sur Haiku. Une délégation doit valoir son coût : reconstituer le contexte et relire le rapport.
+Le défaut de chaque rôle et les chiffres qui le justifient sont dans [`config/reference/modeles-par-role.md`](config/reference/modeles-par-role.md). Aucun rôle n'est sur Haiku par défaut. Une délégation doit valoir son coût : reconstituer le contexte et relire le rapport.
 
 ## Garde-fous écrits
 

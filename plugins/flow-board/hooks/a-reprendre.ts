@@ -12,7 +12,10 @@
 // - « Une chose déclarée n'est retirée de sa boîte qu'une fois recopiée dans la feuille de route. »
 
 import { isTime } from './basics.ts'
-import { isSafeId } from './closing.ts'
+import { isSafeId, neutralInPrompt, neutralRelayed } from './closing.ts'
+import { complementTarget } from './complement.ts'
+import type { Roadmap } from './roadmap.ts'
+import { titleOf, type RoadmapTitles } from './titles.ts'
 
 /** Une déclaration : son id (tiré au hasard), le texte tel qu'écrit, sa source (la mission, le ticket…), la mission qui la déclare, sa date. */
 export type SetAside = { id: string; text: string; source: string; run?: string; at: number }
@@ -129,3 +132,33 @@ export const copiesOf = (entries: readonly { section: string; source: string; te
   return out
 }
 
+
+/**
+ * Un texte relu de la feuille de route, cité dans une réponse de l'outil : neutralisé comme un texte relayé (aucun « · »
+ * n'y ouvre une section) et comme une valeur du prompt (ses « » ne ferment pas la citation), entre guillemets, coupé.
+ */
+const quoted = (text: string, max: number): string => {
+  const clean = neutralInPrompt(neutralRelayed(text))
+  return `« ${clean.length > max ? `${clean.slice(0, max - 1)}…` : clean} »`
+}
+
+/**
+ * La ligne de la réponse à une mise de côté dont le texte commence par une tête « R49: » : l'entrée qu'elle vise, lue
+ * comme la recopie du COO la lira (`complementTarget`), pour qu'une erreur de numéro se voie tout de suite. Son titre
+ * (sinon le début de son texte) est cité neutralisé ; une entrée qui ne prend pas de complément (close, lancée, elle-même
+ * un complément, une idée devenue mission, d'une autre section : son statut cité ; une chose « rattachée à … » en prend un), absente, ou une feuille de route illisible ou
+ * pas encore lue se dit. Vide sans tête : la réponse d'avant. La déclaration s'enregistre dans tous les cas.
+ */
+export const setAsideTargetLine = (text: string, roadmap: Roadmap | null | 'unread' | undefined, titles: RoadmapTitles | undefined): string => {
+  // Aucun fichier encore (`null`) : aucune entrée ; pas lue, ou hors forme : rien ne se vérifie.
+  const entries = roadmap === null ? [] : roadmap !== undefined && roadmap !== 'unread' && roadmap.ok ? roadmap.entries : null
+  const target = complementTarget(text, entries)
+  if (target === null) return ''
+  const head = `« ${target.id}: »`
+  if (target.kind === 'unread') return ` ${head}: the roadmap could not be read here, so the entry it names was not checked; the COO checks it when it copies this.`
+  if (target.kind === 'absent') return ` ${head}: no entry ${target.id} in the roadmap; the COO will copy this as a new thing to decide.`
+  const shown = `${target.id} ${quoted(titleOf(titles, target.of) ?? target.of.text, 80)}`
+  return target.kind === 'open'
+    ? ` ${head} names ${shown}: the COO will file this as its complement; if that is not the entry you meant, say so to the user (and in your report).`
+    : ` ${head} names ${shown}, which cannot take a complement (${quoted(target.of.status, 60)}): the COO will copy this as a new thing to decide, not as its complement; if you meant another entry, say so to the user (and in your report).`
+}

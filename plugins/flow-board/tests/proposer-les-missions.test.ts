@@ -5,7 +5,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { cooStatement } from '../hooks/coo.ts'
 import { coordinationRows } from '../hooks/coo-view.tsx'
 import { emptyBoard } from '../hooks/model.ts'
-import { PANE, PLUGIN, openCoo, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
+import { PANE, PLUGIN, openCoo, seedBoard, settle, start, world, writeBoard, type World } from './monde-coordination.ts'
 import { findAny } from './page-coo.ts'
 
 // Le bouton « ✦ Proposer les missions » de la ligne « Au départ » (page « Vue d'ensemble ») : décisions « le bouton sur cette
@@ -29,7 +29,7 @@ const openCooWith = async ($: any, on: any, now: number) => {
   const clock = mock.clock(on, { now })
   const w = world(on)
   w.ids.now = 'session-COO'
-  writeBoard(w, b => b)
+  seedBoard(w)
   await start($)
   expect(await openCoo($, clock)).toMatch(/held by this discussion/)
   return { clock, w }

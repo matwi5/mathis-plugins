@@ -78,4 +78,10 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # Sous Windows sans mode UTF-8, les deux sorties partiraient dans la page de code du poste (cp1252).
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors=sys.stdout.errors)
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+    except Exception:
+        pass
     sys.exit(main(sys.argv[1:]))
